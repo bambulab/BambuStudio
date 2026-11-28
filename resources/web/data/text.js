@@ -259,7 +259,15 @@ var LangText={
 		"t291": "Filamentti",
 		"t292": "Lämpötila",
 		"t293": "Tulostinta ei ole yhdistetty",
-		"t294": "Esiasetuksia ei ole saatavilla. Lisää ensin filamentti"
+		"t294": "Esiasetuksia ei ole saatavilla. Lisää ensin filamentti",
+		"t400": "3D Effect -tulostuslevy",
+		"t401": "Bambu Labin käyttöehdot ja tietosuojakäytäntö",
+		"t402": "Kiitos, että valitsit Bambu Labin. Lue nämä ehdot ennen Bambu Studion käyttöä. Napsauttamalla Hyväksy hyväksyt seuraavat ehdot: ",
+		"t403": "Bambu Labin käyttöehdot",
+		"t404": ". Vahvistat myös lukeneesi seuraavan asiakirjan: ",
+		"t405": "Tietosuojakäytäntö",
+		"t406": ". Jos et hyväksy ehtoja tai et lue tietosuojakäytäntöä, et voi käyttää Bambu Studiota.",
+		"t407": "Hylkää"
 	},
 	"en": {
 		"t1": "Welcome to Bambu Studio",
