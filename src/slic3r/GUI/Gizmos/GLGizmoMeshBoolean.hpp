@@ -9,12 +9,15 @@
 #include "imgui/imgui.h"
 #include <functional>
 #include <set>
+#include <map>
 #include <vector>
 #include <string>
 #include <unordered_map>
 #include <array>
 #include <optional>
 #include <mutex>
+#include <atomic>
+#include <memory>
 
 namespace Slic3r {
 class GLVolume; // forward declaration in the correct namespace
@@ -109,6 +112,13 @@ enum class BooleanTargetMode {
     Unknown = -1
 };
 
+struct MeshBooleanRepairRow {
+    ObjectID object_id;
+    ObjectID volume_id;
+    std::string name;
+    bool needs_repair;
+};
+
 // ========================== VOLUME LIST MANAGEMENT ==========================
 
 class VolumeListManager {
@@ -122,7 +132,8 @@ public:
     VolumeListManager();
 
     // Core operations
-    bool selection_changed(const Selection& selection);
+    using IndexMap = std::unordered_map<unsigned int, unsigned int>;
+    void remap_indices(const IndexMap& old_to_new);
     void init_part_mode_lists(const Selection& selection);
     void init_object_mode_lists(const Selection& selection);
     void clear_all();
@@ -195,6 +206,10 @@ private:
 struct BooleanOperationSettings {
     bool keep_original_models = false;
     bool entity_only = true;
+    // When true (default) the operands' painted color/MMU, supports, seam and fuzzy-skin
+    // are reprojected onto the boolean/merge result. When false the result is left as a
+    // plain single-color mesh (original boolean behaviour).
+    bool preserve_color = true;
     BooleanTargetMode target_mode { BooleanTargetMode::Unknown };
 
     // List of non-model volumes to attach
@@ -222,6 +237,9 @@ struct BooleanJobData {
         ObjectID object_id;          // For locating object
         int object_index;
         std::string name;            // For debugging
+        // World matrix of the volume create_result_volume() builds from this operand's result;
+        // the result mesh is stored as result_frame^-1 * world_mesh.
+        Transform3d result_frame = Transform3d::Identity();
     };
 
     std::vector<VolumeData> volumes_a;  // Group A data
@@ -244,6 +262,19 @@ struct BooleanJobData {
     // Progress tracking
     int current_step = 0;
     int total_steps = 0;
+
+    // Paint reprojection done in process() (worker thread) instead of finalize(), so applying
+    // the result does no heavy work on the UI thread. Operand paint is copied on the UI thread
+    // when the job is prepared; the worker never touches live ModelVolumes.
+    struct PaintOperand {
+        std::shared_ptr<PaintKeepPrepared> paint;  // volume-local mesh + its 4 paint layers
+        Transform3d world = Transform3d::Identity();
+        int base_filament = 0;
+    };
+    // Empty when nothing is to be carried ("Keep all painting" off, or no paint and one filament).
+    std::vector<PaintOperand> paint_operands;
+    // Paint for result_meshes[i], on its mesh in volumes_a[i].result_frame. Null = nothing to carry.
+    std::vector<std::shared_ptr<PaintKeepPrepared>> result_paints;
 };
 
 class BooleanOperationEngine {
@@ -293,15 +324,18 @@ private:
         const std::string& operation) const;
 
     // ========================== ASYNC CORE LOGIC ==========================
-    // Core boolean logic with CGAL fallback - used by async version
-    std::optional<TriangleMesh> execute_boolean_on_meshes_async(
-        const std::vector<TriangleMesh>& meshes,
+    // Boolean of all operands in one backend call; each operand is the union of its meshes.
+    std::optional<TriangleMesh> execute_boolean_on_operands_async(
+        const std::vector<std::vector<const TriangleMesh*>>& operands,
         const std::string& operation,
         std::function<bool()> cancel_cb = nullptr,
         std::function<void(float)> progress_cb = nullptr) const;
 
     // ========================== MODEL MANIPULATION HELPERS ==========================
-    ModelVolume* create_result_volume(ModelObject* target_object, const TriangleMesh& result_mesh, ModelVolume* source_volume);
+    // source_world: world matrix the source volume was baked with (its instance * volume matrix).
+    // Null = instance 0 of target_object, which is only right when the operand came from it.
+    ModelVolume* create_result_volume(ModelObject* target_object, const TriangleMesh& result_mesh, ModelVolume* source_volume,
+                                      const Transform3d* source_world = nullptr);
     void delete_volumes_from_model(const std::vector<ModelVolume*>& volumes_to_delete);
     void update_delete_list(BooleanOperationResult& result, const std::vector<VolumeInfo>& volumes, const BooleanOperationSettings& settings) const;
 
@@ -384,6 +418,11 @@ public:
     std::string get_icon_filename(bool b_dark_mode) const override;
     void apply_color_overrides_for_mode(MeshBooleanOperation mode);
 
+    // Right-click "Mesh boolean": union every model part of the object in the background,
+    // keeping all painting, without opening the gizmo. Progress and cancel are shown in the
+    // plater progress notification. Returns false if the job could not be started.
+    bool run_object_union_async(ModelObject *object);
+
 protected:
     virtual bool on_init() override;
     virtual std::string on_get_name() const override;
@@ -395,6 +434,7 @@ protected:
     virtual CommonGizmosDataID on_get_requirements() const override;
     virtual void on_render_input_window(float x, float y, float bottom_limit);
     virtual void on_change_color_mode(bool is_dark) override;
+    void data_changed(bool) override { m_scene_dirty = true; }
     void on_load(cereal::BinaryInputArchive &ar) override;
     void on_save(cereal::BinaryOutputArchive &ar) const override;
 
@@ -406,37 +446,55 @@ private:
     BooleanOperationEngine m_boolean_engine;
     mutable int m_last_plate_idx_for_visibility {-1};
 
+    // Object-mode visibility snapshot: remembers each object's visibility as it was when the
+    // gizmo opened, so exiting restores exactly that state (objects the user had manually
+    // hidden stay hidden) instead of blindly showing everything.
+    mutable std::map<ObjectID, bool> m_saved_object_visibility;
+    mutable bool                     m_object_visibility_saved {false};
+
     void reset_gizmo();
     void execute_mesh_boolean();
     void init_volume_manager();
+    bool sync_volume_manager();
+    // GLVolume indices can change on reload. The model-volume/instance ID pair does not.
+    using SceneIndices = std::map<std::pair<size_t, size_t>, unsigned int>;
+    static SceneIndices selected_scene_indices(const Selection& selection);
+    static bool same_scene_ids(const SceneIndices& a, const SceneIndices& b);
+    static VolumeListManager::IndexMap remap_scene_indices(const SceneIndices& before, const SceneIndices& after,
+                                                          ObjectID old_volume = {}, ObjectID new_volume = {});
+    SceneIndices m_scene_selection;
+    bool m_scene_dirty{true};
     bool get_cur_entity_only() const;
-    bool is_on_same_plate(const Selection& selection) const;
+    void save_object_visibility() const;
+    void restore_object_visibility() const;
     BooleanTargetMode update_cur_mode(const Selection& selection) const;
 
     // ========================== ASYNC JOB METHODS ==========================
-    BooleanJobData::VolumeData prepare_volume_data(const BooleanOperationEngine::VolumeInfo& vol_info) const;
-    BooleanJobData prepare_job_data();
+    struct Operand {
+        const ModelVolume* volume;
+        const GLVolume* gl_volume;
+    };
+    struct Operands {
+        std::vector<Operand> a, b;
+    };
+    Operands collect_operands() const;
+    const std::string* operand_count_error(const Operands& operands) const;
+    void update_operand_status(const Operands& operands);
+    void sync_panel_settings();
+    static BooleanJobData::VolumeData prepare_volume_data(const Operand& operand);
+    BooleanJobData prepare_job_data(Operands operands);
     BooleanOperationResult perform_boolean_operation_async(BooleanJobData& data, JobNew::Ctl& ctl);
     void apply_boolean_result_from_job(const BooleanJobData& job_data);
 
-    // Helper: Group volumes by object and union within each object (for Object mode)
-    std::vector<TriangleMesh> group_and_union_by_object(
+    // Helper: one operand per object (Object mode) or per part (Part mode). The pointers
+    // refer to the meshes in `volumes`.
+    static std::vector<std::vector<const TriangleMesh*>> operands_for_operation(
         const std::vector<BooleanJobData::VolumeData>& volumes,
-        std::function<bool()> cancel_cb);
+        BooleanTargetMode target_mode);
 
-    // Helper: Prepare meshes for operation (group by object if in Object mode, otherwise extract directly)
-    std::vector<TriangleMesh> prepare_meshes_for_operation(
-        const std::vector<BooleanJobData::VolumeData>& volumes,
-        BooleanTargetMode target_mode,
-        std::function<bool()> cancel_cb);
-
-    // Helper: Accumulate boolean operations on a list of meshes (for Union/Intersection)
-    std::optional<TriangleMesh> accumulate_boolean_operations(
-        const std::vector<TriangleMesh>& meshes,
-        const std::string& operation,
-        BooleanJobData& data,
-        JobNew::Ctl& ctl,
-        BooleanOperationResult& result);
+    // Thread-safe: stores the progress (0-100) and status shown in the panel and asks the UI
+    // thread for a redraw. Callable from the worker thread.
+    void set_async_progress(float percent, const std::string& status);
 
     // ========================== UI LAYER ==========================
     std::unique_ptr<MeshBooleanUI> m_ui;
@@ -444,14 +502,25 @@ private:
     BooleanTargetMode   m_target_mode { BooleanTargetMode::Part };
     bool m_keep_original_models = false;
     bool m_entity_only = true;
+    bool m_preserve_color = true;
     size_t m_last_snapshot_time = 0;
+    std::set<ObjectID> m_repaired_volume_ids;
+    size_t m_repair_revision{0};   // Invalidates deferred actions on close, reopen or history load.
+    bool m_repair_busy{false};     // Includes a queued click and the native modal dialog.
+    bool m_repair_refreshing{false};
+    bool is_operation_busy() const { return m_async_job_running || m_object_union_job_running || m_repair_busy; }
+    void queue_part_repair(ObjectID object_id, ObjectID volume_id);
+    void repair_part(size_t revision, ObjectID object_id, ObjectID volume_id);
 
     // ========================== ASYNC JOB TRACKING ==========================
     std::shared_ptr<BooleanJobData> m_current_job_data;  // Shared data with running job
     bool m_async_job_running = false;
-    bool m_async_job_cancel_requested = false;
+    std::atomic<bool> m_async_job_cancel_requested{false};  // read by the worker thread
+    bool m_object_union_job_running = false;  // run_object_union_async() in flight
     float m_async_boolean_operation_progress = 0.0f;  // Progress percentage (0-100)
-    mutable std::mutex m_async_mutex;  // Mutex for thread-safe progress updates
+    std::string m_async_status;                        // Current phase shown under the progress bar
+    std::atomic<bool> m_async_redraw_pending{false};   // a redraw request is already queued on the UI thread
+    mutable std::mutex m_async_mutex;  // Guards m_async_boolean_operation_progress and m_async_status
 
     // ================= VISUAL ELEMENTS ==========================
     // Helper methods to apply / restore color overrides for lists of volumes
@@ -469,6 +538,14 @@ private:
     // Helper methods for visability management
     void apply_object_visibility(const Selection& selection) const;
     void apply_part_visibility(const Selection& selection) const;
+    // Hides every object one by one. toggle_model_objects_visibility(false) without an object
+    // raises the "Only the object being edited is visible" notification, which nothing in
+    // this gizmo ever clears.
+    void hide_all_model_objects() const;
+    void close_from_render();
+    // Results created next to their kept operands while the gizmo stays open (part mode);
+    // apply_part_visibility() keeps them visible beside the edited object.
+    std::set<ObjectID> m_kept_result_objects;
 
 
 };

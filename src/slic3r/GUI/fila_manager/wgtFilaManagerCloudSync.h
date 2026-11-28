@@ -20,7 +20,8 @@ public:
     struct AmsChangedSpool {
         std::string spool_id;
         std::string tag_uid;
-        int64_t     net_weight {0};
+        int64_t     net_weight         {0};
+        bool        net_weight_changed {false}; // net_weight 相对上轮是否发生变化
     };
 
     using AutoPushSummaryFn = std::function<void(const nlohmann::json&)>;
@@ -45,7 +46,8 @@ public:
 
     void sync_slot_bindings_to_cloud(const std::string& dev_id,
                                      const std::vector<std::string>& spool_ids,
-                                     bool is_bind);
+                                     bool is_bind,
+                                     std::function<void()> on_done = nullptr);
 
     void push_all_now();
 

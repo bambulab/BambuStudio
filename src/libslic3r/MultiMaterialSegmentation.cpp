@@ -1,4 +1,5 @@
 #include "BoundingBox.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "ClipperUtils.hpp"
 #include "EdgeGrid.hpp"
 #include "Layer.hpp"
@@ -12,10 +13,10 @@
 #include <utility>
 #include <unordered_set>
 
-#include <boost/log/trivial.hpp>
 #include <tbb/parallel_for.h>
 #include <mutex>
 #include <boost/thread/lock_guard.hpp>
+#include "libslic3r/Log.hpp"
 
 //#define MM_SEGMENTATION_DEBUG_PAINT_LINE
 //#define MM_SEGMENTATION_DEBUG_GRAPH
@@ -1317,6 +1318,60 @@ static bool is_volume_sinking(const indexed_triangle_set &its, const Transform3d
 
 //#define MMU_SEGMENTATION_DEBUG_TOP_BOTTOM
 
+struct EffectiveColorPenetrationLayers
+{
+    int top;
+    int bottom;
+    int band_size;
+};
+
+static EffectiveColorPenetrationLayers effective_color_penetration_layers(
+    const PrintObject &object, const PrintRegionConfig &config, unsigned int filament_override = 0)
+{
+    EffectiveColorPenetrationLayers out {
+        config.top_color_penetration_layers.value,
+        config.bottom_color_penetration_layers.value,
+        1
+    };
+    if (! multi_nozzle_diameter_mode_enabled(object.print()->full_print_config()))
+        return out;
+
+    const unsigned int wall_filament = filament_override > 0 ?
+        filament_override : (unsigned int) config.wall_filament.value;
+    const double nozzle_diameter = nozzle_diameter_for_filament(
+        object.print()->config(), wall_filament);
+    out.top = multi_nozzle_top_color_penetration_layers(object.print()->full_print_config(), nozzle_diameter, out.top);
+    out.bottom = multi_nozzle_bottom_color_penetration_layers(object.print()->full_print_config(), nozzle_diameter, out.bottom);
+    // A plate sliced for a single diameter is already on that nozzle's band height, one layer per extrusion.
+    out.band_size = object.print()->single_diameter_layering_nozzle() > EPSILON ? 1 : int(adaptive_layer_band_size(
+        nozzle_diameter, layer_grid_nozzle_diameter(object.print()->full_print_config()),
+        object.slicing_parameters().layer_height));
+    auto scale_layers = [band_size = out.band_size](int layers) {
+        return layers > 0 ? 1 + (layers - 1) * band_size : 0;
+    };
+    out.top = scale_layers(out.top);
+    out.bottom = scale_layers(out.bottom);
+    return out;
+}
+
+struct PartLimitedPaintProjection
+{
+    size_t                                  color_idx;
+    // Layer slices of the source part, owned by PrintObject::firstLayerObjSliceByVolume,
+    // which outlives this function.
+    const std::vector<ExPolygons>          *part_slices;
+    std::vector<Polygons>                   top;
+    std::vector<Polygons>                   bottom;
+};
+
+static const std::vector<ExPolygons> *find_part_slices(const PrintObject &print_object, ObjectID volume_id)
+{
+    for (const VolumeSlices &volume_slices : print_object.firstLayerObjSlice())
+        if (volume_slices.volume_id == volume_id)
+            return &volume_slices.slices;
+    return nullptr;
+}
+
 // Returns MMU segmentation of top and bottom layers based on painting in MMU segmentation gizmo
 static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bottom_layers(const PrintObject             &print_object,
                                                                                           const std::vector<ExPolygons> &input_expolygons,
@@ -1326,6 +1381,7 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
     const size_t num_extruders = print_object.print()->config().filament_colour.size() + 1;
     const size_t num_layers    = input_expolygons.size();
     const ConstLayerPtrsAdaptor layers = print_object.layers();
+    const bool multi_diameter_mode = multi_nozzle_diameter_mode_enabled(print_object.print()->full_print_config());
 
     // Maximum number of top / bottom layers accounts for maximum overlap of one thread group into a neighbor thread group.
     int max_top_layers = 0;
@@ -1333,14 +1389,16 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
     int granularity = 1;
     for (size_t i = 0; i < print_object.num_printing_regions(); ++ i) {
         const PrintRegionConfig &config = print_object.printing_region(i).config();
-        max_top_layers    = std::max(max_top_layers, config.top_color_penetration_layers.value);
-        max_bottom_layers = std::max(max_bottom_layers, config.bottom_color_penetration_layers.value);
-        granularity                     = std::max(granularity, std::max(config.top_color_penetration_layers.value, config.bottom_color_penetration_layers.value) - 1);
+        const EffectiveColorPenetrationLayers penetration = effective_color_penetration_layers(print_object, config);
+        max_top_layers    = std::max(max_top_layers, penetration.top);
+        max_bottom_layers = std::max(max_bottom_layers, penetration.bottom);
+        granularity       = std::max(granularity, std::max(penetration.top, penetration.bottom) - 1);
     }
 
     // Project upwards pointing painted triangles over top surfaces,
     // project downards pointing painted triangles over bottom surfaces.
     std::vector<std::vector<Polygons>> top_raw(num_extruders), bottom_raw(num_extruders);
+    std::vector<PartLimitedPaintProjection> part_limited_projections;
     std::vector<float> zs = zs_from_layers(layers);
     Transform3d        object_trafo = print_object.trafo_centered();
 
@@ -1352,6 +1410,13 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
         for (const ModelVolume *mv : print_object.model_object()->volumes)
             if (mv->is_model_part()) {
                 const Transform3d volume_trafo = object_trafo * mv->get_matrix();
+                const bool limit_to_part = print_object.limits_color_penetration(*mv);
+                const std::vector<ExPolygons> *part_slices = nullptr;
+                if (limit_to_part) {
+                    part_slices = find_part_slices(print_object, mv->id());
+                    if (part_slices == nullptr || part_slices->empty())
+                        BOOST_LOG_TRIVIAL(warning) << "Unable to find sliced volume for part-limited color penetration; skipping this part's top/bottom penetration";
+                }
                 for (size_t extruder_idx = 0; extruder_idx < num_extruders; ++ extruder_idx) {
                     const indexed_triangle_set painted = mv->mmu_segmentation_facets.get_facets_strict(*mv, EnforcerBlockerType(extruder_idx));
 #ifdef MM_SEGMENTATION_DEBUG_TOP_BOTTOM
@@ -1398,24 +1463,34 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
                                 }
                             }
                         };
-                        merge(std::move(top),    top_raw[extruder_idx]);
-                        merge(std::move(bottom), bottom_raw[extruder_idx]);
+                        if (limit_to_part) {
+                            // Fail closed: without this part's slices the projection must not fall
+                            // back to object-wide penetration.
+                            if (part_slices != nullptr && ! part_slices->empty())
+                                part_limited_projections.push_back(
+                                    { extruder_idx, part_slices, std::move(top), std::move(bottom) });
+                        }
+                        else {
+                            merge(std::move(top),    top_raw[extruder_idx]);
+                            merge(std::move(bottom), bottom_raw[extruder_idx]);
+                        }
                     }
                 }
             }
     }
 
-    auto filter_out_small_polygons = [&num_extruders, &num_layers](std::vector<std::vector<Polygons>> &raw_surfaces, double min_area) -> void {
-        for (size_t extruder_idx = 0; extruder_idx < num_extruders; ++extruder_idx)
-            if (!raw_surfaces[extruder_idx].empty())
-                for (size_t layer_idx = 0; layer_idx < num_layers; ++layer_idx)
-                    if (!raw_surfaces[extruder_idx][layer_idx].empty())
-                        remove_small(raw_surfaces[extruder_idx][layer_idx], min_area);
-    };
-
     // Filter out polygons less than 0.1mm^2, because they are unprintable and causing dimples on outer primers (#7104)
-    filter_out_small_polygons(top_raw, Slic3r::sqr(scale_(0.1f)));
-    filter_out_small_polygons(bottom_raw, Slic3r::sqr(scale_(0.1f)));
+    const double min_small_area = Slic3r::sqr(scale_(0.1f));
+    auto filter_out_small_polygons = [min_small_area](std::vector<Polygons> &surfaces) {
+        for (Polygons &layer_polygons : surfaces)
+            remove_small(layer_polygons, min_small_area);
+    };
+    for (auto &raw : top_raw)    filter_out_small_polygons(raw);
+    for (auto &raw : bottom_raw) filter_out_small_polygons(raw);
+    for (PartLimitedPaintProjection &projection : part_limited_projections) {
+        filter_out_small_polygons(projection.top);
+        filter_out_small_polygons(projection.bottom);
+    }
 
 #ifdef MM_SEGMENTATION_DEBUG_TOP_BOTTOM
     {
@@ -1443,16 +1518,20 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
 
     // When the upper surface of an object is occluded, it should no longer be considered the upper surface
     {
-        for (size_t extruder_idx = 0; extruder_idx < num_extruders; ++extruder_idx) {
+        auto apply_occlusion = [&layers, &input_expolygons](std::vector<Polygons> &top, std::vector<Polygons> &bottom) {
             for (size_t layer_idx = 0; layer_idx < layers.size(); ++layer_idx) {
-                if (!top_raw[extruder_idx].empty() && !top_raw[extruder_idx][layer_idx].empty() && layer_idx + 1 < layers.size()) {
-                    top_raw[extruder_idx][layer_idx] = diff(top_raw[extruder_idx][layer_idx], input_expolygons[layer_idx + 1]);
-                }
-                if (!bottom_raw[extruder_idx].empty() && !bottom_raw[extruder_idx][layer_idx].empty() && layer_idx > 0) {
-                    bottom_raw[extruder_idx][layer_idx] = diff(bottom_raw[extruder_idx][layer_idx], input_expolygons[layer_idx - 1]);
-                }
+                if (layer_idx < top.size() && !top[layer_idx].empty() && layer_idx + 1 < layers.size())
+                    top[layer_idx] = diff(top[layer_idx], input_expolygons[layer_idx + 1]);
+                if (layer_idx < bottom.size() && !bottom[layer_idx].empty() && layer_idx > 0)
+                    bottom[layer_idx] = diff(bottom[layer_idx], input_expolygons[layer_idx - 1]);
             }
-        }
+        };
+        for (size_t extruder_idx = 0; extruder_idx < num_extruders; ++extruder_idx)
+            if (!top_raw[extruder_idx].empty() || !bottom_raw[extruder_idx].empty())
+                apply_occlusion(top_raw[extruder_idx], bottom_raw[extruder_idx]);
+        // Part-limited sources get the same object-wide occlusion treatment as the merged ones.
+        for (PartLimitedPaintProjection &projection : part_limited_projections)
+            apply_occlusion(projection.top, projection.bottom);
     }
 
     std::vector<std::vector<ExPolygons>> triangles_by_color_bottom(num_extruders);
@@ -1477,12 +1556,14 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
         int     top_color_penetration_layers        { 0 };
         // Maximum number of bottom layers for a queried color.
         int     bottom_color_penetration_layers     { 0 };
-        //BBS: spacing according to width and layer height
-        float   extrusion_spacing{ 0.f };
+        float   extrusion_spacing                   { 0.f };
+        float   top_color_penetration_inset_step    { 0.f };
+        float   bottom_color_penetration_inset_step { 0.f };
     };
     PrintConfig print_config = print_object.print()->config();
-    float default_line_width = float(print_object.config().line_width.value);
-    auto layer_color_stat = [&layers = std::as_const(layers), print_config, default_line_width, &print_object](const size_t layer_idx, const size_t color_idx) -> LayerColorStat {
+    const ConfigOptionFloat default_line_width_opt = print_object.config().line_width;
+    const float preset_nozzle_diameter = float(primary_nozzle_diameter(print_object.print()->full_print_config()));
+    auto layer_color_stat = [&layers = std::as_const(layers), print_config, default_line_width_opt, preset_nozzle_diameter, multi_diameter_mode, &print_object](const size_t layer_idx, const size_t color_idx) -> LayerColorStat {
         LayerColorStat out;
         const Layer &layer = *layers[layer_idx];
         for (const LayerRegion *region : layer.regions())
@@ -1491,29 +1572,87 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
                 // As this region may split existing regions, we collect statistics over all regions for color_idx == 0.
                 color_idx == 0 || config.wall_filament == int(color_idx)) {
                 //BBS: the extrusion line width is outer wall rather than inner wall
-                float nozzle_diamter = float(print_config.nozzle_diameter.get_at(config.wall_filament - 1));
-                float outer_wall_line_width = float(config.outer_wall_line_width) == 0.0 ? (default_line_width == 0.0 ? nozzle_diamter : default_line_width) : float(config.outer_wall_line_width.value);
+                float nozzle_diamter = nozzle_diameter_for_filament(print_config, config.wall_filament);
+                float default_line_width = float(Flow::extrusion_width_for_nozzle(
+                    default_line_width_opt, preset_nozzle_diameter, nozzle_diamter, multi_diameter_mode));
+                float outer_wall_line_width_cfg = float(Flow::extrusion_width_for_nozzle(
+                    config.outer_wall_line_width, preset_nozzle_diameter, nozzle_diamter, multi_diameter_mode));
+                float outer_wall_line_width = outer_wall_line_width_cfg == 0.0 ? (default_line_width == 0.0 ? nozzle_diamter : default_line_width) : outer_wall_line_width_cfg;
                 out.extrusion_width     = std::max<float>(out.extrusion_width, outer_wall_line_width);
-                out.top_color_penetration_layers    = std::max<int>(out.top_color_penetration_layers, config.top_color_penetration_layers);
-                out.bottom_color_penetration_layers = std::max<int>(out.bottom_color_penetration_layers, config.bottom_color_penetration_layers);
+                const EffectiveColorPenetrationLayers penetration = effective_color_penetration_layers(print_object, config);
+                const float extrusion_spacing = Flow::rounded_rectangle_extrusion_spacing(outer_wall_line_width, float(layer.height));
+                const float penetration_inset_step =
+                    (outer_wall_line_width + extrusion_spacing) / float(penetration.band_size);
+                if (multi_diameter_mode) {
+                    auto select_penetration = [](int candidate_layers, float candidate_inset_step,
+                                                 int &selected_layers, float &selected_inset_step) {
+                        if (candidate_layers > selected_layers ||
+                            (candidate_layers == selected_layers && candidate_inset_step > selected_inset_step)) {
+                            selected_layers = candidate_layers;
+                            selected_inset_step = candidate_inset_step;
+                        }
+                    };
+                    select_penetration(penetration.top, penetration_inset_step,
+                                       out.top_color_penetration_layers, out.top_color_penetration_inset_step);
+                    select_penetration(penetration.bottom, penetration_inset_step,
+                                       out.bottom_color_penetration_layers, out.bottom_color_penetration_inset_step);
+                } else {
+                    out.top_color_penetration_layers = std::max(
+                        out.top_color_penetration_layers, config.top_color_penetration_layers.value);
+                    out.bottom_color_penetration_layers = std::max(
+                        out.bottom_color_penetration_layers, config.bottom_color_penetration_layers.value);
+                    out.extrusion_spacing = extrusion_spacing;
+                }
                 out.small_region_threshold = config.gap_infill_speed.get_at(print_object.print()->get_process_config_idx(config.wall_filament - 1)) > 0 ?
                                              // Gap fill enabled. Enable a single line of 1/2 extrusion width.
                                              0.5f * outer_wall_line_width :
                                              // Gap fill disabled. Enable two lines slightly overlapping.
-                                             outer_wall_line_width + 0.7f * Flow::rounded_rectangle_extrusion_spacing(outer_wall_line_width, float(layer.height));
+                                             outer_wall_line_width + 0.7f * extrusion_spacing;
                 out.small_region_threshold = scaled<float>(out.small_region_threshold * 0.5f);
-                out.extrusion_spacing = Flow::rounded_rectangle_extrusion_spacing(outer_wall_line_width, float(layer.height));
                 ++ out.num_regions;
             }
         assert(out.num_regions > 0);
         out.extrusion_width = scaled<float>(out.extrusion_width);
         out.extrusion_spacing = scaled<float>(out.extrusion_spacing);
+        out.top_color_penetration_inset_step = scaled<float>(out.top_color_penetration_inset_step);
+        out.bottom_color_penetration_inset_step = scaled<float>(out.bottom_color_penetration_inset_step);
         return out;
     };
 
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers, granularity), [&granularity, &num_layers, &num_extruders, &layer_color_stat, &top_raw, &triangles_by_color_top,
+    // Clip the surface projection to the LayerRegions on layer_idx whose penetration layers still
+    // cover layers_from_source, so regions with different penetration settings do not all use max.
+    auto clip_by_penetration_depth = [&layers = std::as_const(layers), &print_object](
+        ExPolygons &ex, const size_t layer_idx, const size_t color_idx, const int layers_from_source, const bool is_top) -> bool {
+        std::vector<const LayerRegion *> regions_covering_layers_from_source;
+        bool has_region_not_covering_layers_from_source = false;
+        for (const LayerRegion *region : layers[layer_idx]->regions()) {
+            if (region->slices.surfaces.empty())
+                continue;
+            const EffectiveColorPenetrationLayers penetration =
+                effective_color_penetration_layers(print_object, region->region().config(), (unsigned int) color_idx);
+            const int penetration_layers = is_top ? penetration.top : penetration.bottom;
+            if (penetration_layers > layers_from_source)
+                regions_covering_layers_from_source.push_back(region);
+            else
+                has_region_not_covering_layers_from_source = true;
+        }
+        if (!has_region_not_covering_layers_from_source)
+            return true;
+        if (regions_covering_layers_from_source.empty()) {
+            ex.clear();
+            return false;
+        }
+        Polygons slices_of_regions_covering_layers_from_source;
+        for (const LayerRegion *region : regions_covering_layers_from_source)
+            append(slices_of_regions_covering_layers_from_source, to_polygons(region->slices.surfaces));
+        ex = intersection_ex(ex, offset_ex(union_ex(slices_of_regions_covering_layers_from_source), float(10 * SCALED_EPSILON)));
+        return !ex.empty();
+    };
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers, granularity), [&granularity, &num_layers, &num_extruders, &layer_color_stat, &clip_by_penetration_depth, &top_raw, &triangles_by_color_top,
                                                                                &throw_on_cancel_callback, &input_expolygons, &bottom_raw, &triangles_by_color_bottom,
-                                                                               &shell_triangles_by_color_top, &shell_triangles_by_color_bottom](const tbb::blocked_range<size_t> &range) {
+                                                                               &shell_triangles_by_color_top, &shell_triangles_by_color_bottom,
+                                                                               multi_diameter_mode](const tbb::blocked_range<size_t> &range) {
         size_t group_idx   = range.begin() / granularity;
         size_t layer_idx_offset = (group_idx & 1) * num_layers;
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
@@ -1529,9 +1668,13 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
                             float offset = 0.f;
                             ExPolygons layer_slices_trimmed = input_expolygons[layer_idx];
                             for (int last_idx = int(layer_idx) - 1; last_idx > std::max(int(layer_idx - stat.top_color_penetration_layers), int(0)); --last_idx) {
+                                if (!clip_by_penetration_depth(top_ex, layer_idx, color_idx, int(layer_idx) - last_idx, true))
+                                    break;
                                 //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
                                 //offset -= stat.extrusion_width ;
-                                offset -= (stat.extrusion_spacing + stat.extrusion_width);
+                                offset -= multi_diameter_mode ?
+                                    stat.top_color_penetration_inset_step :
+                                    stat.extrusion_spacing + stat.extrusion_width;
                                 layer_slices_trimmed = intersection_ex(layer_slices_trimmed, input_expolygons[last_idx]);
                                 ExPolygons last = opening_ex(intersection_ex(top_ex, offset_ex(layer_slices_trimmed, offset)), stat.small_region_threshold);
                                 if (last.empty())
@@ -1549,9 +1692,13 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
                             float offset = 0.f;
                             ExPolygons layer_slices_trimmed = input_expolygons[layer_idx];
                             for (size_t last_idx = layer_idx + 1; last_idx < std::min(layer_idx + stat.bottom_color_penetration_layers, num_layers); ++last_idx) {
+                                if (!clip_by_penetration_depth(bottom_ex, layer_idx, color_idx, int(last_idx - layer_idx), false))
+                                    break;
                                 //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
                                 //offset -= stat.extrusion_width;
-                                offset -= (stat.extrusion_spacing + stat.extrusion_width);
+                                offset -= multi_diameter_mode ?
+                                    stat.bottom_color_penetration_inset_step :
+                                    stat.extrusion_spacing + stat.extrusion_width;
                                 layer_slices_trimmed = intersection_ex(layer_slices_trimmed, input_expolygons[last_idx]);
                                 ExPolygons last = opening_ex(intersection_ex(bottom_ex, offset_ex(layer_slices_trimmed, offset)), stat.small_region_threshold);
                                 if (last.empty())
@@ -1563,6 +1710,81 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
             }
         }
     });
+
+    // Keep projections from an opted-in part inside that part's own slices. Process these sparse
+    // sources after the object-wide parallel pass so they can append to the shared color buffers safely.
+    for (const PartLimitedPaintProjection &projection : part_limited_projections) {
+        const std::vector<ExPolygons> &part_slices = *projection.part_slices;
+        for (size_t layer_idx = 0; layer_idx < num_layers; ++layer_idx) {
+            const bool has_top    = layer_idx < projection.top.size() && !projection.top[layer_idx].empty();
+            const bool has_bottom = layer_idx < projection.bottom.size() && !projection.bottom[layer_idx].empty();
+            if ((!has_top && !has_bottom) || layer_idx >= part_slices.size())
+                continue;
+            throw_on_cancel_callback();
+            const LayerColorStat stat = layer_color_stat(layer_idx, projection.color_idx);
+            if (has_top) {
+                // Clip the painted surface layer itself to this part's slice, so a slanted or
+                // thin feature crossing the layer slab cannot paint a neighbouring part.
+                ExPolygons top_ex = opening_ex(
+                    intersection_ex(union_ex(projection.top[layer_idx]), part_slices[layer_idx]),
+                    stat.small_region_threshold);
+                if (!top_ex.empty()) {
+                    append(triangles_by_color_top[projection.color_idx][layer_idx], top_ex);
+                    float offset = 0.f;
+                    ExPolygons layer_slices_trimmed =
+                        intersection_ex(input_expolygons[layer_idx], part_slices[layer_idx]);
+                    for (int last_idx = int(layer_idx) - 1;
+                         last_idx > std::max(int(layer_idx) - stat.top_color_penetration_layers, 0);
+                         --last_idx) {
+                        if (size_t(last_idx) >= part_slices.size() ||
+                            !clip_by_penetration_depth(top_ex, layer_idx, projection.color_idx, int(layer_idx) - last_idx, true))
+                            break;
+                        offset -= multi_diameter_mode ?
+                            stat.top_color_penetration_inset_step :
+                            stat.extrusion_spacing + stat.extrusion_width;
+                        layer_slices_trimmed = intersection_ex(layer_slices_trimmed, input_expolygons[last_idx]);
+                        layer_slices_trimmed = intersection_ex(layer_slices_trimmed, part_slices[last_idx]);
+                        ExPolygons last = opening_ex(
+                            intersection_ex(top_ex, offset_ex(layer_slices_trimmed, offset)),
+                            stat.small_region_threshold);
+                        if (last.empty())
+                            break;
+                        append(shell_triangles_by_color_top[projection.color_idx][last_idx], std::move(last));
+                    }
+                }
+            }
+            if (has_bottom) {
+                // Mirror of the top-surface pass above, propagating upwards.
+                ExPolygons bottom_ex = opening_ex(
+                    intersection_ex(union_ex(projection.bottom[layer_idx]), part_slices[layer_idx]),
+                    stat.small_region_threshold);
+                if (!bottom_ex.empty()) {
+                    append(triangles_by_color_bottom[projection.color_idx][layer_idx], bottom_ex);
+                    float offset = 0.f;
+                    ExPolygons layer_slices_trimmed =
+                        intersection_ex(input_expolygons[layer_idx], part_slices[layer_idx]);
+                    for (size_t last_idx = layer_idx + 1;
+                         last_idx < std::min(layer_idx + stat.bottom_color_penetration_layers, num_layers);
+                         ++last_idx) {
+                        if (last_idx >= part_slices.size() ||
+                            !clip_by_penetration_depth(bottom_ex, layer_idx, projection.color_idx, int(last_idx - layer_idx), false))
+                            break;
+                        offset -= multi_diameter_mode ?
+                            stat.bottom_color_penetration_inset_step :
+                            stat.extrusion_spacing + stat.extrusion_width;
+                        layer_slices_trimmed = intersection_ex(layer_slices_trimmed, input_expolygons[last_idx]);
+                        layer_slices_trimmed = intersection_ex(layer_slices_trimmed, part_slices[last_idx]);
+                        ExPolygons last = opening_ex(
+                            intersection_ex(bottom_ex, offset_ex(layer_slices_trimmed, offset)),
+                            stat.small_region_threshold);
+                        if (last.empty())
+                            break;
+                        append(shell_triangles_by_color_bottom[projection.color_idx][last_idx], std::move(last));
+                    }
+                }
+            }
+        }
+    }
 
     std::vector<std::vector<ExPolygons>> triangles_by_color_merged(num_extruders);
     triangles_by_color_merged.assign(num_extruders, std::vector<ExPolygons>(num_layers));
@@ -2382,7 +2604,7 @@ std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(con
         throw_on_cancel_callback();
     }
 
-    auto interlocking_beam = print_object.config().interlocking_beam;
+    const bool interlocking_beam = print_object.has_interlocking_beam();
     if (auto max_width = print_object.config().mmu_segmented_region_max_width, interlocking_depth = print_object.config().mmu_segmented_region_interlocking_depth;
         !interlocking_beam && (max_width > 0.f || interlocking_depth > 0.f)) {
         cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(interlocking_depth)), throw_on_cancel_callback);

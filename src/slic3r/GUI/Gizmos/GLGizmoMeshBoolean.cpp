@@ -1,6 +1,7 @@
 #include "GLGizmoMeshBoolean.hpp"
 #include "slic3r/GUI/UIHelpers/MeshBooleanUI.hpp"
 #include "libslic3r/MeshBoolean.hpp"
+#include "libslic3r/PaintReproject.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
@@ -8,6 +9,11 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/NotificationManager.hpp"
+#include "slic3r/GUI/Widgets/ProgressDialog.hpp"
+#include "slic3r/Utils/FixModelByWin10.hpp"
+#include "libslic3r/Utils.hpp"
+#include "libslic3r/Win10ModelRepair.hpp"
 #include "libslic3r/CSGMesh/CSGMesh.hpp"
 #include "libslic3r/CSGMesh/ModelToCSGMesh.hpp"
 #include "libslic3r/CSGMesh/PerformCSGMeshBooleans.hpp"
@@ -17,9 +23,15 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #endif
 #include <imgui/imgui_internal.h>
+#include <wx/progdlg.h>
 #include <algorithm>
+#include <cfloat>
+#include <chrono>
+#include <map>
+#include <type_traits>
 #include <unordered_set>
 #include <memory>
+#include "libslic3r/Log.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -210,15 +222,6 @@ namespace {
         return std::nullopt;
     }
 
-    template <class T>
-    static bool is_equal_ignore_order(std::vector<T> a, std::vector<T> b)
-    {
-        if (a.size() != b.size()) return false;
-        std::sort(a.begin(), a.end());
-        std::sort(b.begin(), b.end());
-        return a == b;
-    }
-
     static bool check_if_active()
     {
         const Plater* plater = wxGetApp().plater();
@@ -366,9 +369,13 @@ bool BooleanWarningManager::has_errors_for_mode(MeshBooleanOperation mode) const
 
 bool BooleanWarningManager::is_general_warning(const std::string& warning_text) const
 {
-    return warning_text == MeshBooleanWarnings::COMMON ||
-           warning_text == MeshBooleanWarnings::JOB_CANCELED ||
-           warning_text == MeshBooleanWarnings::JOB_FAILED;
+    // Anything not tied to one operation mode applies to all of them, including messages
+    // built at run time (the part that cannot be used, a running job, an exception).
+    for (MeshBooleanOperation mode : {MeshBooleanOperation::Union, MeshBooleanOperation::Difference,
+                                      MeshBooleanOperation::Intersection})
+        if (is_mode_specific_warning(warning_text, mode))
+            return false;
+    return true;
 }
 
 bool BooleanWarningManager::is_mode_specific_warning(const std::string& warning_text, MeshBooleanOperation mode) const
@@ -512,37 +519,25 @@ void VolumeListManager::sort_volumes_by_type(std::vector<unsigned int>& volume_i
     });
 }
 
-bool VolumeListManager::selection_changed(const Selection& selection){
-    std::vector<unsigned int> cur_volumes;
-    const Selection::IndicesList& volume_idxs = selection.get_volume_idxs();
-    for (unsigned int vol_idx : volume_idxs) {
-        cur_volumes.push_back(vol_idx);
-    }
-
-    // First check: indices changed?
-    if (!is_equal_ignore_order(m_working_volumes, cur_volumes)) {
-        return true;
-    }
-
-    // Second check: indices same but volumes were replaced (undo/redo case)
-    // Verify that all cached volume indices still point to valid volumes
-    // After undo/redo, GLVolume pointers may be invalidated even if indices match
-    for (unsigned int idx : m_working_volumes) {
-        const GLVolume* glv = selection.get_volume(idx);
-        if (!glv) {
-            // Volume index no longer valid - undo/redo occurred
-            return true;
+void VolumeListManager::remap_indices(const IndexMap& old_to_new)
+{
+    const auto remap = [&old_to_new](auto& indices) {
+        using Indices = std::decay_t<decltype(indices)>;
+        Indices remapped;
+        for (unsigned int index : indices) {
+            const auto it = old_to_new.find(index);
+            if (it != old_to_new.end()) remapped.insert(remapped.end(), it->second);
         }
-
-        ModelVolume* mv = get_model_volume(*glv, selection.get_model()->objects);
-        if (!mv) {
-            // ModelVolume pointer invalid - undo/redo occurred
-            return true;
-        }
-    }
-
-    return false;
+        indices = std::move(remapped);
+    };
+    remap(m_working_volumes);
+    remap(m_a_list_volumes);
+    remap(m_b_list_volumes);
+    remap(m_selected_objects);
+    remap(m_selected_a_objects);
+    remap(m_selected_b_objects);
 }
+
 void VolumeListManager::init_part_mode_lists(const Selection& selection) {
     clear_all();
     if (selection.volumes_count() < 1) return;
@@ -874,6 +869,65 @@ static void attach_ignored_non_models_to_target(ModelObject* target_object,
     }
 }
 
+// Disabled: user feedback prefers keeping the result in place (no side offset) when
+// "keep original models" is on. Logic retained for possible re-enable later.
+//
+// // Move a result that keeps its operands next to them instead of on top of them: try the four
+// // sides of the operands' footprint and take the first spot that stays on the operands' plate
+// // and does not overlap any other object. Falls back to the right-hand side.
+// static void place_beside_operands(ModelObject *result, const std::vector<const ModelObject *> &operands, const Model &model)
+// {
+//     if (result == nullptr || operands.empty())
+//         return;
+//     const double gap = 5.;
+//
+//     BoundingBoxf3 operands_bb;
+//     for (const ModelObject *mo : operands)
+//         operands_bb.merge(mo->bounding_box());
+//     result->invalidate_bounding_box();
+//     const BoundingBoxf3 result_bb = result->bounding_box();
+//     if (!operands_bb.defined || !result_bb.defined)
+//         return;
+//
+//     BoundingBoxf3 plate_bb;
+//     {
+//         const auto it = std::find(model.objects.begin(), model.objects.end(), operands.front());
+//         auto &plate_list = wxGetApp().plater()->get_partplate_list();
+//         const int plate_idx = it == model.objects.end() ? -1 : plate_list.find_instance(int(it - model.objects.begin()), 0);
+//         if (PartPlate *plate = plate_idx >= 0 ? plate_list.get_plate(plate_idx) : nullptr)
+//             plate_bb = plate->get_plate_box();
+//     }
+//
+//     auto overlaps_xy = [](const BoundingBoxf3 &a, const BoundingBoxf3 &b) {
+//         return a.min.x() < b.max.x() && b.min.x() < a.max.x() && a.min.y() < b.max.y() && b.min.y() < a.max.y();
+//     };
+//     auto fits = [&](const Vec3d &shift) {
+//         const BoundingBoxf3 moved(result_bb.min + shift, result_bb.max + shift);
+//         if (plate_bb.defined &&
+//             (moved.min.x() < plate_bb.min.x() || moved.max.x() > plate_bb.max.x() ||
+//              moved.min.y() < plate_bb.min.y() || moved.max.y() > plate_bb.max.y()))
+//             return false;
+//         for (const ModelObject *mo : model.objects)
+//             if (mo != nullptr && mo != result && overlaps_xy(moved, mo->bounding_box()))
+//                 return false;
+//         return true;
+//     };
+//
+//     const Vec3d candidates[] = {
+//         { operands_bb.max.x() - result_bb.min.x() + gap, 0., 0. },
+//         { operands_bb.min.x() - result_bb.max.x() - gap, 0., 0. },
+//         { 0., operands_bb.max.y() - result_bb.min.y() + gap, 0. },
+//         { 0., operands_bb.min.y() - result_bb.max.y() - gap, 0. },
+//     };
+//     Vec3d shift = candidates[0];
+//     for (const Vec3d &c : candidates)
+//         if (fits(c)) { shift = c; break; }
+//
+//     for (ModelInstance *inst : result->instances)
+//         inst->set_offset(inst->get_offset() + shift);
+//     result->invalidate_bounding_box();
+// }
+
 // ========================================================================================
 // BOOLEAN OPERATION ENGINE IMPLEMENTATION
 // ========================================================================================
@@ -996,7 +1050,7 @@ BooleanOperationResult BooleanOperationEngine::perform_difference(const VolumeLi
                         b_union = execute_boolean_operation(b_union, bm, MeshBooleanConfig::OP_UNION);
                         if (b_union.empty()) { result.error_message = MeshBooleanWarnings::MIN_VOLUMES_DIFFERENCE; return result; }
                     } catch (const std::exception &e) {
-                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << __LINE__ << ": " << e.what();
+                        BOOST_LOG_TRIVIAL(warning) << e.what();
                         result.error_message = MeshBooleanWarnings::GROUPING;
                         return result;
                     }
@@ -1020,7 +1074,7 @@ BooleanOperationResult BooleanOperationEngine::perform_difference(const VolumeLi
                 try {
                     accumulated_result = execute_boolean_operation(accumulated_result, b_union, MeshBooleanConfig::OP_DIFFERENCE);
                 } catch (const std::exception& e) {
-                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << __LINE__ << ": " << e.what();
+                    BOOST_LOG_TRIVIAL(warning) << e.what();
                     result.error_message = MeshBooleanWarnings::JOB_FAILED;
                     return result;
                 }
@@ -1121,7 +1175,7 @@ TriangleMesh BooleanOperationEngine::execute_boolean_operation(const TriangleMes
                                                              const TriangleMesh& mesh_b,
                                                              const std::string& operation_name) const {
     std::vector<TriangleMesh> result_meshes;
-    Slic3r::MeshBoolean::mcut::make_boolean(mesh_a, mesh_b, result_meshes, operation_name);
+    Slic3r::MeshBoolean::make_boolean(mesh_a, mesh_b, result_meshes, operation_name);
 
     if (!result_meshes.empty()) {
         return result_meshes[0];
@@ -1136,125 +1190,43 @@ TriangleMesh BooleanOperationEngine::execute_boolean_operation(const TriangleMes
 // ========================================================================================
 #if USE_ASYNC_BOOLEAN_MODE
 
-// Core boolean logic with CGAL fallback - used by async version
-std::optional<TriangleMesh> BooleanOperationEngine::execute_boolean_on_meshes_async(
-    const std::vector<TriangleMesh>& meshes,
+// Boolean of all operands in one MeshBoolean::make_boolean call. Each operand is the union
+// of its meshes; the backend resolves all of them at once, so touching or overlapping
+// parts need no pairwise pre-union.
+std::optional<TriangleMesh> BooleanOperationEngine::execute_boolean_on_operands_async(
+    const std::vector<std::vector<const TriangleMesh*>>& operands,
     const std::string& operation,
     std::function<bool()> cancel_cb,
     std::function<void(float)> progress_cb) const
 {
-    if (meshes.empty()) return std::nullopt;
+    if (operands.empty())
+        return std::nullopt;
+    if (cancel_cb && cancel_cb())
+        return std::nullopt;
 
-    if (meshes.size() == 1) {
-        return meshes[0];  // Single mesh - no operation needed
+    std::function<void(float)> sub_progress;
+    if (progress_cb)
+        sub_progress = [&progress_cb](float p) { progress_cb(std::clamp(p, 0.f, 100.f) / 100.f); };
+
+    std::vector<TriangleMesh> result_meshes;
+    try {
+        Slic3r::MeshBoolean::make_boolean(operands, result_meshes, operation, cancel_cb, sub_progress);
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(warning) << "[Mesh Boolean] Executing boolean on meshes failed: " << e.what();
+        return std::nullopt;
     }
+    if (cancel_cb && cancel_cb())
+        return std::nullopt;
+    if (result_meshes.empty())
+        return std::nullopt;
 
-    if (operation == MeshBooleanConfig::OP_INTERSECTION)
-        return accumulate_intersection_stable(meshes, cancel_cb, progress_cb);
-
-    TriangleMesh accumulated_result = meshes[0];
-    const size_t total_ops = meshes.size() - 1;
-
-    for (size_t i = 1; i < meshes.size(); ++i) {
-        // Check for cancellation
-        if (cancel_cb && cancel_cb()) {
-            return std::nullopt;
-        }
-
-        // Calculate progress for this step
-        const size_t current_op = i - 1;
-        std::function<void(float)> sub_progress_cb;
-        if (progress_cb) {
-            sub_progress_cb = [progress_cb, total_ops, current_op](float sub_progress) {
-                // Clamp sub_progress from mcut (should be 0-100, but defensive programming)
-                float clamped_sub = std::min(100.0f, std::max(0.0f, sub_progress));
-                float sub_progress_normalized = clamped_sub / 100.0f;
-                float total_progress = (float(current_op) + sub_progress_normalized) / float(total_ops);
-                // Ensure total_progress is within [0, 1]
-                total_progress = std::min(1.0f, std::max(0.0f, total_progress));
-                progress_cb(total_progress);
-            };
-        }
-
-        try {
-            // Execute boolean operation
-            std::vector<TriangleMesh> result_meshes;
-            Slic3r::MeshBoolean::mcut::make_boolean(
-                accumulated_result, meshes[i], result_meshes,
-                operation, cancel_cb, sub_progress_cb);
-
-            // Check for cancellation after operation
-            if (cancel_cb && cancel_cb()) {
-                return std::nullopt;
-            }
-
-            // Check if operation succeeded and get result
-            bool operation_returned_empty = result_meshes.empty();
-            if (!operation_returned_empty) {
-                accumulated_result = std::move(result_meshes[0]);
-            }
-
-            // Check if result is empty (either empty vector or empty mesh)
-            if (operation_returned_empty || accumulated_result.empty()) {
-                BOOST_LOG_TRIVIAL(warning) << "[Mesh Boolean] Boolean operation returned empty mesh at step " << i;
-
-                // For INTERSECTION: try CGAL as fallback
-                if (operation == MeshBooleanConfig::OP_INTERSECTION) {
-                    BOOST_LOG_TRIVIAL(info) << "[Mesh Boolean] Attempting CGAL fallback for intersection...";
-
-                    // Rebuild the mesh before the failed operation
-                    TriangleMesh acc_before = meshes[0];
-                    for (size_t j = 1; j < i; ++j) {
-                        std::vector<TriangleMesh> temp_result;
-                        Slic3r::MeshBoolean::mcut::make_boolean(
-                            acc_before, meshes[j], temp_result,
-                            operation, cancel_cb, nullptr);
-                        if (!temp_result.empty()) {
-                            acc_before = std::move(temp_result[0]);
-                            // Minimal cleanup after each step
-                            its_merge_vertices(acc_before.its);
-                            its_remove_degenerate_faces(acc_before.its);
-                        }
-                    }
-
-                    try {
-                        Slic3r::MeshBoolean::cgal::intersect(acc_before, meshes[i]);
-                        if (!acc_before.empty()) {
-                            BOOST_LOG_TRIVIAL(info) << "[Mesh Boolean] CGAL fallback succeeded!";
-                            accumulated_result = acc_before;
-                        } else {
-                            BOOST_LOG_TRIVIAL(warning) << "[Mesh Boolean] CGAL also returned empty mesh";
-                            return std::nullopt;
-                        }
-                    } catch (const std::exception& e) {
-                        BOOST_LOG_TRIVIAL(warning) << "[Mesh Boolean] CGAL fallback failed: " << e.what();
-                        return std::nullopt;
-                    }
-                } else {
-                    // For other operations, just return nullopt
-                    return std::nullopt;
-                }
-            }
-
-            // Apply mesh cleanup based on operation type
-            if (operation == MeshBooleanConfig::OP_INTERSECTION) {
-                // Aggressive cleanup for intersection
-                its_remove_degenerate_faces(accumulated_result.its);
-                its_merge_vertices(accumulated_result.its, true);
-                its_remove_degenerate_faces(accumulated_result.its, true);
-                its_compactify_vertices(accumulated_result.its, true);
-            } else {
-                // Minimal cleanup for difference/union to preserve precision
-                its_remove_degenerate_faces(accumulated_result.its);
-                its_compactify_vertices(accumulated_result.its);
-            }
-
-        } catch (const std::exception &e) {
-            BOOST_LOG_TRIVIAL(warning) << "[Mesh Boolean] Executing boolean on meshes failed: " << e.what();
-            return std::nullopt;
-        }
+    TriangleMesh result = std::move(result_meshes.front());
+    // An empty intersection is a valid answer of the backend; the caller reports it.
+    if (!result.empty()) {
+        its_remove_degenerate_faces(result.its);
+        its_compactify_vertices(result.its);
     }
-    return accumulated_result;
+    return result;
 }
 
 #endif  // USE_ASYNC_BOOLEAN_MODE
@@ -1283,6 +1255,118 @@ void BooleanOperationEngine::update_delete_list(BooleanOperationResult& result,
             result.volumes_to_delete.push_back(volumes[i].model_volume);
         }
     }
+}
+
+// Copy triangle by triangle: FacetsAnnotation has no public assignment, and assign() does
+// nothing when the two timestamps happen to match (fresh annotations all start at 1).
+static void copy_facets_annotation(const FacetsAnnotation &src, FacetsAnnotation &dst)
+{
+    dst.reset();
+    for (const std::pair<int, int> &entry : src.get_data().first) {
+        const std::string s = src.get_triangle_as_string(entry.first);
+        if (! s.empty())
+            dst.set_triangle_from_string(entry.first, s);
+    }
+}
+
+// Worker-thread paint reprojection for the async boolean: reprojects the copied operand
+// paint onto every result mesh, in the frame create_result_volume() will give it (same
+// transform, so the faces and their vertex order match the final volume). Fills
+// data.result_paints; progress is 0-100 over all results. Returns false if canceled.
+static bool reproject_job_paint(BooleanJobData &data, const std::function<void(int)> &progress,
+                                const std::function<bool()> &cancel)
+{
+    const size_t result_count = data.result.result_meshes.size();
+    data.result_paints.assign(result_count, nullptr);
+    if (data.paint_operands.empty() || result_count == 0)
+        return true;
+
+    for (size_t i = 0; i < result_count && i < data.volumes_a.size(); ++i) {
+        const Transform3d &frame     = data.volumes_a[i].result_frame;
+        const Transform3d  frame_inv = frame.inverse();
+        auto paint  = std::make_shared<PaintKeepPrepared>();
+        paint->mesh = data.result.result_meshes[i];
+        paint->mesh.transform(frame_inv, true);
+
+        std::vector<PaintSourceVolume> sources;
+        sources.reserve(data.paint_operands.size());
+        for (const BooleanJobData::PaintOperand &op : data.paint_operands) {
+            PaintSourceVolume s;
+            s.mesh                  = &op.paint->mesh;
+            s.supported             = &op.paint->supported;
+            s.seam                  = &op.paint->seam;
+            s.mmu                   = &op.paint->mmu;
+            s.fuzzy                 = &op.paint->fuzzy;
+            s.source_to_destination = frame_inv * op.world;
+            s.base_filament         = op.base_filament;
+            sources.push_back(s);
+        }
+        auto result_progress = [&progress, i, result_count](int percent, const char *) {
+            if (progress)
+                progress(int((i * 100 + size_t(std::clamp(percent, 0, 100))) / result_count));
+        };
+        if (! reproject_paint_from_volumes(paint->mesh, sources, paint->supported, paint->seam, paint->mmu, paint->fuzzy,
+                                           result_progress, cancel, &frame)) {
+            if (cancel && cancel())
+                return false;
+            continue;
+        }
+        data.result_paints[i] = std::move(paint);
+    }
+    return true;
+}
+
+// Shared paint reprojection for boolean results. Maps each operand's paint into the
+// result volume's local frame (source_to_destination = dst_world^-1 * operand_world)
+// and reprojects it via the geometric sampler. Used by BOTH the sync
+// (apply_result_to_model) and the async completion paths - the async path is the
+// default and creates result volumes directly, bypassing apply_result_to_model, so
+// without this call there the boolean result loses all paint.
+static void reproject_boolean_paint(ModelVolume *new_volume,
+                                    const Transform3d &dst_world,
+                                    const std::vector<std::pair<ModelVolume *, Transform3d>> &operands)
+{
+    if (new_volume == nullptr || operands.empty())
+        return;
+    // Nothing to carry when no operand is painted and they all print in one filament: the
+    // result volume's own extruder already stands for them. A part that is unpainted but
+    // assigned a different filament still has to be carried, or it loses its colour.
+    bool any_paint = false, mixed_filament = false;
+    int  first_filament = -1;
+    for (const auto &op : operands) {
+        if (op.first == nullptr)
+            continue;
+        if (! op.first->mmu_segmentation_facets.empty() || ! op.first->supported_facets.empty() ||
+            ! op.first->seam_facets.empty() || ! op.first->fuzzy_skin_facets.empty())
+            any_paint = true;
+        const int filament = op.first->extruder_id();
+        if (first_filament < 0)
+            first_filament = filament;
+        else if (filament != first_filament)
+            mixed_filament = true;
+    }
+    if (! any_paint && ! mixed_filament)
+        return;
+    const Transform3d dst_world_inv = dst_world.inverse();
+    std::vector<PaintSourceVolume> sources;
+    sources.reserve(operands.size());
+    for (const auto &op : operands) {
+        if (op.first == nullptr)
+            continue;
+        PaintSourceVolume s;
+        s.mesh                  = &op.first->mesh();
+        s.supported             = &op.first->supported_facets;
+        s.seam                  = &op.first->seam_facets;
+        s.mmu                   = &op.first->mmu_segmentation_facets;
+        s.fuzzy                 = &op.first->fuzzy_skin_facets;
+        s.source_to_destination = dst_world_inv * op.second;
+        s.base_filament         = op.first->extruder_id(); // bake solid part color into paint
+        sources.push_back(s);
+    }
+    (void) reproject_paint_from_volumes(new_volume->mesh(), sources,
+        new_volume->supported_facets, new_volume->seam_facets,
+        new_volume->mmu_segmentation_facets, new_volume->fuzzy_skin_facets,
+        nullptr, nullptr, &dst_world);
 }
 
 //NOTE: keep watching
@@ -1363,6 +1447,45 @@ void BooleanOperationEngine::apply_result_to_model(const BooleanOperationResult&
         return true;
     };
 
+    // Carry painting (colour / support / seam / fuzzy skin) from the boolean operands onto
+    // each rebuilt result volume. For a difference only the A group contributes: the B tool
+    // carves new surface, which belongs to the part that remains, not to the tool.
+    auto instance_matrix_of = [](const ModelObject *obj) -> Transform3d {
+        return (obj != nullptr && !obj->instances.empty() && obj->instances[0]) ?
+            obj->instances[0]->get_matrix(false) : Transform3d::Identity();
+    };
+    auto reproject_paint_onto = [&](ModelVolume *new_volume, ModelVolume *source_volume) {
+        // "Keep all painting" off: leave the result as a plain single-color mesh.
+        if (!settings.preserve_color)
+            return;
+        if (new_volume == nullptr)
+            return;
+        std::vector<std::pair<ModelVolume *, Transform3d>> operands;
+        auto add_object_parts = [&](ModelObject *o) {
+            if (o == nullptr)
+                return;
+            for (ModelVolume *v : o->volumes)
+                if (v != nullptr && v != new_volume && v->is_model_part())
+                    operands.emplace_back(v, instance_matrix_of(o) * v->get_matrix());
+        };
+        if (mode == MeshBooleanOperation::Difference) {
+            // A - B: only the A minuend contributes; B (the tool) must not leave any paint.
+            // The surface B newly carves belongs to the part that remains, and is filled
+            // with the nearest A operand's plain filament by the reprojection itself.
+            if (settings.target_mode == BooleanTargetMode::Part) {
+                if (source_volume != nullptr && source_volume != new_volume && source_volume->is_model_part())
+                    operands.emplace_back(source_volume, instance_matrix_of(target_object) * source_volume->get_matrix());
+            } else {
+                for (ModelObject *o : a_group_objects) add_object_parts(o);
+            }
+        } else if (settings.target_mode == BooleanTargetMode::Part) {
+            add_object_parts(target_object);
+        } else {
+            for (ModelObject *o : participating_objects) add_object_parts(o);
+        }
+        reproject_boolean_paint(new_volume, instance_matrix_of(target_object) * new_volume->get_matrix(), operands);
+    };
+
     // ===== STEP 2: Create new result volumes =====
     // Collect sources that need to be replaced (deleted after new volumes are created)
     std::vector<ModelVolume*> sources_to_replace;
@@ -1377,6 +1500,9 @@ void BooleanOperationEngine::apply_result_to_model(const BooleanOperationResult&
         ModelVolume* new_volume = create_result_volume(target_object, result.result_meshes[i], source_volume);
         if (!new_volume) continue;
         new_volume->set_type(ModelVolumeType::MODEL_PART);
+
+        // Preserve the operands' painting on the rebuilt result.
+        reproject_paint_onto(new_volume, source_volume);
 
         // Mark source for replacement if policy allows
         if (should_replace_source(source_volume)) {
@@ -1482,7 +1608,8 @@ void BooleanOperationEngine::apply_result_to_model(const BooleanOperationResult&
 //NOTE: keep watching
 ModelVolume* BooleanOperationEngine::create_result_volume(ModelObject* target_object,
                                                         const TriangleMesh& result_mesh,
-                                                        ModelVolume* source_volume) {
+                                                        ModelVolume* source_volume,
+                                                        const Transform3d* source_world) {
     // Convert world mesh to target's local space using target instance and source volume transforms:
     // local = (T_inst_target * T_vol_source)^{-1} * world
     TriangleMesh local_mesh = result_mesh;
@@ -1496,7 +1623,8 @@ ModelVolume* BooleanOperationEngine::create_result_volume(ModelObject* target_ob
         source_volume_matrix = source_volume->get_transformation().get_matrix();
 
     // World -> (target instance * source volume) local
-    Transform3d world_to_target_local = (target_instance_matrix * source_volume_matrix).inverse();
+    Transform3d world_to_target_local = source_world ? source_world->inverse() :
+                                                       (target_instance_matrix * source_volume_matrix).inverse();
     local_mesh.transform(world_to_target_local, true);
 
     // Create new volume with the local coordinate mesh (no re-centering), then copy metadata
@@ -1572,7 +1700,7 @@ void BooleanOperationEngine::delete_volumes_from_model(const std::vector<ModelVo
 // ========================================================================================
 
 // Execute boolean on VolumeInfo (with transformation)
-// NOTE: This is NOT used by async version - async uses execute_boolean_on_meshes_async
+// NOTE: This is NOT used by async version - async uses execute_boolean_on_operands_async
 std::optional<TriangleMesh> BooleanOperationEngine::execute_boolean_on_meshes(
     const std::vector<VolumeInfo> &volumes,
     const std::string &operation) const
@@ -1727,7 +1855,7 @@ BooleanOperationResult BooleanOperationEngine::part_level_sub(
                     return result;
                 }
             } catch (const std::exception& e) {
-                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << __LINE__ << ": " << e.what();
+                BOOST_LOG_TRIVIAL(warning) << e.what();
                 result.error_message = MeshBooleanWarnings::JOB_FAILED;
                 return result;
             }
@@ -1765,18 +1893,25 @@ GLGizmoMeshBoolean::GLGizmoMeshBoolean(GLCanvas3D& parent, unsigned int sprite_i
     m_ui = std::make_unique<MeshBooleanUI>();
     m_ui->set_volume_manager(&m_volume_manager);
     m_ui->set_warning_manager(&m_warning_manager);
+    m_ui->on_refresh_operands = [this]() {
+        // The tabs, lists and Entity Only checkbox have already drawn this frame.
+        sync_panel_settings();
+        update_operand_status(collect_operands());
+    };
+
+    m_ui->on_repair_part = [this](ObjectID object, ObjectID volume) { queue_part_repair(object, volume); };
+    m_ui->is_operation_busy = [this]() { return is_operation_busy(); };
 
     // Setup UI callbacks
     m_ui->on_execute_mesh_boolean = [this]() {
         execute_mesh_boolean();
     };
     m_ui->on_reset_operation = [this]() {
-        const Selection& selection = m_parent.get_selection();
         size_t cur_snapshot_time = wxGetApp().plater()->get_active_snapshot_time();
         if(cur_snapshot_time < m_last_snapshot_time) return;
+        m_repaired_volume_ids.clear();
         wxGetApp().plater()->undo_redo_to(m_last_snapshot_time);
         init_volume_manager();
-        m_volume_manager.update_obj_lists(selection);
         restore_list_color_overrides();
         apply_color_overrides_for_mode(m_ui->get_selected_operation());
         m_warning_manager.clear_warnings();
@@ -1801,7 +1936,8 @@ GLGizmoMeshBoolean::GLGizmoMeshBoolean(GLCanvas3D& parent, unsigned int sprite_i
             }
         }
 
-        // Refresh object caches after list changes
+        // Refresh object caches after list changes.
+        m_scene_selection = selected_scene_indices(m_parent.get_selection());
         m_volume_manager.update_obj_lists(m_parent.get_selection());
 
         // Handle color overrides - refresh them after list changes
@@ -1828,6 +1964,11 @@ GLGizmoMeshBoolean::GLGizmoMeshBoolean(GLCanvas3D& parent, unsigned int sprite_i
         return m_async_boolean_operation_progress;
     };
 
+    m_ui->get_async_status = [this]() -> std::string {
+        std::lock_guard<std::mutex> lk(m_async_mutex);
+        return m_async_status;
+    };
+
     m_ui->on_cancel_async_operation = [this]() {
         m_async_job_cancel_requested = true;
         if (m_current_job_data) {
@@ -1837,18 +1978,22 @@ GLGizmoMeshBoolean::GLGizmoMeshBoolean(GLCanvas3D& parent, unsigned int sprite_i
 
 }
 
-GLGizmoMeshBoolean::~GLGizmoMeshBoolean()
-{
-    restore_list_color_overrides();
-    m_volume_manager.clear_all();
-}
+// Must not touch m_parent here. GLCanvas3D declares m_gizmos before m_volumes and m_selection,
+// so both are already destroyed when the gizmos go. Clearing the color overrides here ran
+// unordered_map::clear() on the destroyed map and freed its nodes a second time whenever the
+// gizmo was still open, e.g. switching language right after a part-mode boolean. The overrides
+// live in the canvas and go with it; closing the gizmo (on_set_state, close_from_render) still
+// restores them.
+GLGizmoMeshBoolean::~GLGizmoMeshBoolean() = default;
 
 
 // ========================== EVENT HANDLING ==========================
 
 bool GLGizmoMeshBoolean::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_position, bool shift_down, bool alt_down, bool control_down)
 {
-    // Only handle events when the gizmo is active
+    if (m_state != EState::On) return false;
+    if (is_operation_busy()) return true;
+    if (!sync_volume_manager()) return false;
 
         const Selection& selection = m_parent.get_selection();
         const GLVolume* clicked_volume = get_first_hovered_gl_volume(m_parent);
@@ -1935,6 +2080,8 @@ bool GLGizmoMeshBoolean::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                     selection_ref.add_object((unsigned int)clicked_volume->object_idx(), /*as_single_selection*/false);
                 }
 
+                m_scene_selection = selected_scene_indices(selection_ref);
+                m_volume_manager.update_obj_lists(selection_ref);
                 // Re-apply color overrides so newly added indices get list colors immediately
                 apply_color_overrides_for_mode(m_operation_mode);
                 refresh_canvas();
@@ -1951,59 +2098,95 @@ std::string GLGizmoMeshBoolean::get_icon_filename(bool b_dark_mode) const
     return b_dark_mode ? "toolbar_meshboolean_dark.svg" : "toolbar_meshboolean.svg";
 }
 
-bool GLGizmoMeshBoolean::is_on_same_plate(const Selection& selection) const
+void GLGizmoMeshBoolean::save_object_visibility() const
 {
-    const auto &content = selection.get_content();
-    if (content.empty()) return false;
+    // Snapshot per-object visibility (keyed by the stable ModelObject id, not the volatile
+    // index) BEFORE we hide anything, so it survives the objects being added/removed by the
+    // boolean.
+    //
+    // Visibility here must mean "did the user hide this object" (the object-list eye icon),
+    // NOT the transient GLVolume::is_active render flag. is_active is also cleared for
+    // objects that merely sit on another plate (and by gizmos/selection), so keying off it
+    // recorded those as hidden and restore_object_visibility() then switched them off on
+    // exit - whereas the old behavior revealed everything. ModelInstance::printable is the
+    // user-driven eye-icon state, so an object counts as visible when any instance is
+    // printable, independent of which plate is current.
+    m_saved_object_visibility.clear();
+    const Model *model = m_parent.get_model();
+    if (model == nullptr)
+        return;
+    for (const ModelObject *mo : model->objects) {
+        if (mo == nullptr)
+            continue;
+        bool user_visible = false;
+        for (const ModelInstance *inst : mo->instances)
+            if (inst != nullptr && inst->printable) { user_visible = true; break; }
+        m_saved_object_visibility[mo->id()] = user_visible;
+    }
+    m_object_visibility_saved = true;
+}
 
-    auto &plate_list = wxGetApp().plater()->get_partplate_list();
-    int target_plate = -1;
-    PartPlate* target = nullptr;
-
-    for (const auto &kv : content) {
-        int obj_id = kv.first;
-        if (obj_id >= 1000) continue; // skip wipe tower
-        for (int inst_id : kv.second) {
-            if (inst_id < 0) inst_id = 0;
-            if (target_plate < 0) {
-                target_plate = plate_list.find_instance(obj_id, inst_id);
-                if (target_plate < 0) return false;
-                target = plate_list.get_plate(target_plate);
-                if (!target) return false;
-            } else {
-                if (!target->contain_instance_totally(obj_id, inst_id))
-                    return false;
-            }
+void GLGizmoMeshBoolean::restore_object_visibility() const
+{
+    // No snapshot (e.g. part mode) -> keep the previous behavior of revealing everything.
+    if (!m_object_visibility_saved) {
+        m_parent.toggle_model_objects_visibility(true);
+        return;
+    }
+    const Model *model = m_parent.get_model();
+    // Hide all, then re-show only what was visible on entry. Objects created while the gizmo
+    // was open (e.g. the boolean result) are not in the snapshot and default to visible.
+    hide_all_model_objects();
+    if (model != nullptr) {
+        for (ModelObject *mo : model->objects) {
+            if (mo == nullptr)
+                continue;
+            const auto it = m_saved_object_visibility.find(mo->id());
+            const bool visible = (it == m_saved_object_visibility.end()) ? true : it->second;
+            if (visible)
+                m_parent.toggle_model_objects_visibility(true, mo, -1);
         }
     }
-    return true;
+    m_saved_object_visibility.clear();
+    m_object_visibility_saved = false;
 }
 
 void GLGizmoMeshBoolean::apply_object_visibility(const Selection& selection) const
 {
     const auto &volume_idxs = selection.get_volume_idxs();
-    if (!volume_idxs.empty()) {
-        const GLVolume *first = selection.get_volume(*volume_idxs.begin());
-        if (first) {
-            int obj_id = first->object_idx();
-            int inst_id = first->instance_idx();
-            if (inst_id < 0) inst_id = 0;
-            auto &plate_list = wxGetApp().plater()->get_partplate_list();
-            int plate_idx = plate_list.find_instance(obj_id, inst_id);
-            if (plate_idx >= 0) {
-                if (plate_idx == m_last_plate_idx_for_visibility) return; // no change
-                // hide all, then show the same plate objects
-                m_parent.toggle_model_objects_visibility(false);
-                PartPlate *plate = plate_list.get_plate(plate_idx);
-                if (plate) {
-                    auto objs = plate->get_objects_on_this_plate();
-                    for (ModelObject *mo : objs) {
-                        m_parent.toggle_model_objects_visibility(true, mo, -1);
-                    }
-                }
-                m_last_plate_idx_for_visibility = plate_idx;
-            }
-        }
+    if (volume_idxs.empty())
+        return;
+    const Model *model = m_parent.get_model();
+    if (model == nullptr)
+        return;
+
+    // Show ONLY the objects participating in the boolean (the user-selected objects) and
+    // hide everything else - including unrelated objects that merely share the same plate,
+    // such as the result of a previous boolean. The gizmo does not enable InstancesHider,
+    // so this is the only place other objects get hidden; showing the whole plate here left
+    // those siblings visible.
+    hide_all_model_objects();
+    std::set<int> shown_objects;
+    for (unsigned int idx : volume_idxs) {
+        const GLVolume *glv = selection.get_volume(idx);
+        if (glv == nullptr)
+            continue;
+        const int obj_id = glv->object_idx();
+        if (obj_id < 0 || obj_id >= (int)model->objects.size())
+            continue;
+        if (!shown_objects.insert(obj_id).second)
+            continue; // already shown
+        m_parent.toggle_model_objects_visibility(true, model->objects[obj_id], -1);
+    }
+
+    // Remember the operands' plate. Recomputed every call (no early-out) because the set of
+    // participating objects can change while staying on the same plate.
+    auto &plate_list = wxGetApp().plater()->get_partplate_list();
+    const GLVolume *first = selection.get_volume(*volume_idxs.begin());
+    if (first != nullptr) {
+        int inst_id = first->instance_idx();
+        if (inst_id < 0) inst_id = 0;
+        m_last_plate_idx_for_visibility = plate_list.find_instance(first->object_idx(), inst_id);
     }
 }
 
@@ -2012,10 +2195,23 @@ void GLGizmoMeshBoolean::apply_part_visibility(const Selection& selection) const
     const int obj_idx = selection.get_object_idx();
     if (obj_idx < 0) return;
     const int inst_idx = selection.get_instance_idx();
-    m_parent.toggle_model_objects_visibility(false);
     const Model *model = m_parent.get_model();
     if (!model || obj_idx >= (int)model->objects.size()) return;
+    hide_all_model_objects();
     m_parent.toggle_model_objects_visibility(true, model->objects[obj_idx], inst_idx);
+    for (const ModelObject *mo : model->objects)
+        if (mo != nullptr && m_kept_result_objects.count(mo->id()))
+            m_parent.toggle_model_objects_visibility(true, mo, -1);
+}
+
+void GLGizmoMeshBoolean::hide_all_model_objects() const
+{
+    const Model *model = m_parent.get_model();
+    if (model == nullptr)
+        return;
+    for (const ModelObject *mo : model->objects)
+        if (mo != nullptr)
+            m_parent.toggle_model_objects_visibility(false, mo, -1);
 }
 
 bool GLGizmoMeshBoolean::on_init()
@@ -2032,13 +2228,17 @@ bool GLGizmoMeshBoolean::on_init()
 
 bool GLGizmoMeshBoolean::on_is_activable() const
 {
+    if (m_repair_refreshing && m_state == EState::On) return true;
     const Selection& selection = m_parent.get_selection();
     if (selection.is_empty())
         return false;
 
-    // Object mode: select 2 or more objects (full object or instance)
+    // Object mode: select 2 or more objects (full object or instance).
+    // Boolean runs in world space from each object's instance transform, so it does not
+    // require the objects to sit (fully) on a plate. Off-plate / cross-plate selections are
+    // allowed; the result is placed back on the bed afterwards (ensure_on_bed()).
     if (selection.is_multiple_full_object() || selection.is_multiple_full_instance())
-        return is_on_same_plate(selection);
+        return true;
 
     // Part mode: single object, and it contains at least 2 meshes
     bool is_activa_when_off = m_state == EState::Off && (selection.is_single_full_object() || selection.is_single_full_instance());
@@ -2090,8 +2290,12 @@ void GLGizmoMeshBoolean::on_render()
 
 void GLGizmoMeshBoolean::on_set_state()
 {
-
+    ++m_repair_revision;
+    m_repaired_volume_ids.clear();
+    m_scene_selection.clear();
+    m_scene_dirty = true;
     m_warning_manager.clear_warnings();
+    m_kept_result_objects.clear();
     if (m_state == EState::On) {
         const Selection& selection = m_parent.get_selection();
         m_target_mode = update_cur_mode(selection);
@@ -2100,15 +2304,21 @@ void GLGizmoMeshBoolean::on_set_state()
             m_state = EState::Off;
             m_volume_manager.clear_all();
             restore_list_color_overrides();
-            m_parent.toggle_model_objects_visibility(true);
+            restore_object_visibility();
             m_last_plate_idx_for_visibility = -1;
             return;
         }
-        if (m_target_mode == BooleanTargetMode::Object) apply_object_visibility(selection);
-        if (m_ui) m_ui->set_target_mode(m_target_mode);
+        if (m_target_mode == BooleanTargetMode::Object) {
+            // Remember the pre-tool visibility so exit can restore it (see restore_object_visibility).
+            save_object_visibility();
+            apply_object_visibility(selection);
+        } else {
+            apply_part_visibility(selection);
+        }
+        m_ui->set_target_mode(m_target_mode);
+        m_ui->set_native_repair_available(is_win10_model_repair_available());
 
         init_volume_manager();
-        m_volume_manager.update_obj_lists(selection);
 
         // Apply color override immediately based on operation mode
         apply_color_overrides_for_mode(m_operation_mode);
@@ -2129,20 +2339,30 @@ void GLGizmoMeshBoolean::on_set_state()
         restore_list_color_overrides();
         m_volume_manager.clear_all();
         m_target_mode = BooleanTargetMode::Unknown;
-        m_parent.toggle_model_objects_visibility(true);
+        restore_object_visibility();
         m_last_plate_idx_for_visibility = -1;
     }
 }
 
+// Closing by assigning m_state skips on_set_state(), so run its Off cleanup here.
+void GLGizmoMeshBoolean::close_from_render()
+{
+    ++m_repair_revision;
+    m_repaired_volume_ids.clear();
+    m_scene_selection.clear();
+    m_kept_result_objects.clear();
+    restore_list_color_overrides();
+    m_volume_manager.clear_all();
+    m_target_mode = BooleanTargetMode::Unknown;
+    restore_object_visibility();
+    m_last_plate_idx_for_visibility = -1;
+    m_state = EState::Off;
+}
+
 CommonGizmosDataID GLGizmoMeshBoolean::on_get_requirements() const
 {
-    // Object mode: do not hide other objects;
-    // Part mode: hide other objects (enable InstancesHider)
-    if (m_target_mode == BooleanTargetMode::Part) {
-        return CommonGizmosDataID(
-            int(CommonGizmosDataID::SelectionInfo)
-          | int(CommonGizmosDataID::InstancesHider));
-    }
+    // No InstancesHider in either mode: it raises the "Only the object being edited is visible"
+    // notification. Visibility is managed by apply_object_visibility / apply_part_visibility.
     return CommonGizmosDataID(int(CommonGizmosDataID::SelectionInfo));
 }
 
@@ -2150,46 +2370,34 @@ CommonGizmosDataID GLGizmoMeshBoolean::on_get_requirements() const
 
 void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_limit)
 {
-    // Delegate to UI layer, but handle gizmo state changes here
-    const Selection &sel = m_parent.get_selection();
-    m_target_mode = update_cur_mode(sel);
-    if (sel.get_content().empty() || m_target_mode == BooleanTargetMode::Unknown) {
-        restore_list_color_overrides();
-        m_state = EState::Off;
+    if (m_repair_refreshing) return;
+    if (!sync_volume_manager()) {
+        close_from_render();
         return;
-    }
-    // Rebuild lists and color/visibility when selection changes (undo/redo)
-    if (m_volume_manager.selection_changed(sel)) {
-        init_volume_manager();
-        m_volume_manager.update_obj_lists(sel);
-        restore_list_color_overrides();
-        apply_color_overrides_for_mode(m_operation_mode);
-        // Set visibility
-        if (m_target_mode == BooleanTargetMode::Object) apply_object_visibility(sel);
-        else apply_part_visibility(sel);
     }
 
     bool has_any_items = !m_volume_manager.get_working_list().empty()
                         || !m_volume_manager.get_list_a().empty()
                         || !m_volume_manager.get_list_b().empty();
     if (!has_any_items) {
-        restore_list_color_overrides();
-        m_state = EState::Off;
+        close_from_render();
         return;
     }
 
     // Safety check: if UI is not available, close the gizmo
     if (!m_ui) {
-        restore_list_color_overrides();
-        m_state = EState::Off;
+        close_from_render();
         return;
     }
 
-    // Manage ImGui window lifecycle (Gizmo's responsibility)
-    y = std::min(y, bottom_limit - ImGui::GetWindowHeight());
+    // Use this panel's previous height, not the currently active ImGui window's.
+    if (const auto* window = ImGui::FindWindowByName("MeshBoolean"))
+        y = std::clamp(y, 0.0f, std::max(0.0f, bottom_limit - window->Size.y));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, std::max(1.0f, bottom_limit)));
 
     static float last_y = 0.0f;
     static float last_w = 0.0f;
+    static float last_h = 0.0f;
 
     const float currt_scale = m_parent.get_scale();
     ImGuiWrapper::push_toolbar_style(currt_scale);
@@ -2202,32 +2410,22 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
         m_ui->set_target_mode(m_target_mode);
         m_ui->set_keep_original_models(m_keep_original_models);
         m_ui->set_entity_only(m_entity_only);
+        m_ui->set_preserve_color(m_preserve_color);
 
         m_ui->render_content(m_parent, GLGizmoBase::m_imgui, GLGizmoBase::m_is_dark_mode);
 
-        if (m_keep_original_models != m_ui->get_keep_original_models() ||
-            m_entity_only != m_ui->get_entity_only() ||
-            m_operation_mode != m_ui->get_selected_operation()){
-            m_warning_manager.clear_warnings();
-        }
-
-        // Get updated values from UI
-        m_operation_mode = m_ui->get_selected_operation();
-        m_target_mode = m_ui->get_target_mode();
-        m_keep_original_models = m_ui->get_keep_original_models();
-        m_entity_only = m_ui->get_entity_only();
     }
 
     // Close ImGui window (Gizmo's responsibility)
     float win_w = ImGui::GetWindowWidth();
-    if (last_w != win_w || last_y != y) {
+    float win_h = ImGui::GetWindowHeight();
+    if (last_w != win_w || last_h != win_h || last_y != y) {
         // ask canvas for another frame to render the window in the correct position
         m_imgui->set_requires_extra_frame();
         refresh_canvas();
-        if (last_w != win_w)
-            last_w = win_w;
-        if (last_y != y)
-            last_y = y;
+        last_w = win_w;
+        last_h = win_h;
+        last_y = y;
     }
 
     GizmoImguiEnd();
@@ -2274,13 +2472,78 @@ void GLGizmoMeshBoolean::render_selected_bounding_boxes()
     }
 }
 
-void GLGizmoMeshBoolean::init_volume_manager(){
+void GLGizmoMeshBoolean::init_volume_manager()
+{
     const Selection& selection = m_parent.get_selection();
     if (m_target_mode == BooleanTargetMode::Part) m_volume_manager.init_part_mode_lists(selection);
     else m_volume_manager.init_object_mode_lists(selection);
+    m_volume_manager.update_obj_lists(selection);
+    m_scene_selection = selected_scene_indices(selection);
+    m_scene_dirty = false;
 }
 
+GLGizmoMeshBoolean::SceneIndices GLGizmoMeshBoolean::selected_scene_indices(const Selection& selection)
+{
+    SceneIndices indices;
+    for (unsigned int index : selection.get_volume_idxs()) {
+        if (const GLVolume* volume = selection.get_volume(index))
+            indices.emplace(volume->geometry_id, index);
+    }
+    return indices;
+}
 
+bool GLGizmoMeshBoolean::same_scene_ids(const SceneIndices& a, const SceneIndices& b)
+{
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
+        [](const auto& lhs, const auto& rhs) { return lhs.first == rhs.first; });
+}
+
+VolumeListManager::IndexMap GLGizmoMeshBoolean::remap_scene_indices(const SceneIndices& before, const SceneIndices& after,
+                                                                  ObjectID old_volume, ObjectID new_volume)
+{
+    VolumeListManager::IndexMap remapped;
+    for (const auto& [geometry, index] : before) {
+        auto key = geometry;
+        if (old_volume.valid() && key.first == old_volume.id)
+            key.first = new_volume.id;
+        const auto it = after.find(key);
+        if (it != after.end()) remapped.emplace(index, it->second);
+    }
+    return remapped;
+}
+
+bool GLGizmoMeshBoolean::sync_volume_manager()
+{
+    const Selection& selection = m_parent.get_selection();
+    const BooleanTargetMode mode = update_cur_mode(selection);
+    if (mode == BooleanTargetMode::Unknown || selection.get_content().empty()) return false;
+
+    const auto& selected = selection.get_volume_idxs();
+    if (!m_scene_dirty && m_target_mode == mode && m_scene_selection.size() == selected.size() &&
+        std::all_of(m_scene_selection.begin(), m_scene_selection.end(), [&](const auto& entry) {
+            const auto& [id, index] = entry;
+            const GLVolume* volume = selection.get_volume(index);
+            return volume && volume->geometry_id == id && selected.count(index) != 0;
+        })) return true;
+
+    SceneIndices current = selected_scene_indices(selection);
+    if (mode != m_target_mode || !same_scene_ids(m_scene_selection, current)) {
+        m_target_mode = mode;
+        init_volume_manager();
+    } else {
+        // A reload without a selection change should not replace the user's A/B groups.
+        if (m_scene_selection != current)
+            m_volume_manager.remap_indices(remap_scene_indices(m_scene_selection, current));
+        m_scene_selection = std::move(current);
+        m_volume_manager.update_obj_lists(selection);
+        m_scene_dirty = false;
+    }
+    restore_list_color_overrides();
+    apply_color_overrides_for_mode(m_operation_mode);
+    if (mode == BooleanTargetMode::Object) apply_object_visibility(selection);
+    else apply_part_visibility(selection);
+    return true;
+}
 
 void GLGizmoMeshBoolean::on_change_color_mode(bool is_dark)
 {
@@ -2295,6 +2558,10 @@ void GLGizmoMeshBoolean::on_change_color_mode(bool is_dark)
 void GLGizmoMeshBoolean::on_load(cereal::BinaryInputArchive &ar)
 {
     ar(m_enable, m_operation_mode, m_target_mode, m_keep_original_models, m_entity_only);
+    m_ui->set_entity_only(m_entity_only);
+    ++m_repair_revision;
+    m_scene_dirty = true;
+    m_ui->set_native_repair_available(is_win10_model_repair_available());
 }
 
 void GLGizmoMeshBoolean::on_save(cereal::BinaryOutputArchive &ar) const
@@ -2302,34 +2569,350 @@ void GLGizmoMeshBoolean::on_save(cereal::BinaryOutputArchive &ar) const
     ar(m_enable, m_operation_mode, m_target_mode, m_keep_original_models, m_entity_only);
 }
 
+void GLGizmoMeshBoolean::sync_panel_settings()
+{
+    if (m_keep_original_models != m_ui->get_keep_original_models() ||
+        m_entity_only != m_ui->get_entity_only() ||
+        m_operation_mode != m_ui->get_selected_operation())
+        m_warning_manager.clear_warnings();
+
+    m_operation_mode = m_ui->get_selected_operation();
+    m_keep_original_models = m_ui->get_keep_original_models();
+    m_entity_only = m_ui->get_entity_only();
+    m_preserve_color = m_ui->get_preserve_color();
+}
+
+GLGizmoMeshBoolean::Operands GLGizmoMeshBoolean::collect_operands() const
+{
+    const Selection& selection = m_parent.get_selection();
+    const auto collect = [&](const std::vector<unsigned int>& indices) {
+        std::vector<Operand> result;
+        result.reserve(indices.size());
+        for (const unsigned int index : indices) {
+            const GLVolume* gl_volume = selection.get_volume(index);
+            if (!gl_volume || gl_volume->is_wipe_tower || gl_volume->is_extrusion_path)
+                continue;
+            const ModelVolume* volume = get_model_volume(*gl_volume, selection.get_model()->objects);
+            if (volume && gl_volume->geometry_id.first == volume->id().id && !volume->mesh().empty() &&
+                (!m_entity_only || volume->is_model_part()))
+                result.push_back({volume, gl_volume});
+        }
+        return result;
+    };
+
+    if (m_operation_mode == MeshBooleanOperation::Difference)
+        return {collect(m_volume_manager.get_list_a()), collect(m_volume_manager.get_list_b())};
+    if (m_operation_mode == MeshBooleanOperation::Union || m_operation_mode == MeshBooleanOperation::Intersection)
+        return {collect(m_volume_manager.get_working_list()), {}};
+    return {};
+}
+
+const std::string* GLGizmoMeshBoolean::operand_count_error(const Operands& operands) const
+{
+    if (m_operation_mode == MeshBooleanOperation::Difference)
+        return operands.a.empty() || operands.b.empty() ? &MeshBooleanWarnings::MIN_VOLUMES_DIFFERENCE : nullptr;
+    if (operands.a.size() < 2)
+        return m_operation_mode == MeshBooleanOperation::Union ? &MeshBooleanWarnings::MIN_VOLUMES_UNION :
+                                                                &MeshBooleanWarnings::MIN_VOLUMES_INTERSECTION;
+    if (m_operation_mode == MeshBooleanOperation::Intersection && m_target_mode == BooleanTargetMode::Object) {
+        const ModelObject* first = operands.a.front().volume->get_object();
+        if (std::all_of(operands.a.begin(), operands.a.end(),
+                        [first](const Operand& operand) { return operand.volume->get_object() == first; }))
+            return &MeshBooleanWarnings::MIN_OBJECTS_INTERSECTION;
+    }
+    return nullptr;
+}
+
+void GLGizmoMeshBoolean::update_operand_status(const Operands& operands)
+{
+    std::vector<MeshBooleanRepairRow> rows;
+    std::set<ObjectID> listed;
+    for (const auto* group : {&operands.a, &operands.b}) {
+        for (const auto& operand : *group) {
+            const ModelVolume& volume = *operand.volume;
+            const bool defective = MeshBoolean::has_operand_edge_defects(volume.mesh().stats());
+            // A part may occur in more than one GL instance; repair its source mesh only once.
+            if ((!defective && !m_repaired_volume_ids.count(volume.id())) || !listed.insert(volume.id()).second)
+                continue;
+            const ModelObject& object = *volume.get_object();
+            std::string name = volume.name;
+            if (m_target_mode == BooleanTargetMode::Object) {
+                name = object.name;
+                if (object.volumes.size() > 1 && !volume.name.empty())
+                    name += " / " + volume.name;
+            }
+            rows.push_back({object.id(), volume.id(), std::move(name), defective});
+        }
+    }
+    const auto* count_error = operand_count_error(operands);
+    m_ui->set_operand_status(count_error ? *count_error : std::string{}, std::move(rows));
+}
+
+void GLGizmoMeshBoolean::queue_part_repair(ObjectID object_id, ObjectID volume_id)
+{
+    if (m_state != EState::On || is_operation_busy()) return;
+    m_repair_busy = true;
+    const size_t revision = m_repair_revision;
+    // Native dialogs yield to wx; do not start one inside an ImGui frame.
+    wxGetApp().CallAfter([owner = this, revision, object_id, volume_id] {
+        auto* plater = wxGetApp().plater();
+        auto* canvas = plater && !wxGetApp().is_closing() ? plater->get_view3D_canvas3D() : nullptr;
+        if (canvas && canvas->get_gizmos_manager().get_gizmo(GLGizmosManager::MeshBoolean) == owner)
+            owner->repair_part(revision, object_id, volume_id);
+    });
+    refresh_canvas();
+}
+
+void GLGizmoMeshBoolean::repair_part(size_t revision, ObjectID object_id, ObjectID volume_id)
+{
+    ScopeGuard done([this] {
+        m_repair_busy = false;
+        refresh_canvas();
+    });
+    const auto start = std::chrono::steady_clock::now();
+    auto* plater = wxGetApp().plater();
+    TriangleMeshStats diagnostic_stats;
+    const auto fields = [&](const char* result) {
+        return KV(log_key::object_id, object_id.id) + KV(log_key::volume_id, volume_id.id) +
+               KV(log_key::open_edges, diagnostic_stats.open_edges) +
+               KV(log_key::non_manifold_edges, diagnostic_stats.non_manifold_edges) + KV(log_key::ret, result) +
+               KV(log_key::elapsed_ms, std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now() - start).count());
+    };
+    const auto in_session = [&] {
+        return !wxGetApp().is_closing() && m_state == EState::On && revision == m_repair_revision &&
+               m_parent.get_gizmos_manager().get_current() == this;
+    };
+    const auto fail = [&](const char* result, const wxString& message) {
+        BOOST_LOG_TRIVIAL(error) << fields(result) << "mesh boolean operand repair failed";
+        if (in_session()) show_error(plater, message);
+    };
+
+    if (!in_session()) {
+        BOOST_LOG_TRIVIAL(warning) << fields("stale_session") << "discarded deferred mesh boolean repair";
+        return;
+    }
+    if (m_async_job_running || m_object_union_job_running || !plater->get_ui_job_worker().is_idle()) {
+        fail("busy", _L("Another mesh boolean operation is running. Please try again after it finishes."));
+        return;
+    }
+    if (!is_win10_model_repair_available()) {
+        m_ui->set_native_repair_available(false);
+        BOOST_LOG_TRIVIAL(warning) << fields("repair_unavailable") << "native mesh repair unavailable; showing third-party guidance";
+        return;
+    }
+
+    struct Target {
+        int object_index;
+        int volume_index;
+        ModelVolume* volume;
+    };
+    const auto resolve_target = [&]() -> std::optional<Target> {
+        if (!in_session() || !sync_volume_manager()) return {};
+        const auto operands = collect_operands();
+        for (const auto* group : {&operands.a, &operands.b}) {
+            for (const auto& operand : *group) {
+                ModelObject* object = operand.volume->get_object();
+                if (object->id() == object_id && operand.volume->id() == volume_id &&
+                    MeshBoolean::has_operand_edge_defects(operand.volume->mesh().stats())) {
+                    const int index = operand.gl_volume->volume_idx();
+                    return Target{operand.gl_volume->object_idx(), index, object->volumes[index]};
+                }
+            }
+        }
+        return {};
+    };
+    const auto original = resolve_target();
+    if (!original) {
+        BOOST_LOG_TRIVIAL(warning) << fields("operand_missing") << "discarded repair for a non-participating or valid mesh";
+        return;
+    }
+    diagnostic_stats = original->volume->mesh().stats();
+    BOOST_LOG_TRIVIAL(info) << fields("started") << "mesh boolean operand repair started";
+
+    const auto original_mesh = original->volume->get_mesh_shared_ptr();
+    const auto paint_timestamps = [](const ModelVolume& v) {
+        return std::array{v.supported_facets.timestamp(), v.seam_facets.timestamp(),
+                          v.mmu_segmentation_facets.timestamp(), v.fuzzy_skin_facets.timestamp()};
+    };
+    const auto original_paint = paint_timestamps(*original->volume);
+    const size_t snapshot_time = plater->get_active_snapshot_time();
+    const SceneIndices original_selection = selected_scene_indices(m_parent.get_selection());
+    const auto selection_mode = m_parent.get_selection().get_mode();
+    // Save the working list, A/B groups and highlighted items against stable IDs
+    // before either modal dialog can yield to scene refreshes.
+    VolumeListManager lists = m_volume_manager;
+    const auto& gl_volumes = m_parent.get_volumes().volumes;
+    const auto scene_indices = [&gl_volumes] {
+        SceneIndices indices;
+        for (unsigned int i = 0; i < gl_volumes.size(); ++i)
+            indices.emplace(gl_volumes[i]->geometry_id, i);
+        return indices;
+    };
+    const SceneIndices before = scene_indices();
+    const auto unchanged_target = [&]() -> std::optional<Target> {
+        auto target = resolve_target();
+        if (!target || target->volume->get_mesh_shared_ptr() != original_mesh ||
+            paint_timestamps(*target->volume) != original_paint ||
+            plater->get_active_snapshot_time() != snapshot_time ||
+            !same_scene_ids(original_selection, selected_scene_indices(m_parent.get_selection())) ||
+            m_async_job_running || m_object_union_job_running || !plater->get_ui_job_worker().is_idle())
+            return {};
+        return target;
+    };
+
+    PaintKeepPrepared prepared;
+    std::shared_ptr<const TriangleMesh> convex_hull;
+    try {
+        const ModelVolume& source = *original->volume;
+        if (source.is_mm_painted() || source.is_fdm_support_painted() || source.is_seam_painted() ||
+            source.is_fuzzy_skin_facets_painted()) {
+            if (!wxGetApp().confirm_mesh_paint_warning()) {
+                BOOST_LOG_TRIVIAL(info) << fields("paint_declined") << "mesh boolean operand repair canceled";
+                return;
+            }
+        }
+
+        const auto target = unchanged_target();
+        if (!target) {
+            fail("operand_changed", _L("The selected part changed before repair could be applied."));
+            return;
+        }
+
+        // The progress dialog runs a nested event loop. Only the isolated copy (including
+        // the original transforms needed for paint reprojection) is passed to the SDK.
+        Model scratch_model;
+        ModelObject& scratch = *scratch_model.add_object(*target->volume->get_object());
+        const int volume_idx = target->volume_index;
+        const wxString subject = wxString::Format(_L("Repair object: %s"), from_u8(scratch.volumes[volume_idx]->name));
+        std::string result;
+        bool completed;
+        {
+            ProgressDialog dialog(_L("Repairing model object"), "", 100, find_toplevel_parent(plater),
+                                  wxPD_AUTO_HIDE | wxPD_APP_MODAL | wxPD_CAN_ABORT | wxPD_SHOW_PERCENT);
+            completed = fix_model_by_win10_sdk_gui(scratch, volume_idx, dialog, subject, result);
+        }
+        if (!completed) {
+            BOOST_LOG_TRIVIAL(info) << fields("canceled") << "mesh boolean operand repair canceled";
+            return;
+        }
+        if (!result.empty()) {
+            fail("sdk_failed", _L("Repair failed.") + wxS("\n") + from_u8(result));
+            return;
+        }
+
+        const ModelVolume& repaired = *scratch.volumes[volume_idx];
+        diagnostic_stats = repaired.mesh().stats();
+        if (repaired.mesh().empty()) {
+            fail("empty_result", _L("The repaired mesh is empty."));
+            return;
+        }
+        if (MeshBoolean::has_operand_edge_defects(diagnostic_stats)) {
+            fail("result_has_edge_defects", _L("The repaired mesh still has open or non-manifold edges."));
+            return;
+        }
+        prepared.mesh = repaired.mesh();
+        copy_facets_annotation(repaired.supported_facets, prepared.supported);
+        copy_facets_annotation(repaired.seam_facets, prepared.seam);
+        copy_facets_annotation(repaired.mmu_segmentation_facets, prepared.mmu);
+        copy_facets_annotation(repaired.fuzzy_skin_facets, prepared.fuzzy);
+        convex_hull = repaired.get_convex_hull_shared_ptr();
+    } catch (...) {
+        // The SDK diagnostic can include temporary paths. Display it to the user, not in the log.
+        fail("exception", _L("Repair failed.") + wxS("\n") + from_u8(Slic3r::current_exception_message()));
+        return;
+    }
+
+    const auto target = unchanged_target();
+    if (!target) {
+        fail("operand_changed", _L("The selected part changed before repair could be applied."));
+        return;
+    }
+
+    Selection& selection = m_parent.get_selection();
+    std::vector<std::pair<size_t, size_t>> selected;
+    selected.reserve(original_selection.size());
+    for (const auto& entry : original_selection) selected.push_back(entry.first);
+
+    Plater::TakeSnapshot snapshot(plater, _u8L("Repairing model object"));
+    m_repair_refreshing = true;
+    ScopeGuard refreshing([this] { m_repair_refreshing = false; });
+    ModelVolume& volume = *target->volume;
+    volume.commit_mesh_keep_paint(std::move(prepared));
+    volume.set_convex_hull_shared_ptr(convex_hull);
+    volume.invalidate_convex_hull_2d();
+    volume.set_new_unique_id();
+    volume.get_object()->invalidate_bounding_box();
+    const ObjectID repaired_id = volume.id();
+    m_repaired_volume_ids.insert(repaired_id);
+
+    restore_list_color_overrides();
+    plater->changed_mesh(target->object_index);
+    lists.remap_indices(remap_scene_indices(before, scene_indices(), volume_id, repaired_id));
+    m_volume_manager = std::move(lists);
+    for (auto& id : selected)
+        if (id.first == volume_id.id) id.first = repaired_id.id;
+    std::sort(selected.begin(), selected.end());
+    selection.set_deserialized(selection_mode, selected);
+    m_parent.get_gizmos_manager().update_data();
+    m_volume_manager.update_obj_lists(selection);
+    m_scene_selection = selected_scene_indices(selection);
+    m_scene_dirty = false;
+    apply_color_overrides_for_mode(m_operation_mode);
+    if (m_target_mode == BooleanTargetMode::Object) apply_object_visibility(selection);
+    else apply_part_visibility(selection);
+    if (auto* obj_list = plater->sidebar().obj_list()) {
+        obj_list->update_item_error_icon(target->object_index, target->volume_index);
+        obj_list->update_info_items(target->object_index);
+        obj_list->update_selections();
+    }
+    update_operand_status(collect_operands());
+    BOOST_LOG_TRIVIAL(info) << fields("success") << KV(log_key::new_volume_id, repaired_id.id)
+                            << "mesh boolean operand repair committed";
+}
+
 // ========================================================================================
 // GLGizmoMeshBoolean ASYNC JOB IMPLEMENTATION
-// Only compiled when USE_ASYNC_BOOLEAN_MODE = 1
 // ========================================================================================
 #if USE_ASYNC_BOOLEAN_MODE
 
-BooleanJobData::VolumeData GLGizmoMeshBoolean::prepare_volume_data(
-    const BooleanOperationEngine::VolumeInfo& vol_info) const
+// OpenMeshCraft only handles closed, edge-manifold operands (inside/outside is decided by
+// ray casting) and MeshBoolean::openmeshcraft::make_boolean refuses anything else. Checked
+// here too, from the stats computed at load, so the user is told which part is at fault.
+// Returns the warning for the first such part, or an empty string.
+static std::string non_solid_part_warning(const std::vector<const ModelVolume *> &volumes)
 {
+    for (const ModelVolume *v : volumes) {
+        const TriangleMeshStats &stats = v->mesh().stats();
+        if (!MeshBoolean::has_operand_edge_defects(stats))
+            continue;
+        BOOST_LOG_TRIVIAL(warning) << KV(log_key::object_id, v->get_object()->id().id)
+                                   << KV(log_key::volume_id, v->id().id)
+                                   << KV(log_key::open_edges, stats.open_edges)
+                                   << KV(log_key::non_manifold_edges, stats.non_manifold_edges)
+                                   << "shortcut mesh boolean refused an operand with edge defects";
+        return _u8L("Unable to perform boolean operation on model meshes. You may fix the meshes and try again.") + " " +
+               Slic3r::format(_u8L("Reason: part \"%1%\" does not bound a volume."), v->name);
+    }
+    return {};
+}
+
+BooleanJobData::VolumeData GLGizmoMeshBoolean::prepare_volume_data(const Operand& operand)
+{
+    const ModelVolume& volume = *operand.volume;
     BooleanJobData::VolumeData data;
-
-    // Deep copy mesh data (critical for thread safety)
-    data.mesh = vol_info.model_volume->mesh();
-    data.mesh.transform(vol_info.transformation, true);  // Pre-apply transformation
-
-    // Copy transformation matrix
-    data.transformation = vol_info.transformation;
-
-    // Save IDs for later locating the original volumes
-    data.volume_id = vol_info.model_volume->id();
-    data.object_id = vol_info.model_volume->get_object()->id();
-    data.object_index = vol_info.object_index;
-    data.name = vol_info.model_volume->name;
-
+    data.transformation = operand.gl_volume->get_instance_transformation().get_matrix() *
+                          operand.gl_volume->get_volume_transformation().get_matrix();
+    data.mesh = volume.mesh();
+    data.mesh.transform(data.transformation, true);
+    data.volume_id = volume.id();
+    data.object_id = volume.get_object()->id();
+    data.object_index = operand.gl_volume->object_idx();
+    data.name = volume.name;
     return data;
 }
 
-BooleanJobData GLGizmoMeshBoolean::prepare_job_data()
+BooleanJobData GLGizmoMeshBoolean::prepare_job_data(Operands operands)
 {
     BooleanJobData job_data;
     const Selection& selection = m_parent.get_selection();
@@ -2338,6 +2921,7 @@ BooleanJobData GLGizmoMeshBoolean::prepare_job_data()
     job_data.operation_mode = m_operation_mode;
     job_data.settings.keep_original_models = m_keep_original_models;
     job_data.settings.entity_only = m_entity_only;
+    job_data.settings.preserve_color = m_preserve_color;
     job_data.settings.target_mode = m_target_mode;
 
     // Collect non-model volumes for Object mode
@@ -2371,175 +2955,82 @@ BooleanJobData GLGizmoMeshBoolean::prepare_job_data()
         }
     }
 
-    // Prepare volume data (deep copy for thread safety)
-    // Helper: Filter volumes - remove empty meshes and non-model-parts if entity_only
-    auto filter_volumes = [&](std::vector<BooleanOperationEngine::VolumeInfo>& vols) {
-        vols.erase(std::remove_if(vols.begin(), vols.end(),
-            [&](const BooleanOperationEngine::VolumeInfo& info) {
-                if (!info.model_volume || info.model_volume->mesh().empty())
-                    return true;
-                if (job_data.settings.entity_only && !info.model_volume->is_model_part())
-                    return true;
-                return false;
-            }), vols.end());
+    // Keep the existing operand order (which also controls result frames).
+    const auto prepare_group = [](std::vector<Operand>& group, auto& output) {
+        std::sort(group.begin(), group.end(), [](const Operand& a, const Operand& b) {
+            if (a.volume->is_model_part() != b.volume->is_model_part())
+                return a.volume->is_model_part();
+            return a.volume->id() < b.volume->id();
+        });
+        output.reserve(group.size());
+        for (const Operand& operand : group)
+            output.push_back(prepare_volume_data(operand));
     };
+    const bool difference = m_operation_mode == MeshBooleanOperation::Difference;
+    job_data.total_steps = difference ? operands.a.size() * operands.b.size() : operands.a.size();
+    prepare_group(operands.a, job_data.volumes_a);
+    prepare_group(operands.b, job_data.volumes_b);
 
-    // Helper: Collect unique object IDs from volumes (for Object mode deletion)
-    auto collect_object_ids = [&](const std::vector<BooleanOperationEngine::VolumeInfo>& vols, std::set<ObjectID>& object_ids) {
-        for (const auto& vol : vols) {
-            if (vol.model_volume) {
-                ModelObject* obj = vol.model_volume->get_object();
-                if (obj) {
-                    object_ids.insert(obj->id());
-                }
+    const auto& volumes_a = operands.a;
+    // Result frames, matching apply_boolean_result_from_job(): part mode maps each result
+    // through its operand's baked world matrix; object mode builds a new object carrying
+    // instance 0 of the first operand's object, with the source volume's own matrix.
+    const ModelObject *first_object = volumes_a.empty() ? nullptr : volumes_a.front().volume->get_object();
+    const Transform3d first_instance = (first_object && !first_object->instances.empty() && first_object->instances[0]) ?
+        first_object->instances[0]->get_transformation().get_matrix() : Transform3d::Identity();
+    for (size_t i = 0; i < volumes_a.size(); ++i)
+        job_data.volumes_a[i].result_frame = m_target_mode == BooleanTargetMode::Object ?
+            Transform3d(first_instance * volumes_a[i].volume->get_transformation().get_matrix()) :
+            job_data.volumes_a[i].transformation;
+
+    // Operand paint for the worker. The difference subtrahend B leaves no paint, and the
+    // union/intersection operands are all in A. Nothing to carry when nothing is painted and
+    // everything prints in one filament: the result keeps its own filament.
+    if (job_data.settings.preserve_color) {
+        bool any_paint = false, mixed_filament = false;
+        const int first_filament = volumes_a.empty() ? 0 : volumes_a.front().volume->extruder_id();
+        for (const auto &vol : volumes_a) {
+            const ModelVolume *mv = vol.volume;
+            any_paint      |= mv->is_mm_painted() || mv->is_fdm_support_painted() || mv->is_seam_painted() || mv->is_fuzzy_skin_facets_painted();
+            mixed_filament |= mv->extruder_id() != first_filament;
+        }
+        if (any_paint || mixed_filament) {
+            for (size_t i = 0; i < volumes_a.size(); ++i) {
+                const ModelVolume *mv = volumes_a[i].volume;
+                auto paint  = std::make_shared<PaintKeepPrepared>();
+                paint->mesh = mv->mesh();
+                copy_facets_annotation(mv->supported_facets,        paint->supported);
+                copy_facets_annotation(mv->seam_facets,             paint->seam);
+                copy_facets_annotation(mv->mmu_segmentation_facets, paint->mmu);
+                copy_facets_annotation(mv->fuzzy_skin_facets,       paint->fuzzy);
+                job_data.paint_operands.push_back({ std::move(paint), job_data.volumes_a[i].transformation, mv->extruder_id() });
             }
         }
-    };
-
-    if (m_operation_mode == MeshBooleanOperation::Difference) {
-        // Difference mode: prepare A and B groups
-        auto volumes_a = m_boolean_engine.prepare_volumes(
-            m_volume_manager.get_list_a(), selection);
-        auto volumes_b = m_boolean_engine.prepare_volumes(
-            m_volume_manager.get_list_b(), selection);
-
-        filter_volumes(volumes_a);
-        filter_volumes(volumes_b);
-
-        for (const auto& vol : volumes_a) {
-            job_data.volumes_a.push_back(prepare_volume_data(vol));
-        }
-        for (const auto& vol : volumes_b) {
-            job_data.volumes_b.push_back(prepare_volume_data(vol));
-        }
-
-        job_data.total_steps = volumes_a.size() * volumes_b.size();
-    } else {
-        // Union/Intersection mode: only use A group
-        auto volumes = m_boolean_engine.prepare_volumes(
-            m_volume_manager.get_working_list(), selection);
-
-        filter_volumes(volumes);
-
-        for (const auto& vol : volumes) {
-            job_data.volumes_a.push_back(prepare_volume_data(vol));
-        }
-
-        job_data.total_steps = volumes.size();
     }
 
     return job_data;
 }
 
-// Helper: Group volumes by object and union within each object (for Object mode)
-std::vector<TriangleMesh> GLGizmoMeshBoolean::group_and_union_by_object(
+// Helper: one operand per object (Object mode) or per part (Part mode); an operand is the
+// union of its meshes, which the backend resolves together with the boolean itself.
+std::vector<std::vector<const TriangleMesh*>> GLGizmoMeshBoolean::operands_for_operation(
     const std::vector<BooleanJobData::VolumeData>& volumes,
-    std::function<bool()> cancel_cb)
+    BooleanTargetMode target_mode)
 {
-    // Group volumes by object_index
-    std::map<int, std::vector<size_t>> volumes_by_object;
-    for (size_t i = 0; i < volumes.size(); ++i) {
-        volumes_by_object[volumes[i].object_index].push_back(i);
-    }
-
-    std::vector<TriangleMesh> per_object_meshes;
-    per_object_meshes.reserve(volumes_by_object.size());
-
-    // Union volumes within each object
-    for (const auto& [obj_idx, vol_indices] : volumes_by_object) {
-        if (cancel_cb && cancel_cb()) {
-            return {}; // Canceled
-        }
-
-        if (vol_indices.size() == 1) {
-            // Single volume - no union needed
-            per_object_meshes.push_back(volumes[vol_indices[0]].mesh);
-        } else {
-            // Multiple volumes - union them
-            TriangleMesh obj_merged = volumes[vol_indices[0]].mesh;
-            for (size_t i = 1; i < vol_indices.size(); ++i) {
-                std::vector<TriangleMesh> temp_result;
-                Slic3r::MeshBoolean::mcut::make_boolean(
-                    obj_merged, volumes[vol_indices[i]].mesh, temp_result,
-                    MeshBooleanConfig::OP_UNION, cancel_cb, nullptr);
-
-                if (temp_result.empty()) {
-                    return {}; // Failed
-                }
-                obj_merged = std::move(temp_result[0]);
-
-                // Cleanup after each internal union
-                its_remove_degenerate_faces(obj_merged.its);
-                its_merge_vertices(obj_merged.its, true);
-            }
-            per_object_meshes.push_back(std::move(obj_merged));
-        }
-    }
-
-    return per_object_meshes;
-}
-
-// Helper: Prepare meshes for operation (group by object if in Object mode, otherwise extract directly)
-std::vector<TriangleMesh> GLGizmoMeshBoolean::prepare_meshes_for_operation(
-    const std::vector<BooleanJobData::VolumeData>& volumes,
-    BooleanTargetMode target_mode,
-    std::function<bool()> cancel_cb)
-{
+    std::vector<std::vector<const TriangleMesh*>> operands;
     if (target_mode == BooleanTargetMode::Object) {
-        // Object mode: Group by object and union within each object
-        return group_and_union_by_object(volumes, cancel_cb);
-    } else {
-        // Part mode: Extract meshes directly
-        std::vector<TriangleMesh> meshes;
-        meshes.reserve(volumes.size());
+        std::map<int, size_t> operand_of_object;
         for (const auto& vol : volumes) {
-            meshes.push_back(vol.mesh);
+            auto [it, inserted] = operand_of_object.emplace(vol.object_index, operands.size());
+            if (inserted)
+                operands.emplace_back();
+            operands[it->second].push_back(&vol.mesh);
         }
-        return meshes;
+    } else {
+        for (const auto& vol : volumes)
+            operands.push_back({&vol.mesh});
     }
-}
-
-// Helper: Accumulate boolean operations on a list of meshes (for Union/Intersection)
-std::optional<TriangleMesh> GLGizmoMeshBoolean::accumulate_boolean_operations(
-    const std::vector<TriangleMesh>& meshes,
-    const std::string& operation,
-    BooleanJobData& data,
-    JobNew::Ctl& ctl,
-    BooleanOperationResult& result)
-{
-    if (meshes.empty()) {
-        result.error_message = MeshBooleanWarnings::PREPAREING;
-        return std::nullopt;
-    }
-
-    // Setup progress tracking
-    data.total_steps = static_cast<int>(meshes.size() - 1);
-    data.current_step = 0;
-
-    // Use the shared core logic from BooleanOperationEngine
-    auto opt_result = m_boolean_engine.execute_boolean_on_meshes_async(
-        meshes, operation, data.cancel_cb, data.progress_cb);
-
-    // Check result and set appropriate error message
-    if (!opt_result.has_value()) {
-        // Check if cancelled
-        if (ctl.was_canceled() || (data.cancel_cb && data.cancel_cb())) {
-            result.error_message = MeshBooleanWarnings::JOB_CANCELED;
-        } else {
-            // Set error based on operation type
-            if (operation == MeshBooleanConfig::OP_INTERSECTION) {
-                result.error_message = MeshBooleanWarnings::OVERLAPING;
-            } else {
-                result.error_message = MeshBooleanWarnings::JOB_FAILED;
-            }
-        }
-        return std::nullopt;
-    }
-
-    // Update current step to completion
-    data.current_step = static_cast<int>(meshes.size() - 1);
-
-    return opt_result;
+    return operands;
 }
 
 BooleanOperationResult GLGizmoMeshBoolean::perform_boolean_operation_async(
@@ -2548,246 +3039,92 @@ BooleanOperationResult GLGizmoMeshBoolean::perform_boolean_operation_async(
     BooleanOperationResult result;
     result.success = false;
 
-    // Execute based on operation type
+    auto canceled = [&]() { return ctl.was_canceled() || (data.cancel_cb && data.cancel_cb()); };
+
     switch (data.operation_mode) {
         case MeshBooleanOperation::Union:
         case MeshBooleanOperation::Intersection: {
-            // Validate minimum volumes
             if (data.volumes_a.size() < 2) {
                 result.error_message = (data.operation_mode == MeshBooleanOperation::Union) ?
                     MeshBooleanWarnings::MIN_VOLUMES_UNION : MeshBooleanWarnings::MIN_VOLUMES_INTERSECTION;
                 return result;
             }
 
-            // Prepare meshes (handles Object/Part mode internally)
-            std::vector<TriangleMesh> meshes = prepare_meshes_for_operation(
-                data.volumes_a, data.settings.target_mode, data.cancel_cb);
-
-            if (meshes.empty()) {
-                result.error_message = MeshBooleanWarnings::JOB_CANCELED;
+            const auto operands = operands_for_operation(data.volumes_a, data.settings.target_mode);
+            if (data.operation_mode == MeshBooleanOperation::Intersection && operands.size() < 2) {
+                result.error_message = MeshBooleanWarnings::MIN_OBJECTS_INTERSECTION;
                 return result;
             }
 
-            // For Object mode with single object, union result is ready; intersection needs 2+
-            if (data.settings.target_mode == BooleanTargetMode::Object && meshes.size() == 1) {
-                if (data.operation_mode == MeshBooleanOperation::Union) {
-                    result.result_meshes.push_back(meshes[0]);
-                    result.success = true;
-                    break;
-                } else {
-                    result.error_message = MeshBooleanWarnings::MIN_OBJECTS_INTERSECTION;
-                    return result;
-                }
-            }
-
-            // Execute operation
             const std::string& operation = (data.operation_mode == MeshBooleanOperation::Union) ?
                 MeshBooleanConfig::OP_UNION : MeshBooleanConfig::OP_INTERSECTION;
+            data.total_steps  = 1;
+            data.current_step = 0;
+            auto opt_result = m_boolean_engine.execute_boolean_on_operands_async(
+                operands, operation, data.cancel_cb, data.progress_cb);
 
-            auto opt_result = accumulate_boolean_operations(meshes, operation, data, ctl, result);
-
-            if (opt_result.has_value()) {
-                result.result_meshes.push_back(*opt_result);
-                result.success = true;
+            if (canceled()) {
+                result.error_message = MeshBooleanWarnings::JOB_CANCELED;
+                return result;
             }
+            if (!opt_result.has_value() || opt_result->empty()) {
+                result.error_message = !opt_result.has_value() ? MeshBooleanWarnings::JOB_FAILED :
+                    data.operation_mode == MeshBooleanOperation::Intersection ? MeshBooleanWarnings::OVERLAPING :
+                                                                                  MeshBooleanWarnings::JOB_FAILED;
+                return result;
+            }
+            data.current_step = 1;
+            result.result_meshes.push_back(std::move(*opt_result));
+            result.success = true;
             break;
         }
 
         case MeshBooleanOperation::Difference: {
-            // A - B operation
             if (data.volumes_a.empty() || data.volumes_b.empty()) {
                 result.error_message = MeshBooleanWarnings::MIN_VOLUMES_DIFFERENCE;
                 return result;
             }
 
-            // Object mode uses different algorithm than Part mode
-            // Object: A_i - (B1 ∪ B2 ∪ ... ∪ Bn) for each A_i
-            // Part: A_i - B1 - B2 - ... - Bn for each A_i
-            if (data.settings.target_mode == BooleanTargetMode::Object) {
-                // ===== OBJECT MODE: Same strategy as synchronous version (line 837-910) =====
-                // Progress allocation:
-                // - Phase 1 (Preparing B union): 0% → 30% (or 0% → 50% if many B objects)
-                // - Phase 2 (A - B operations): 30%/50% → 100%
+            // Each A_i (an object in Object mode, a part in Part mode) minus all of B, in one
+            // call per A_i: A_i - B1 - B2 - ... = A_i - (B1 ∪ B2 ∪ ...).
+            std::vector<const TriangleMesh*> all_b;
+            for (const auto& vol_b : data.volumes_b)
+                all_b.push_back(&vol_b.mesh);
 
-                const size_t b_union_ops = data.volumes_b.size() - 1;  // Number of union operations
-                const size_t a_diff_ops = data.volumes_a.size();       // Number of difference operations
-                const size_t total_ops = b_union_ops + a_diff_ops;
+            // Part mode: smaller A volumes first, so early results come quickly.
+            if (data.settings.target_mode != BooleanTargetMode::Object)
+                std::sort(data.volumes_a.begin(), data.volumes_a.end(),
+                    [](const BooleanJobData::VolumeData& a, const BooleanJobData::VolumeData& b) {
+                        return a.mesh.its.indices.size() < b.mesh.its.indices.size();
+                    });
 
-                // Weight: B union phase gets proportional share based on operation count
-                const float b_union_weight = total_ops > 0 ? float(b_union_ops) / float(total_ops) : 0.0f;
-                const float a_diff_weight = 1.0f - b_union_weight;
-
-                // Build unified B mesh by unioning all B volumes first
-                TriangleMesh b_union;
-                bool b_union_init = false;
-                size_t b_idx = 0;
-
-                // Union all B volumes into one mesh (with progress reporting)
-                for (const auto& vol_b : data.volumes_b) {
-                    // Check cancellation
-                    if (data.cancel_cb && data.cancel_cb()) {
-                        result.error_message = MeshBooleanWarnings::JOB_CANCELED;
-                        return result;
-                    }
-
-                    TriangleMesh b_mesh = vol_b.mesh;
-                    if (!b_union_init) {
-                        b_union = b_mesh;
-                        b_union_init = true;
-                    } else {
-                        // Create progress callback for this B union operation
-                        auto b_progress_cb = data.progress_cb ? [&data, b_union_weight, b_union_ops, b_idx](float sub_progress) {
-                            if (data.progress_cb) {
-                                // Map sub_progress (0-1) to B union phase progress
-                                float clamped_sub = std::min(1.0f, std::max(0.0f, sub_progress));
-                                float b_phase_progress = (float(b_idx - 1) + clamped_sub) / float(b_union_ops);
-                                float total_progress = b_phase_progress * b_union_weight;
-                                total_progress = std::min(1.0f, std::max(0.0f, total_progress));
-                                data.progress_cb(total_progress);
-                            }
-                        } : std::function<void(float)>();
-
-                        // Union this B volume with accumulated B union
-                        std::vector<TriangleMesh> union_meshes = {b_union, b_mesh};
-                        auto opt_union = m_boolean_engine.execute_boolean_on_meshes_async(
-                            union_meshes, MeshBooleanConfig::OP_UNION, data.cancel_cb, b_progress_cb);
-
-                        if (!opt_union.has_value()) {
-                            result.error_message = MeshBooleanWarnings::GROUPING;
-                            return result;
-                        }
-                        b_union = *opt_union;
-                    }
-                    b_idx++;
-                }
-
-                if (!b_union_init) {
-                    result.error_message = MeshBooleanWarnings::MIN_VOLUMES_DIFFERENCE;
-                    return result;
-                }
-
-                // Initialize progress tracking for A - B phase
-                data.total_steps = static_cast<int>(data.volumes_a.size());
-                data.current_step = 0;
-
-                // Process each A volume: subtract the unified B mesh
-                for (size_t a_idx = 0; a_idx < data.volumes_a.size(); ++a_idx) {
-                    // Check for cancellation
-                    if (data.cancel_cb && data.cancel_cb()) {
-                        result.error_message = MeshBooleanWarnings::JOB_CANCELED;
-                        return result;
-                    }
-
-                    // Calculate progress callback for this A volume
-                    // Map to the remaining progress range: [b_union_weight, 1.0]
-                    const size_t total_a_volumes = data.volumes_a.size();
-                    auto progress_cb_for_a = data.progress_cb ? [&data, b_union_weight, a_diff_weight, total_a_volumes, a_idx](float sub_progress) {
-                        if (data.progress_cb) {
-                            // Map sub-progress (0-1) to this A volume's progress within A - B phase
-                            float clamped_sub = std::min(1.0f, std::max(0.0f, sub_progress));
-                            float a_phase_progress = (float(a_idx) + clamped_sub) / float(total_a_volumes);
-                            // Map to total progress: start from b_union_weight, span a_diff_weight
-                            float total_progress = b_union_weight + (a_phase_progress * a_diff_weight);
-                            total_progress = std::min(1.0f, std::max(0.0f, total_progress));
-                            data.progress_cb(total_progress);
-                        }
-                    } : std::function<void(float)>();
-
-                    // Subtract unified B mesh from this A volume: A_i - B_union
-                    std::vector<TriangleMesh> diff_meshes = {data.volumes_a[a_idx].mesh, b_union};
-                    auto opt_diff = m_boolean_engine.execute_boolean_on_meshes_async(
-                        diff_meshes, MeshBooleanConfig::OP_DIFFERENCE, data.cancel_cb, progress_cb_for_a);
-
-                    if (!opt_diff.has_value()) {
-                        // Check if cancelled
-                        if (data.cancel_cb && data.cancel_cb()) {
-                            result.error_message = MeshBooleanWarnings::JOB_CANCELED;
-                        } else {
-                            result.error_message = MeshBooleanWarnings::JOB_FAILED;
-                        }
-                        return result;
-                    }
-
-                    TriangleMesh result_mesh = *opt_diff;
-                    if (!result_mesh.empty()) {
-                        result.result_meshes.push_back(result_mesh);
-                        result.source_transforms.push_back(data.volumes_a[a_idx].transformation);
-                    }
-
-                    // Update step counter
-                    data.current_step = static_cast<int>(a_idx + 1);
-                }
-
-                result.success = !result.result_meshes.empty();
-                break;
-            }
-
-            // ===== PART MODE: Original implementation =====
-            // OPTIMIZATION: Sort A volumes by face count (small to large)
-            // Processing smaller A meshes first reduces overall computation time
-            std::sort(data.volumes_a.begin(), data.volumes_a.end(),
-                [](const BooleanJobData::VolumeData& a, const BooleanJobData::VolumeData& b) {
-                    return a.mesh.its.indices.size() < b.mesh.its.indices.size();
-                });
-
-            // Initialize progress tracking
-            data.total_steps = static_cast<int>(data.volumes_a.size());
+            const size_t total_a = data.volumes_a.size();
+            data.total_steps  = static_cast<int>(total_a);
             data.current_step = 0;
-
-            // Process each A volume: A_i = A_i - ALL_B_volumes (using shared core logic)
-            for (size_t a_idx = 0; a_idx < data.volumes_a.size(); ++a_idx) {
-                // Check for cancellation
-                if (data.cancel_cb && data.cancel_cb()) {
+            for (size_t a_idx = 0; a_idx < total_a; ++a_idx) {
+                if (canceled()) {
                     result.error_message = MeshBooleanWarnings::JOB_CANCELED;
                     return result;
                 }
 
-                // Build mesh list: [A_i, B1, B2, ..., Bn]
-                std::vector<TriangleMesh> meshes_for_subtraction;
-                meshes_for_subtraction.push_back(data.volumes_a[a_idx].mesh);
-                for (const auto& vol_b : data.volumes_b) {
-                    meshes_for_subtraction.push_back(vol_b.mesh);
-                }
+                std::function<void(float)> progress_for_a;
+                if (data.progress_cb)
+                    progress_for_a = [&data, total_a, a_idx](float p) {
+                        data.progress_cb((float(a_idx) + std::clamp(p, 0.f, 1.f)) / float(total_a));
+                    };
 
-                // Calculate progress callback for this A volume
-                const size_t total_a_volumes = data.volumes_a.size();
-                auto progress_cb_for_a = data.progress_cb ? [&data, total_a_volumes, a_idx](float sub_progress) {
-                    if (data.progress_cb) {
-                        // Map sub-progress (0-1) to overall progress
-                        // Clamp sub_progress to [0, 1] range (defensive programming)
-                        float clamped_sub = std::min(1.0f, std::max(0.0f, sub_progress));
-                        float total_progress = (float(a_idx) + clamped_sub) / float(total_a_volumes);
-                        // Ensure total_progress is within [0, 1]
-                        total_progress = std::min(1.0f, std::max(0.0f, total_progress));
-                        data.progress_cb(total_progress);
-                    }
-                } : std::function<void(float)>();
+                const std::vector<std::vector<const TriangleMesh*>> operands = {{&data.volumes_a[a_idx].mesh}, all_b};
+                auto opt_result = m_boolean_engine.execute_boolean_on_operands_async(
+                    operands, MeshBooleanConfig::OP_DIFFERENCE, data.cancel_cb, progress_for_a);
 
-                // Use the shared core logic from BooleanOperationEngine
-                auto opt_result = m_boolean_engine.execute_boolean_on_meshes_async(
-                    meshes_for_subtraction,
-                    MeshBooleanConfig::OP_DIFFERENCE,
-                    data.cancel_cb,
-                    progress_cb_for_a);
-
-                // Check result
                 if (!opt_result.has_value()) {
-                    // Check if cancelled
-                    if (ctl.was_canceled() || (data.cancel_cb && data.cancel_cb())) {
-                        result.error_message = MeshBooleanWarnings::JOB_CANCELED;
-                    } else {
-                        result.error_message = MeshBooleanWarnings::JOB_FAILED;
-                    }
+                    result.error_message = canceled() ? MeshBooleanWarnings::JOB_CANCELED : MeshBooleanWarnings::JOB_FAILED;
                     return result;
                 }
-
-                TriangleMesh accumulated_mesh = *opt_result;
-                if (!accumulated_mesh.empty()) {
-                    result.result_meshes.push_back(accumulated_mesh);
+                if (!opt_result->empty()) {
+                    result.result_meshes.push_back(std::move(*opt_result));
                     result.source_transforms.push_back(data.volumes_a[a_idx].transformation);
                 }
-
-                // Update step counter
                 data.current_step = static_cast<int>(a_idx + 1);
             }
 
@@ -2834,8 +3171,27 @@ void GLGizmoMeshBoolean::apply_boolean_result_from_job(const BooleanJobData& job
         return nullptr;
     };
 
-    // Part mode: Apply results to the same object
-    if (job_data.settings.target_mode == BooleanTargetMode::Part) {
+    // Paint reprojected by the worker for result i ("Keep all painting" off: none).
+    auto apply_result_paint = [&job_data](ModelVolume* new_volume, size_t i) {
+        if (i >= job_data.result_paints.size() || !job_data.result_paints[i])
+            return;
+        const PaintKeepPrepared &paint = *job_data.result_paints[i];
+        if (paint.mesh.its.indices.size() != new_volume->mesh().its.indices.size()) {
+            BOOST_LOG_TRIVIAL(error) << "[Mesh Boolean] Reprojected paint does not match the result mesh ("
+                << paint.mesh.its.indices.size() << " vs " << new_volume->mesh().its.indices.size() << " faces), paint dropped";
+            return;
+        }
+        copy_facets_annotation(paint.supported, new_volume->supported_facets);
+        copy_facets_annotation(paint.seam,      new_volume->seam_facets);
+        copy_facets_annotation(paint.mmu,       new_volume->mmu_segmentation_facets);
+        copy_facets_annotation(paint.fuzzy,     new_volume->fuzzy_skin_facets);
+    };
+
+    // Part mode: Apply results to the same object. With "keep original models" the result goes
+    // into a new object below instead: overlapping parts of one object merge when sliced, so a
+    // result kept next to its operands inside the same object would have no effect.
+    const bool keep_originals = job_data.settings.keep_original_models;
+    if (job_data.settings.target_mode == BooleanTargetMode::Part && !keep_originals) {
         // Check volumes_a is not empty before accessing [0]
         if (job_data.volumes_a.empty()) {
             m_warning_manager.add_error(MeshBooleanWarnings::PREPAREING);
@@ -2865,14 +3221,17 @@ void GLGizmoMeshBoolean::apply_boolean_result_from_job(const BooleanJobData& job
 
             if (!source_volume) continue;
 
-            // Create new result volume
+            // The operands were baked with the selected instance, not necessarily instance 0.
+            const Transform3d &source_world = job_data.volumes_a[i].transformation;
             ModelVolume* new_volume = m_boolean_engine.create_result_volume(
-                target_object, job_data.result.result_meshes[i], source_volume);
+                target_object, job_data.result.result_meshes[i], source_volume, &source_world);
 
             if (!new_volume) continue;
 
             // Force result to be MODEL_PART (same as sync version)
             new_volume->set_type(ModelVolumeType::MODEL_PART);
+
+            apply_result_paint(new_volume, i);
 
             // Determine if source should be replaced based on operation mode
             bool should_replace = false;
@@ -2967,8 +3326,9 @@ void GLGizmoMeshBoolean::apply_boolean_result_from_job(const BooleanJobData& job
             }
         }
     }
-    // Object mode: Create ONE new result object (same as sync version)
-    else if (job_data.settings.target_mode == BooleanTargetMode::Object) {
+    // Object mode, or Part mode keeping the originals: Create ONE new result object
+    else {
+        const bool part_mode = job_data.settings.target_mode == BooleanTargetMode::Part;
         // Find first source object to get Model reference
         ModelObject* first_source_obj = !job_data.volumes_a.empty() ?
             find_object_by_volume_id(job_data.volumes_a[0].volume_id) : nullptr;
@@ -2984,19 +3344,23 @@ void GLGizmoMeshBoolean::apply_boolean_result_from_job(const BooleanJobData& job
         new_obj->name = first_source_obj->name + "_Boolean";
         new_obj->config.assign_config(first_source_obj->config);
 
-        // Copy instance
-        if (!first_source_obj->instances.empty() && first_source_obj->instances[0]) {
+        // Part mode: the result lives in the object's local frame, so every instance of the
+        // object gets one. Object mode: the operands were specific instances combined in world
+        // space, so the result exists exactly once, placed by instance 0 of the first operand.
+        if (part_mode) {
+            for (const ModelInstance *inst : first_source_obj->instances)
+                if (inst != nullptr)
+                    new_obj->add_instance(*inst);
+        } else if (!first_source_obj->instances.empty() && first_source_obj->instances[0]) {
             new_obj->add_instance(*first_source_obj->instances[0]);
-        } else {
-            new_obj->add_instance();
         }
+        if (new_obj->instances.empty())
+            new_obj->add_instance();
 
         // Initialize assemble transformation
-        if (!new_obj->instances.empty() && new_obj->instances[0] &&
-            !new_obj->instances[0]->is_assemble_initialized()) {
-            new_obj->instances[0]->set_assemble_transformation(
-                new_obj->instances[0]->get_transformation());
-        }
+        for (ModelInstance *inst : new_obj->instances)
+            if (inst != nullptr && !inst->is_assemble_initialized())
+                inst->set_assemble_transformation(inst->get_transformation());
 
         // Add ALL result meshes to this single object (same as sync version)
         for (size_t i = 0; i < job_data.result.result_meshes.size(); ++i) {
@@ -3010,13 +3374,21 @@ void GLGizmoMeshBoolean::apply_boolean_result_from_job(const BooleanJobData& job
 
             if (!source_volume) continue;
 
-            // Create result volume
+            // Part mode: new_obj carries copies of the source object's instances, so the frame of
+            // the selected instance the operands were baked with is valid here too.
+            const Transform3d *source_world = part_mode ? &job_data.volumes_a[i].transformation : nullptr;
             ModelVolume* new_volume = m_boolean_engine.create_result_volume(
-                new_obj, job_data.result.result_meshes[i], source_volume);
+                new_obj, job_data.result.result_meshes[i], source_volume, source_world);
 
             if (new_volume) {
                 // Force result to be MODEL_PART
                 new_volume->set_type(ModelVolumeType::MODEL_PART);
+                // Part mode copies the object config above, so the part's own settings
+                // (e.g. its filament) stay meaningful in the new object.
+                if (part_mode)
+                    new_volume->config.apply(source_volume->config);
+
+                apply_result_paint(new_volume, i);
             }
         }
 
@@ -3038,25 +3410,24 @@ void GLGizmoMeshBoolean::apply_boolean_result_from_job(const BooleanJobData& job
             }
         };
 
-        if (job_data.operation_mode == MeshBooleanOperation::Difference) {
-            // Difference: Always delete A group objects
-            for (const auto& vol_data : job_data.volumes_a) {
-                add_obj_idx_by_volume(vol_data.volume_id);
-            }
+        // Disabled with place_beside_operands: only used to shift the keep-original result aside.
+        // // Every participating object, kept or not; the result is placed clear of them below.
+        // std::vector<const ModelObject *> operand_objects;
+        // auto add_operand_object = [&](const ObjectID &vol_id) {
+        //     const ModelObject *obj = find_object_by_volume_id(vol_id);
+        //     if (obj && obj != new_obj && std::find(operand_objects.begin(), operand_objects.end(), obj) == operand_objects.end())
+        //         operand_objects.push_back(obj);
+        // };
+        // for (const auto &vol_data : job_data.volumes_a) add_operand_object(vol_data.volume_id);
+        // for (const auto &vol_data : job_data.volumes_b) add_operand_object(vol_data.volume_id);
 
-            // Delete B group objects only if not keeping originals
-            if (!job_data.settings.keep_original_models) {
-                for (const auto& vol_data : job_data.volumes_b) {
+        // Keeping the originals keeps all of them, the difference minuend A included.
+        if (!keep_originals) {
+            for (const auto& vol_data : job_data.volumes_a)
+                add_obj_idx_by_volume(vol_data.volume_id);
+            if (job_data.operation_mode == MeshBooleanOperation::Difference)
+                for (const auto& vol_data : job_data.volumes_b)
                     add_obj_idx_by_volume(vol_data.volume_id);
-                }
-            }
-        } else {
-            // Union/Intersection: Delete all participating objects only if not keeping originals
-            if (!job_data.settings.keep_original_models) {
-                for (const auto& vol_data : job_data.volumes_a) {
-                    add_obj_idx_by_volume(vol_data.volume_id);
-                }
-            }
         }
 
         // Delete source objects
@@ -3070,6 +3441,11 @@ void GLGizmoMeshBoolean::apply_boolean_result_from_job(const BooleanJobData& job
 
         // Ensure the new object is on the build plate (missing in original async implementation)
         new_obj->ensure_on_bed();
+        // Disabled: keep result in place when keeping originals (no side offset).
+        // if (keep_originals)
+        //     place_beside_operands(new_obj, operand_objects, *model);
+        if (part_mode)
+            m_kept_result_objects.insert(new_obj->id());
 
         // Add new object to sidebar and update UI (same as sync version line 1165-1173)
         auto* obj_list = wxGetApp().obj_list();
@@ -3089,19 +3465,66 @@ void GLGizmoMeshBoolean::apply_boolean_result_from_job(const BooleanJobData& job
 
     // Update plater to refresh object positions and collision detection (same as sync version line 1329)
     wxGetApp().plater()->update();
+
+    // The kept result's GLVolumes exist only after the update above.
+    if (!m_kept_result_objects.empty() && m_state == EState::On && m_target_mode == BooleanTargetMode::Part)
+        apply_part_visibility(m_parent.get_selection());
 }
 
 #endif  // USE_ASYNC_BOOLEAN_MODE
 
 // ========================== BOOLEAN OPERATION EXECUTION ==========================
 
+void GLGizmoMeshBoolean::set_async_progress(float percent, const std::string& status)
+{
+    {
+        std::lock_guard<std::mutex> lk(m_async_mutex);
+        m_async_boolean_operation_progress = std::clamp(percent, 0.f, 100.f);
+        m_async_status = status;
+    }
+    // The gizmo manager and the canvas belong to the UI thread. One queued redraw at a time.
+    if (!m_async_redraw_pending.exchange(true))
+        wxGetApp().CallAfter([this]() {
+            m_async_redraw_pending = false;
+            if (check_if_active()) {
+                set_dirty();
+                m_parent.schedule_extra_frame(0);
+            }
+        });
+}
+
 void GLGizmoMeshBoolean::execute_mesh_boolean()
 {
-    Plater::TakeSnapshot Snap(wxGetApp().plater(), "Bool execution");
-    if (m_state != EState::On)
+    if (m_state != EState::On || m_async_job_running || m_repair_busy || !sync_volume_manager())
         return;
-
-    const Selection& selection = m_parent.get_selection();
+    if (m_object_union_job_running) {
+        m_warning_manager.add_warning(_u8L("Another mesh boolean operation is running. Please try again after it finishes."));
+        return;
+    }
+    // Recheck the current inputs before copying meshes, queuing work or taking a snapshot.
+    const auto started = std::chrono::steady_clock::now();
+    Operands operands = collect_operands();
+    update_operand_status(operands);
+    for (const auto* group : {&operands.a, &operands.b}) {
+        for (const auto& operand : *group) {
+            const ModelVolume& volume = *operand.volume;
+            const auto& stats = volume.mesh().stats();
+            if (!MeshBoolean::has_operand_edge_defects(stats))
+                continue;
+            BOOST_LOG_TRIVIAL(warning) << KV(log_key::object_id, volume.get_object()->id().id)
+                                       << KV(log_key::volume_id, volume.id().id)
+                                       << KV(log_key::open_edges, stats.open_edges)
+                                       << KV(log_key::non_manifold_edges, stats.non_manifold_edges)
+                                       << KV(log_key::ret, "defective_operand")
+                                       << KV(log_key::elapsed_ms, std::chrono::duration_cast<std::chrono::milliseconds>(
+                                              std::chrono::steady_clock::now() - started).count())
+                                       << "mesh boolean panel refused an operand with edge defects";
+            refresh_canvas();
+            return;
+        }
+    }
+    if (m_warning_manager.has_errors_for_mode(m_operation_mode))
+        return;
 
     // Validate operation
     std::string validation_error = m_boolean_engine.validate_operation(m_operation_mode, m_volume_manager);
@@ -3110,10 +3533,19 @@ void GLGizmoMeshBoolean::execute_mesh_boolean()
         return;
     }
 
+    if (const auto* error = operand_count_error(operands)) {
+        m_warning_manager.add_warning(*error);
+        return;
+    }
+
+    Plater::TakeSnapshot snapshot(wxGetApp().plater(), "Bool execution");
+#if !USE_ASYNC_BOOLEAN_MODE
+    const Selection& selection = m_parent.get_selection();
     // Prepare settings
     BooleanOperationSettings settings;
     settings.keep_original_models = m_keep_original_models;
     settings.entity_only = m_entity_only;
+    settings.preserve_color = m_preserve_color;
     settings.target_mode = m_target_mode;
 
     // Map current single non-model handling choice to settings
@@ -3140,21 +3572,6 @@ void GLGizmoMeshBoolean::execute_mesh_boolean()
         }
     }
 
-
-    // Validate A/B/Working lists. Only rebuild if indices are stale (e.g., after undo/redo).
-    auto lists_valid = [&](const std::vector<unsigned int>& vec) -> bool {
-        for (unsigned int idx : vec) if (selection.get_volume(idx) == nullptr) return false;
-        return true;
-    };
-    bool valid = lists_valid(m_volume_manager.get_working_list()) &&
-                 lists_valid(m_volume_manager.get_list_a()) &&
-                 lists_valid(m_volume_manager.get_list_b());
-    if (!valid) {
-        m_volume_manager.clear_all();
-        init_volume_manager();
-    }
-
-#if !USE_ASYNC_BOOLEAN_MODE
     // ==== SYNCHRONOUS EXECUTION MODE ====
     auto perform_current_operation = [&](MeshBooleanOperation mode) {
         ModelObject* current_model_object = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
@@ -3233,46 +3650,50 @@ void GLGizmoMeshBoolean::execute_mesh_boolean()
     perform_current_operation(m_operation_mode);
 #else
     // ==== ASYNCHRONOUS EXECUTION MODE ====
-    // Prepare Job data (deep copy all data in UI thread)
-    BooleanJobData job_data = prepare_job_data();
-
-    // Validate after filtering (same as sync mode)
-    if (m_operation_mode == MeshBooleanOperation::Difference) {
-        if (job_data.volumes_a.empty() || job_data.volumes_b.empty()) {
-            m_warning_manager.add_warning(MeshBooleanWarnings::MIN_VOLUMES_DIFFERENCE);
-            return;
-        }
-    } else if (job_data.volumes_a.size() < 2) {
-        m_warning_manager.add_warning(m_operation_mode == MeshBooleanOperation::Union ?
-            MeshBooleanWarnings::MIN_VOLUMES_UNION : MeshBooleanWarnings::MIN_VOLUMES_INTERSECTION);
-        return;
-    }
+    BooleanJobData job_data = prepare_job_data(std::move(operands));
 
     // Store job data for progress tracking
     m_current_job_data = std::make_shared<BooleanJobData>(job_data);
     m_async_job_running = true;
     m_async_job_cancel_requested = false;
 
-    // Initialize progress to 0
-    {
-        std::lock_guard<std::mutex> lk(m_async_mutex);
-        m_async_boolean_operation_progress = 0.0f;
-    }
+    // Translated here: the worker thread only passes the strings on.
+    const std::string computing_msg = _u8L("Computing...");
+    const std::string paint_msg     = _u8L("Restoring painting");
+    const std::string applying_msg  = _u8L("Applying result..");
+    set_async_progress(0.f, computing_msg);
 
     // Create async Job
     auto boolean_job = std::make_unique<BooleanOperationJob<BooleanJobData>>();
 
     // Set process callback (runs in background thread)
     boolean_job->set_process_callback(
-        [this](JobNew::Ctl& ctl, BooleanJobData& data) {
+        [this, computing_msg, paint_msg, applying_msg](JobNew::Ctl& ctl, BooleanJobData& data) {
             data.state = EBooleanOperationState::Running;
+            auto canceled = [&data]() { return data.cancel_cb && data.cancel_cb(); };
+
+            // The boolean fills the bar up to 90% when painting is reprojected afterwards
+            // (90-99%), otherwise all of it.
+            const bool  reproject    = !data.paint_operands.empty();
+            const float boolean_span = reproject ? 90.f : 100.f;
+            data.progress_cb = [this, boolean_span, computing_msg](float p) {
+                set_async_progress(std::clamp(p, 0.f, 1.f) * boolean_span, computing_msg);
+            };
 
             try {
                 // Execute boolean operation (uses deep copied mesh data)
                 data.result = perform_boolean_operation_async(data, ctl);
 
+                if (!canceled() && data.result.success && reproject) {
+                    set_async_progress(boolean_span, paint_msg);
+                    auto paint_progress = [this, boolean_span, paint_msg](int percent) {
+                        set_async_progress(boolean_span + float(percent) * (99.f - boolean_span) / 100.f, paint_msg);
+                    };
+                    reproject_job_paint(data, paint_progress, canceled);
+                }
+
                 // Check for cancellation
-                if (data.cancel_cb && data.cancel_cb()) {
+                if (canceled()) {
                     data.state = EBooleanOperationState::Canceled;
                     data.result.success = false;
                     data.result.error_message = MeshBooleanWarnings::JOB_CANCELED;
@@ -3282,6 +3703,8 @@ void GLGizmoMeshBoolean::execute_mesh_boolean()
                 data.state = data.result.success ?
                     EBooleanOperationState::Finished :
                     EBooleanOperationState::Failed;
+                if (data.result.success)
+                    set_async_progress(100.f, applying_msg);
 
             } catch (const std::exception& e) {
                 data.state = EBooleanOperationState::Failed;
@@ -3374,31 +3797,202 @@ void GLGizmoMeshBoolean::execute_mesh_boolean()
         }
     );
 
-    // Set progress callback
-    boolean_job->set_progress_callback(
-        [this](float progress) {
-            // Check if gizmo is still active
-            if (!check_if_active()) {
-                return;
-            }
-            // Thread-safe update of progress percentage (0-100)
-            {
-                std::lock_guard<std::mutex> lk(m_async_mutex);
-                // Convert 0-1 to 0-100 and clamp to valid range
-                float progress_percent = progress * 100.0f;
-                m_async_boolean_operation_progress = std::min(100.0f, std::max(0.0f, progress_percent));
-            }
-            // Request UI update
-            set_dirty();
-            m_parent.schedule_extra_frame(0);
-        }
-    );
-
     // Set data and submit to worker queue
     boolean_job->set_data(job_data);
 
     Worker& worker = wxGetApp().plater()->get_ui_job_worker();
     worker.push(std::move(boolean_job));
+#endif  // USE_ASYNC_BOOLEAN_MODE
+}
+
+bool GLGizmoMeshBoolean::run_object_union_async(ModelObject *object)
+{
+#if USE_ASYNC_BOOLEAN_MODE
+    NotificationManager *notifications = wxGetApp().notification_manager();
+    // MeshBooleanWarnings are initialized before the dictionary is loaded, translate on use.
+    auto notify = [notifications](NotificationManager::NotificationLevel level, const std::string &text) {
+        if (notifications)
+            notifications->push_notification(NotificationType::CustomNotification, level, _u8L(text));
+    };
+
+    if (object == nullptr || object->instances.empty() || object->instances.front() == nullptr)
+        return false;
+    if (is_operation_busy()) {
+        notify(NotificationManager::NotificationLevel::WarningNotificationLevel,
+               _u8L("Another mesh boolean operation is running. Please try again after it finishes."));
+        return false;
+    }
+    const Model *model = object->get_model();
+    if (model == nullptr)
+        return false;
+    const auto obj_it = std::find(model->objects.begin(), model->objects.end(), object);
+    if (obj_it == model->objects.end())
+        return false;
+
+    std::vector<const ModelVolume *> parts;
+    for (const ModelVolume *v : object->volumes)
+        if (v != nullptr && v->is_model_part() && ! v->mesh().empty())
+            parts.push_back(v);
+    if (parts.empty())
+        return false;
+    if (const std::string warning = non_solid_part_warning(parts); !warning.empty()) {
+        notify(NotificationManager::NotificationLevel::WarningNotificationLevel, warning);
+        return false;
+    }
+
+    BooleanJobData job_data;
+    job_data.operation_mode                    = MeshBooleanOperation::Union;
+    job_data.settings.keep_original_models     = false;
+    job_data.settings.entity_only              = true;
+    job_data.settings.preserve_color           = true;
+    job_data.settings.target_mode              = BooleanTargetMode::Part;
+
+    // Same frames as prepare_volumes() / create_result_volume(): operands are baked into
+    // world space with instance[0], the result is mapped back into the first part's frame.
+    const Transform3d inst_matrix  = object->instances.front()->get_transformation().get_matrix();
+    const Transform3d result_frame = inst_matrix * parts.front()->get_transformation().get_matrix();
+
+    for (const ModelVolume *v : parts) {
+        const Transform3d world = inst_matrix * v->get_transformation().get_matrix();
+        auto add_operand = [&](TriangleMesh mesh) {
+            BooleanJobData::VolumeData vd;
+            mesh.transform(world, true);
+            vd.mesh           = std::move(mesh);
+            vd.transformation = world;
+            vd.result_frame   = result_frame;
+            vd.volume_id      = v->id();
+            vd.object_id      = object->id();
+            vd.object_index   = int(obj_it - model->objects.begin());
+            vd.name           = v->name;
+            job_data.volumes_a.push_back(std::move(vd));
+        };
+        // A single part is unioned shell by shell. its_split rather than TriangleMesh::split:
+        // the latter flips negative shells and drops tiny ones. A part with an inner cavity
+        // shell (negative volume) is not split, a union would fill the cavity.
+        std::vector<indexed_triangle_set> shells;
+        if (parts.size() == 1)
+            shells = its_split(v->mesh().its);
+        const bool has_cavity = std::any_of(shells.begin(), shells.end(),
+                                            [](const indexed_triangle_set &its) { return its_volume(its) < 0.f; });
+        if (shells.size() > 1 && ! has_cavity) {
+            for (indexed_triangle_set &shell : shells)
+                add_operand(TriangleMesh(std::move(shell)));
+        } else {
+            add_operand(v->mesh());
+        }
+    }
+    if (job_data.volumes_a.size() < 2) {
+        notify(NotificationManager::NotificationLevel::WarningNotificationLevel, MeshBooleanWarnings::MIN_VOLUMES_UNION);
+        return false;
+    }
+
+    // Nothing painted and one filament throughout: the result keeps the first part's config
+    // (and so its filament), no reprojection needed.
+    bool any_paint      = false;
+    bool multi_filament = false;
+    const int first_filament = parts.front()->extruder_id();
+    for (const ModelVolume *v : parts) {
+        any_paint      |= v->is_mm_painted() || v->is_fdm_support_painted() || v->is_seam_painted() || v->is_fuzzy_skin_facets_painted();
+        multi_filament |= v->extruder_id() != first_filament;
+    }
+    if (any_paint || multi_filament) {
+        for (const ModelVolume *v : parts) {
+            auto paint  = std::make_shared<PaintKeepPrepared>();
+            paint->mesh = v->mesh();
+            copy_facets_annotation(v->supported_facets,        paint->supported);
+            copy_facets_annotation(v->seam_facets,             paint->seam);
+            copy_facets_annotation(v->mmu_segmentation_facets, paint->mmu);
+            copy_facets_annotation(v->fuzzy_skin_facets,       paint->fuzzy);
+            job_data.paint_operands.push_back({ std::move(paint), inst_matrix * v->get_transformation().get_matrix(), v->extruder_id() });
+        }
+    }
+
+    const std::string boolean_msg = _u8L("Mesh boolean");
+    const std::string paint_msg   = _u8L("Restoring painting");
+
+    auto boolean_job = std::make_unique<BooleanOperationJob<BooleanJobData>>();
+
+    boolean_job->set_process_callback(
+        [this, boolean_msg, paint_msg](JobNew::Ctl &ctl, BooleanJobData &data) {
+            data.state = EBooleanOperationState::Running;
+            auto canceled = [&data]() { return data.cancel_cb && data.cancel_cb(); };
+
+            // Progress notification: the boolean fills the bar up to 90% when painting is
+            // reprojected afterwards (90-99%). 100 closes the notification, so it is sent on every exit.
+            const bool reproject    = ! data.paint_operands.empty();
+            const int  boolean_span = reproject ? 90 : 99;
+            ctl.update_status(0, boolean_msg);
+            data.progress_cb = [&ctl, boolean_span, boolean_msg](float p) {
+                ctl.update_status(int(std::clamp(p, 0.f, 1.f) * float(boolean_span)), boolean_msg);
+            };
+
+            try {
+                data.result = perform_boolean_operation_async(data, ctl);
+
+                if (! canceled() && data.result.success && reproject) {
+                    ctl.update_status(boolean_span, paint_msg);
+                    auto progress = [&ctl, boolean_span, paint_msg](int percent) {
+                        ctl.update_status(boolean_span + percent * (99 - boolean_span) / 100, paint_msg);
+                    };
+                    reproject_job_paint(data, progress, canceled);
+                }
+
+                if (canceled()) {
+                    data.state = EBooleanOperationState::Canceled;
+                    data.result.success = false;
+                    data.result.error_message = MeshBooleanWarnings::JOB_CANCELED;
+                } else {
+                    data.state = data.result.success ? EBooleanOperationState::Finished : EBooleanOperationState::Failed;
+                }
+            } catch (const std::exception &e) {
+                data.state = EBooleanOperationState::Failed;
+                data.result.success = false;
+                data.result.error_message = MeshBooleanWarnings::JOB_FAILED;
+                BOOST_LOG_TRIVIAL(error) << "[Mesh Boolean] Object union failed: " << e.what();
+            }
+            ctl.update_status(100, boolean_msg);
+        });
+
+    boolean_job->set_finalize_callback(
+        [this, notify](BooleanJobData &data) {
+            m_object_union_job_running = false;
+
+            if (data.state == EBooleanOperationState::Canceled) {
+                notify(NotificationManager::NotificationLevel::RegularNotificationLevel, MeshBooleanWarnings::JOB_CANCELED);
+                return;
+            }
+            if (data.state != EBooleanOperationState::Finished || ! data.result.success || data.result.result_meshes.empty()) {
+                notify(NotificationManager::NotificationLevel::WarningNotificationLevel,
+                       data.result.error_message.empty() ? MeshBooleanWarnings::JOB_FAILED : data.result.error_message);
+                return;
+            }
+
+            // The object may have been edited or deleted while the job was running.
+            const Model *model = m_parent.get_model();
+            bool target_found = false;
+            if (model != nullptr && ! data.volumes_a.empty())
+                for (const ModelObject *mo : model->objects)
+                    for (const ModelVolume *mv : mo->volumes)
+                        target_found |= mv->id() == data.volumes_a.front().volume_id;
+            if (! target_found) {
+                notify(NotificationManager::NotificationLevel::WarningNotificationLevel, MeshBooleanWarnings::JOB_FAILED);
+                return;
+            }
+
+            Plater::TakeSnapshot snapshot(wxGetApp().plater(), "Mesh boolean");
+            apply_boolean_result_from_job(data);
+        });
+
+    boolean_job->set_cancel_callback(
+        [](JobNew::Ctl &ctl, BooleanJobData &) -> bool { return ctl.was_canceled(); });
+
+    boolean_job->set_data(job_data);
+    m_object_union_job_running = true;
+    wxGetApp().plater()->get_ui_job_worker().push(std::move(boolean_job));
+    return true;
+#else
+    (void) object;
+    return false;
 #endif  // USE_ASYNC_BOOLEAN_MODE
 }
 
@@ -3444,6 +4038,10 @@ bool GLGizmoMeshBoolean::get_cur_entity_only() const
 
 void GLGizmoMeshBoolean::apply_color_overrides_for_mode(MeshBooleanOperation mode)
 {
+    // Always flatten volumes into A/B (or working-list) colors while the boolean gizmo is
+    // active, so set membership is visible in the 3D view. "Keep all painting" only controls
+    // whether paint is reprojected onto the boolean result, not the edit-time preview.
+
     // Enable volume color override
     m_parent.set_use_volume_color_override(true);
 

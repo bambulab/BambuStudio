@@ -29,10 +29,13 @@ inline const wxColour Link{"#0078D4"};
 inline const wxColour TextPrimary{"#262E30"};   // default body text on light surfaces (== DESIGN_GRAY900)
 inline const wxColour TextSecondary{"#323A3D"}; // slightly softer heading/label text (== DESIGN_GRAY800)
 inline const wxColour TextMuted{"#6B6B6B"};     // secondary / placeholder (same hex as Grey700 below)
+inline const wxColour TextMutedBright{"#6B6B6C"}; // same gray as TextMuted, own (brighter) dark mapping
 inline const wxColour TextDisabled{"#909090"};  // disabled / inactive text (== DESIGN_GRAY600)
 
 // Pure white (card / dialog / hub fill)
 inline const wxColour White{"#FFFFFF"};
+// White that stays white in dark mode, for text on BrandGreen or other accent fills
+inline const wxColour WhiteFixed{"#FFFFFE"};
 
 // Neutral grey scale — lightest (200) → darkest (700). Suffixes follow the
 // legacy WXCOLOUR_GREY* macro numbering (which skips 600); 250 and 350 are

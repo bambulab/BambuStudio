@@ -484,7 +484,7 @@ void CustomToggleButton::OnSize(wxSizeEvent& event) {
 
 // RichTooltipPopup implementation
 RichTooltipPopup::RichTooltipPopup(wxWindow* parent, const wxString& iconName, const wxString& text)
-    : wxPopupTransientWindow(parent, wxBORDER_NONE)
+    : wxPopupWindow(parent, wxBORDER_NONE)
     , m_text(text)
 {
     SetBackgroundColour(wxColour(50, 50, 50));
@@ -539,7 +539,7 @@ void RichTooltipPopup::ShowAtPosition(wxWindow* anchor)
     pos.y += anchorSize.GetHeight() + FromDIP(4);
     
     SetPosition(pos);
-    Popup();
+    Show();
 }
 
 ExpandButton::ExpandButton(wxWindow* parent,  std::string bmp, wxWindowID id, const wxPoint& pos, const wxSize& size)
@@ -572,7 +572,7 @@ ExpandButton::~ExpandButton()
     // Clean up tooltip popup to prevent memory leak
     if (m_tooltip_popup) {
         if (m_tooltip_popup->IsShown()) {
-            m_tooltip_popup->Dismiss();
+            m_tooltip_popup->Hide();
         }
         m_tooltip_popup->Destroy();
         m_tooltip_popup = nullptr;
@@ -603,9 +603,9 @@ void ExpandButton::ShowRichTooltip()
     
     // Clean up any existing popup before creating a new one to prevent memory leaks
     if (m_tooltip_popup) {
-        // Dismiss and destroy the existing popup
+        // Hide and destroy the existing popup
         if (m_tooltip_popup->IsShown()) {
-            m_tooltip_popup->Dismiss();
+            m_tooltip_popup->Hide();
         }
         m_tooltip_popup->Destroy();
         m_tooltip_popup = nullptr;
@@ -619,9 +619,9 @@ void ExpandButton::ShowRichTooltip()
 void ExpandButton::HideRichTooltip()
 {
     if (m_tooltip_popup) {
-        // Dismiss the popup if it's currently shown
+        // Hide the popup if it's currently shown
         if (m_tooltip_popup->IsShown()) {
-            m_tooltip_popup->Dismiss();
+            m_tooltip_popup->Hide();
         }
         // Destroy the popup to prevent memory leak
         m_tooltip_popup->Destroy();
@@ -941,7 +941,7 @@ int MultiSwitchButton::AppendOption(const wxString &option, void *clientData)
     btns.push_back(btn);
 
     if (btns.size() > 1) { sizer->AddSpacer(0); }
-    sizer->Add(btn, 1, wxEXPAND | wxALIGN_CENTER_VERTICAL);
+    sizer->Add(btn, m_fit_options_to_text ? 0 : 1, wxEXPAND | wxALIGN_CENTER_VERTICAL);
     wxSize textSize = btn->GetTextExtent(option);
     wxSize minSize  = wxSize(textSize.x + m_button_padding.x * 2 + 6, -1);
     btn->SetMinSize(minSize);
@@ -1000,6 +1000,32 @@ void MultiSwitchButton::SetSelection(int index)
     update_button_styles();
     send_selection_event();
     Refresh();
+}
+
+void MultiSwitchButton::SetFitOptionsToText(bool fit)
+{
+    if (m_fit_options_to_text == fit) return;
+    m_fit_options_to_text = fit;
+
+    for (auto btn : btns) {
+        if (auto *item = sizer->GetItem(btn)) item->SetProportion(fit ? 0 : 1);
+    }
+    InvalidateBestSize();
+    Layout();
+    Refresh();
+}
+
+bool MultiSwitchButton::Enable(bool enable)
+{
+    if (!StaticBox::Enable(enable)) return false;
+
+    for (auto btn : btns) {
+        if (!btn) continue;
+        btn->Enable(enable);
+        btn->SetGrayed(!enable);
+    }
+    update_button_styles();
+    return true;
 }
 
 wxString MultiSwitchButton::GetSelectedText() const

@@ -78,7 +78,7 @@ public:
     int SaveProfileData();
     int LoadProfileFamily(std::string strVendor, std::string strFilePath);
     int SaveProfile();
-    int GetFilamentInfo( std::string VendorDirectory,json & pFilaList, std::string filepath, std::string &sVendor, std::string &sType);
+    int GetFilamentInfo( std::string VendorDirectory,json & pFilaList, std::string filepath, std::string &sVendor, std::string &sType, std::string &sIsSupport);
 
 
     bool apply_config(AppConfig *app_config, PresetBundle *preset_bundle, const PresetUpdater *updater, bool& apply_keeped_changes);
@@ -122,6 +122,8 @@ private:
     bool m_GuideFinish;
     std::string m_PrivacyUse;
     std::string m_Region;
+    // user clicked "Agree" on the user_clause page, i.e. agreed to both Terms of Use and Privacy Policy
+    bool m_UserClauseAgreed{false};
 
     bool InstallNetplugin;
     bool network_plugin_ready {false};

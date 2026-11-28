@@ -4,12 +4,10 @@ add_executable(${_TEST_NAME}_tests
     helio_retry_policy_tests.cpp
     helio_support_data_tests.cpp
     helio_recent_runs_tests.cpp
+    webview_security_tests.cpp
     )
 
-target_link_libraries(${_TEST_NAME}_tests test_common libslic3r_gui libslic3r)
-if (MSVC)
-    target_link_libraries(${_TEST_NAME}_tests Setupapi.lib)
-endif ()
+target_link_libraries(${_TEST_NAME}_tests test_gui)
 set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
 
 if (WIN32)

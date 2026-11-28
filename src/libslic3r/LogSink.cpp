@@ -1,11 +1,13 @@
 #include "LogSink.hpp"
 
 #include "libslic3r_version.h"
+#include "BuildInfo.hpp"
 
 #include "slic3r/Utils/BBLUtil.hpp"
 #include "slic3r/Utils/Http.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/format.hpp>
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
@@ -14,6 +16,12 @@
 #include <openssl/aes.h>
 
 #include <fstream>
+
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 //#define DEBUG_LOG_ENC
 
@@ -24,6 +32,27 @@ namespace Slic3r
 {
 
 static std::string s_message_newline = "\n";
+
+namespace {
+// True while this thread is inside LogSinkBackend::consume().
+thread_local bool t_consuming = false;
+
+// Marks the current thread as consuming for the lifetime of the scope, also when it exits by an exception.
+class ConsumingScope
+{
+public:
+    ConsumingScope() { t_consuming = true; }
+    ~ConsumingScope() { t_consuming = false; }
+
+    ConsumingScope(const ConsumingScope&)            = delete;
+    ConsumingScope& operator=(const ConsumingScope&) = delete;
+};
+} // namespace
+
+bool LogSinkBackend::is_consuming_on_this_thread()
+{
+    return t_consuming;
+}
 
 LogSinkBackend::LogSinkBackend(const std::string& base_path, const LogEncOptions& options)
     : m_log_enc_options(options)
@@ -80,6 +109,8 @@ static int s_get_enc_block_size(LogEncOptions::LogEncType enc_type)
 
 void LogSinkBackend::consume(const boost::log::record_view& rec, const std::string& formatted_message)
 {
+    ConsumingScope consuming;
+
 #ifdef DEBUG_LOG_ENC
     static std::string s_empty_string;
     static std::string s_encrpted_string;
@@ -187,7 +218,7 @@ void LogSinkBackend::try_record_new_log_file(const boost::log::record_view& rec)
         // app info
         header_json["app_name"] = SLIC3R_APP_NAME;
         header_json["app_version"] = SLIC3R_VERSION;
-        header_json["app_build_time"] = SLIC3R_BUILD_TIME;
+        header_json["app_build_time"] = Slic3r::build_time();
 
         // encryption info
         header_json["enc_env_name"] = m_log_enc_options.enc_key_host_env;
@@ -229,17 +260,19 @@ static std::string s_generate_uuid()
     return "";
 }
 
-#define DEFAULT_KEY_TAG_CN_1 "68ba6f1721a2a225e9a499c1f73678931761106584"
-#define DEFAULT_KEY_STR_CN_1 "OruMpXAHc7K8cgqLbJnRbAPOcQmFnH3J"
-#define DEFAULT_KEY_IV_CN_1  "Ln2XZ0u6SLGfhftc"
-#define DEFAULT_KEY_TIME_CN_1 202510221215
+#define DEFAULT_KEY_TAG_CN_1 "BamBuinvaliV1N4DiA01riam1lpJcb75YbOOqd1795078851"
+#define DEFAULT_KEY_STR_CN_1 "Kzx5qS9UEZ2m36vnnil24fhg8Xccw70x"
+#define DEFAULT_KEY_IV_CN_1  "rJSzlz1VrBf6jEQu"
+#define DEFAULT_KEY_TIME_CN_1 202611191700
 
-#define DEFAULT_KEY_TAG_US_1 "7f79c976547b46fa4e1293f78b0e94541761106519"
-#define DEFAULT_KEY_STR_US_1 "tzLvjYZy8QDFqVOirPxDxEDF0yFENgl0"
-#define DEFAULT_KEY_IV_US_1  "YGUgmQ9mCs5N3yqJ"
-#define DEFAULT_KEY_TIME_US_1 202510221215
+#define DEFAULT_KEY_TAG_US_1 "BamBuinvaliV1N4DiA01QVxXU35LNfV4jpnxde1795078851"
+#define DEFAULT_KEY_STR_US_1 "edRuWBLEH1RA690ZSmCRDdbStIHt1D2u"
+#define DEFAULT_KEY_IV_US_1  "ep37Iah9AkgZbgTX"
+#define DEFAULT_KEY_TIME_US_1 202611191700
 
 
+// Retired local key tag CN @ 202510221215: "68ba6f1721a2a225e9a499c1f73678931761106584"
+// Retired local key tag US @ 202510221215: "7f79c976547b46fa4e1293f78b0e94541761106519"
 std::string LogSinkBackend::get_enc_key_type(const std::string& key_tag)
 {
     if (key_tag.empty()) {
@@ -405,15 +438,26 @@ bool LogSinkBackend::DecodeAES256LogFile(const std::string& file_path, const std
     return true;
 }
 
+namespace {
+unsigned current_pid()
+{
+#ifdef _WIN32
+    return static_cast<unsigned>(_getpid());
+#else
+    return static_cast<unsigned>(::getpid());
+#endif
+}
+} // namespace
+
 // rules
 // studio_%a_%b_%d_%H_%M_%S_<pid>[_enc][_cn].log.%N
-std::string LogSinkUtil::get_log_filaname_format(const LogEncOptions& enc_opts)
+std::string LogSinkUtil::get_log_filename_format(const std::string& log_dir, const LogEncOptions& enc_opts)
 {
     std::time_t       t = std::time(0);
     std::tm* now_time = std::localtime(&t);
     std::stringstream buf;
     buf << std::put_time(now_time, "studio_%a_%b_%d_%H_%M_%S_");
-    buf << get_current_pid();
+    buf << current_pid();
     if (enc_opts.enc_type == LogEncOptions::LOG_ENC_NONE) {
         buf << ".log.%N";
     } else {
@@ -432,7 +476,7 @@ std::string LogSinkUtil::get_log_filaname_format(const LogEncOptions& enc_opts)
 
     //BBS log file at C:\\Users\\[yourname]\\AppData\\Roaming\\BambuStudio\\log\\[log_filename].log
     try {
-        auto log_folder = boost::filesystem::path(Slic3r::data_dir()) / "log";
+        auto log_folder = boost::filesystem::path(log_dir);
         if (!boost::filesystem::exists(log_folder)) {
             boost::filesystem::create_directories(log_folder);
         }

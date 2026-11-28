@@ -22,10 +22,10 @@
 #include <boost/property_tree/ptree_fwd.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/format/format_fwd.hpp>
-#include <boost/log/trivial.hpp>
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
+#include "libslic3r/Log.hpp"
 
 #ifdef WIN32
 //FIXME replace the two following includes with <boost/md5.hpp> after it becomes mainstream.
@@ -180,6 +180,11 @@ void AppConfig::set_defaults()
     if (get("enable_sidebar_floatable").empty())
         set_bool("enable_sidebar_floatable", false);
 
+#if !BBL_RELEASE_TO_PUBLIC
+    if (get("timelapse_memory_test").empty())
+        set_bool("timelapse_memory_test", false);
+#endif
+
     if (get("export_sources_full_pathnames").empty())
         set_bool("export_sources_full_pathnames", false);
 
@@ -187,6 +192,9 @@ void AppConfig::set_defaults()
         set_bool("zoom_to_mouse", true);
     if (get("canvas_drag_to_move").empty())
         set_bool("canvas_drag_to_move", true);
+    const std::string rotate_sensitivity = get("rotate_sensitivity");
+    if (rotate_sensitivity != "low" && rotate_sensitivity != "medium" && rotate_sensitivity != "high")
+        set("rotate_sensitivity", "medium");
     if (get("show_shells_in_preview").empty())
         set_bool("show_shells_in_preview", true);
     if (get("enable_text_styles").empty())
@@ -210,7 +218,7 @@ void AppConfig::set_defaults()
     if (get("user_bed_type").empty())
         set_bool("user_bed_type", true);
     if (get("grabber_size_factor").empty())
-        set("grabber_size_factor", "1.0");
+        set("grabber_size_factor", "1.5");
     if (get("assembly_part_number_label_font_size").empty())
         set("assembly_part_number_label_font_size", "0");
     if (get("3d_middle_tooltip_offset_x").empty())
@@ -248,6 +256,9 @@ void AppConfig::set_defaults()
 
     if (get("enable_advanced_antialiasing").empty())
         set_bool("enable_advanced_antialiasing", false);
+
+    if (get("show_objects_in_preview").empty())
+        set_bool("show_objects_in_preview", false);
 
     if (get("enable_advanced_gcode_viewer_").empty())
         set_bool("enable_advanced_gcode_viewer_", true);
@@ -295,6 +306,9 @@ void AppConfig::set_defaults()
     if (get("internal_developer_mode").empty())
         set_bool("internal_developer_mode", false);
 
+    if (get("texture_import_color_tolerance").empty())
+        set("texture_import_color_tolerance", "5");
+
     if (get("enable_webview_devtools").empty())
         set_bool("enable_webview_devtools", false);
 
@@ -331,12 +345,12 @@ void AppConfig::set_defaults()
         set("auto_calculate_flush","all");
     }
 
-    if (get("enable_high_low_temp_mixed_printing").empty()){
-        set_bool("enable_high_low_temp_mixed_printing", false);
-    }
-
     if (get("auto_optimize_wipe_tower_placement").empty()) {
         set_bool("auto_optimize_wipe_tower_placement", true);
+    }
+
+    if (get("disable_fins_extrude_safe_temp").empty()){
+        set_bool("disable_fins_extrude_safe_temp", false);
     }
 
     if (get("camera_fullscreen_active_monitor_only").empty()){
@@ -613,7 +627,7 @@ std::string AppConfig::load()
         auto path = AppConfig::loading_path();
         ifs.open(path);
         if (!ifs.is_open()) {
-            BOOST_LOG_TRIVIAL(info) << "AppConfig::load() open fail:" << PathSanitizer::sanitize(path);
+            BOOST_LOG_TRIVIAL(info) << "open fail:" << PathSanitizer::sanitize(path);
             return "Line break format may be incorrect.";
         }
 #ifdef WIN32
@@ -621,7 +635,7 @@ std::string AppConfig::load()
         input_stream << ifs.rdbuf();
         std::string total_string = input_stream.str();
         if (total_string.empty()) {
-            BOOST_LOG_TRIVIAL(info) << "AppConfig::load() read fail:" << PathSanitizer::sanitize(path);
+            BOOST_LOG_TRIVIAL(info) << "read fail:" << PathSanitizer::sanitize(path);
             return "read fail.";
         } else {
             size_t      last_pos    = total_string.find_last_of('}');

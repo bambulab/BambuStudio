@@ -9,8 +9,10 @@
     "printer_variant": "0.4",
     "auxiliary_fan": "1",
     "best_object_pos": "0.5x0.5",
+    "bed_temperature_formula": "by_first_filament",
     "default_filament_profile": [],
     "default_print_profile": "0.16mm Optimal @BBL X1C",
+    "default_wipe_tower_pos": "0.644x0.977",
     "deretraction_speed": [
         "40"
     ],
@@ -36,7 +38,11 @@
     "extruder_max_nozzle_count": [
         "1"
     ],
+    "handle_hotend_as_extruder" : "0",
     "hotend_cooling_rate": [
+        "2"
+    ],
+    "hotend_cooling_rate_on_rack": [
         "2"
     ],
     "hotend_heating_rate": [

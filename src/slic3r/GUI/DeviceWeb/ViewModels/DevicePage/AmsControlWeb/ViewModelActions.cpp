@@ -15,14 +15,15 @@
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevDryer.h"
 #include "slic3r/GUI/DeviceCore/DevInfo.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 
-#include <boost/log/trivial.hpp>
 #include <cstdlib>
 #include <utility>
 #include <vector>
+#include "libslic3r/Log.hpp"
 
 namespace Slic3r { namespace GUI {
 
@@ -65,8 +66,17 @@ void show_ams_level_humidity_tip(int humidity_value)
     if (!parent) return;
 
     static AmsHumidityTipPopup* popup = nullptr;
-    if (!popup)
+    static int popup_dpi = 0;
+    if (!popup) {
         popup = new AmsHumidityTipPopup(parent);
+        popup_dpi = get_dpi_for_window(popup);
+    }
+
+    popup->Move(AMSDryCtrWin::DefaultPopupPos(parent));
+    if (const int dpi = get_dpi_for_window(popup); dpi != popup_dpi) {
+        popup->msw_rescale();
+        popup_dpi = dpi;
+    }
 
     if (humidity_value > 0 && humidity_value <= 5)
         popup->set_humidity_level(humidity_value);
@@ -75,11 +85,7 @@ void show_ams_level_humidity_tip(int humidity_value)
     popup->Fit();
     wxGetApp().UpdateDarkUIWin(popup);
 
-    const wxSize  sz     = popup->GetSize();
-    const wxRect  screen = parent->GetScreenRect();
-    const wxPoint pos(screen.x + (screen.width - sz.GetWidth()) / 2,
-                      screen.y + (screen.height - sz.GetHeight()) / 2);
-    popup->Position(pos, wxSize(0, 0));
+    popup->Move(AMSDryCtrWin::DefaultPopupPos(parent, popup->GetSize()));
     popup->Popup();
 }
 
@@ -95,15 +101,14 @@ void open_humidity(const std::string& ams_id)
 
     const DevAmsType type = ams->GetAmsType();
     // Mirrors AMSControl::EVT_AMS_SHOW_HUMIDITY_TIPS: classic AMS uses the
-    // A/B/C/D/E droplet tip; N3 with remote dry uses the dryer window;
+    // A/B/C/D/E droplet tip; an AMS that can dry remotely uses the dryer window;
     // everything else uses the percent / remaining-time dialog.
     if (type == DevAmsType::AMS) {
         show_ams_level_humidity_tip(humidity_display_idx_of(ams));
         return;
     }
 
-    if (machine_obj->is_support_remote_dry &&
-        (type == DevAmsType::N3F || type == DevAmsType::N3S)) {
+    if (const auto dryer = fila_system->GetDryerMgr().Find(ams_id); dryer && dryer->IsSupportRemoteDry(machine_obj)) {
         OpenAmsDryControlDialog(machine_obj, ams_id);
         return;
     }
@@ -116,8 +121,10 @@ void open_humidity(const std::string& ams_id)
     info.left_dry_time        = ams->GetLeftDryTime();
     info.current_temperature  = ams->GetCurrentTemperature();
 
-    uiAmsPercentHumidityDryPopup dlg(wxGetApp().mainframe);
+    wxWindow* parent = wxGetApp().mainframe;
+    uiAmsPercentHumidityDryPopup dlg(parent, AMSDryCtrWin::DefaultPopupPos(parent));
     dlg.Update(&info);
+    dlg.Move(AMSDryCtrWin::DefaultPopupPos(parent, dlg.GetSize()));
     dlg.ShowModal();
 }
 
@@ -165,11 +172,16 @@ bool resolve_load_extruder(MachineObject*      machine_obj,
 // Must run on the UI thread: resolve_load_extruder is modal.
 void command_load(MachineObject* machine_obj, const std::string& ams_id, const std::string& slot_id)
 {
+    // Feeding needs a known filament type, so share the same guard as other
+    // device-page load entry points before sending the printer command.
+    if (BlockLoadForUnknownFilament(machine_obj, ams_id, slot_id)) return;
+
+    const auto target_tray = machine_obj->get_tray(ams_id, slot_id);
+
     std::optional<int> extruder_id;
     if (!resolve_load_extruder(machine_obj, ams_id, slot_id, extruder_id)) return;
 
-    const auto target_tray = machine_obj->get_tray(ams_id, slot_id);
-    const int  new_temp    = nozzle_temp_mid(target_tray ? &target_tray.value() : nullptr);
+    const int  new_temp    = nozzle_temp_mid(&target_tray.value());
     const int  old_temp    = nozzle_temp_mid(machine_obj->get_curr_tray());
 
     if (devPrinterUtil::IsVirtualSlot(ams_id)) {
@@ -203,15 +215,24 @@ void command_unload(MachineObject* machine_obj, const std::string& ams_id, const
     }
 }
 
-void command_read_slot(MachineObject* machine_obj, const std::string& ams_id, const std::string& slot_id)
+// Outcome of a read request, shaped like the bridge response so the Web side can
+// tell "the printer accepted it" from "the printer refused it" and stop its
+// optimistic reading animation instead of letting it run to the end.
+struct ReadSlotResult
+{
+    int         code{0};
+    std::string message;
+};
+
+ReadSlotResult command_read_slot(MachineObject* machine_obj, const std::string& ams_id, const std::string& slot_id)
 {
     auto fila_system = machine_obj->GetFilaSystem();
-    if (!fila_system || devPrinterUtil::IsVirtualSlot(ams_id)) return;
+    if (!fila_system || fila_system->IsVirtualTrayId(ams_id)) return {1, "external slot has no rfid reader"};
 
     DevAms* ams = fila_system->GetAmsById(ams_id);
     if (!ams || ams->GetTrays().count(slot_id) == 0) {
         BOOST_LOG_TRIVIAL(trace) << "ams control web: read slot " << ams_id << ":" << slot_id << " not found";
-        return;
+        return {1, "read slot target not found"};
     }
 
     // Mirror StatusPanel::on_ams_refresh_rfid: the reader cannot work while
@@ -227,13 +248,13 @@ void command_read_slot(MachineObject* machine_obj, const std::string& ams_id, co
         has_filament_at_extruder = machine_obj->is_filament_at_extruder();
     }
     if (has_filament_at_extruder) {
+        const std::string tips = _u8L("Cannot read filament info: the filament is loaded to the toolhead, please unload the filament and try again.");
         // Modal dialogs must run on the UI thread; the bridge may call us inline.
-        wxGetApp().CallAfter([]() {
-            MessageDialog msg_dlg(nullptr, _L("Cannot read filament info: the filament is loaded to the toolhead, please unload the filament and try again."), wxEmptyString,
-                                  wxICON_WARNING | wxYES);
+        wxGetApp().CallAfter([tips]() {
+            MessageDialog msg_dlg(nullptr, wxString::FromUTF8(tips.c_str()), wxEmptyString, wxICON_WARNING | wxYES);
             msg_dlg.ShowModal();
         });
-        return;
+        return {3, tips};
     }
 
     try {
@@ -243,7 +264,10 @@ void command_read_slot(MachineObject* machine_obj, const std::string& ams_id, co
             machine_obj->command_ams_refresh_rfid(std::to_string(ams->GetTrayId(std::stoi(slot_id))));
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "ams control web: read slot failed: " << e.what();
+        return {2, e.what()};
     }
+
+    return {0, ""};
 }
 
 } // namespace
@@ -308,8 +332,8 @@ std::optional<nlohmann::json> AmsControlWebActionHandler::TryHandle(DevicePageAm
 
     if (action == "read_slot") {
         if (ams_id.empty() || slot_id.empty()) return respond(1, "read_slot needs ams_id and slot_id");
-        command_read_slot(machine_obj, ams_id, slot_id);
-        return respond(0, "");
+        const ReadSlotResult result = command_read_slot(machine_obj, ams_id, slot_id);
+        return respond(result.code, result.message);
     }
 
     if (action == "view_slot") {

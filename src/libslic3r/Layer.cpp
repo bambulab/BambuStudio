@@ -6,8 +6,8 @@
 #include "SVG.hpp"
 #include "BoundingBox.hpp"
 #include "libslic3r/AABBTreeLines.hpp"
-#include <boost/log/trivial.hpp>
 #include "PerimeterGenerator.hpp"
+#include "libslic3r/Log.hpp"
 static const int Continuitious_length = scale_(0.01);
 static const int dist_scale_threshold = 1.2;
 
@@ -205,9 +205,50 @@ void Layer::make_perimeters()
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id();
     // keep track of regions whose perimeters we have already generated
     std::vector<unsigned char> done(m_regions.size(), false);
+    auto same_merge_patches = [](const LayerRegion *lhs, const LayerRegion *rhs) {
+        const bool lhs_merged = ! lhs->adaptive_merge_patches.empty();
+        const bool rhs_merged = ! rhs->adaptive_merge_patches.empty();
+        if (lhs_merged != rhs_merged)
+            return false;
+        if (! lhs_merged)
+            return true;
+        // A layer may carry both markers of a slab above and a local group top of its own. The group top
+        // of a secondary region would be lost in a shared pass, so any extruding group top forbids it.
+        auto has_extruding_group_top = [](const LayerRegion *layerm) {
+            return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                               [](const AdaptiveMergePatch &patch) { return patch.group_top && ! patch.area().empty(); });
+        };
+        if (has_extruding_group_top(lhs) || has_extruding_group_top(rhs))
+            return false;
+        const AdaptiveMergePatch &a = lhs->adaptive_merge_patches.front();
+        const AdaptiveMergePatch &b = rhs->adaptive_merge_patches.front();
+        if (a.bottom_idx != b.bottom_idx || a.top_idx != b.top_idx || a.group_top != b.group_top)
+            return false;
+        // A layer swallowed by the band above it extrudes nothing, so its regions can share one shell
+        // discovery pass. A group top clips against the contour it retained, which no two regions share.
+        return ! a.group_top;
+    };
 
-    for (LayerRegionPtrs::iterator layerm = m_regions.begin(); layerm != m_regions.end(); ++ layerm)
-    	if ((*layerm)->slices.empty()) {
+    // Parts that limit color penetration to themselves cast no shadow on the other parts
+    // below them, but still cover their own material: use the shadow-free upper coverage
+    // so top-only walls are not drawn around their footprint on the layer underneath.
+    ExPolygons        no_shadow_upper_slices;
+    const ExPolygons *no_shadow_upper_ptr = nullptr;
+    if (this->upper_layer != nullptr && ! this->part_limited_transparent.empty() && ! m_regions.empty()) {
+        const float opening_r = m_regions.front()->flow(frExternalPerimeter).scaled_width() / 10.f;
+        no_shadow_upper_slices = opening_ex(
+            diff_ex(this->upper_layer->lslices, this->part_limited_transparent, ApplySafetyOffset::Yes),
+            opening_r);
+        no_shadow_upper_ptr = &no_shadow_upper_slices;
+    }
+
+    for (LayerRegionPtrs::iterator layerm = m_regions.begin(); layerm != m_regions.end(); ++ layerm) {
+        const bool has_first_band_source = std::any_of(
+            (*layerm)->adaptive_merge_patches.begin(), (*layerm)->adaptive_merge_patches.end(),
+            [](const AdaptiveMergePatch &patch) {
+                return patch.group_top && patch.bottom_idx == 0 && ! patch.area().empty();
+            });
+        if ((*layerm)->slices.empty() && ! has_first_band_source) {
  			(*layerm)->perimeters.clear();
  			(*layerm)->fills.clear();
  			(*layerm)->thin_fills.clear();
@@ -235,6 +276,9 @@ void Layer::make_perimeters()
                     continue;
                 if ((*layerm)->region().gradient_volume_id() != other_layerm->region().gradient_volume_id())
                     continue;
+                // A shared perimeter pass can only honor the merge plan of its front region.
+                if (! same_merge_patches(*layerm, other_layerm))
+                    continue;
 
                 other_layerm->perimeters.clear();
                 other_layerm->fills.clear();
@@ -248,16 +292,129 @@ void Layer::make_perimeters()
                 }
             }
 
+            // BBS multi-diameter adaptive layer height: a region inside a band is extruded on the group top
+            // only, at the height of the whole band. The layers below it are dropped, not merged into it.
+            auto generate_region_perimeters = [&](LayerRegion *lm, const SurfaceCollection &src,
+                                                  SurfaceCollection *out_fill, ExPolygons *out_no_overlap) {
+                if (lm->adaptive_merge_patches.empty()) {
+                    lm->make_perimeters(src, perimeter_regions, out_fill, out_no_overlap, this->loop_nodes,
+                                        0., true, nullptr, no_shadow_upper_ptr);
+                    return;
+                }
+
+                const auto group_top_patch = std::find_if(
+                    lm->adaptive_merge_patches.begin(), lm->adaptive_merge_patches.end(),
+                    [](const AdaptiveMergePatch &patch) { return patch.group_top; });
+                if (group_top_patch == lm->adaptive_merge_patches.end()) {
+                    // Swallowed by the group top, so nothing is extruded here. The fill surfaces still have
+                    // to pass through shell discovery, otherwise a solid layer inside the band disappears
+                    // before combine_adaptive_infill() can promote it.
+                    lm->make_perimeters(src, perimeter_regions, out_fill, out_no_overlap,
+                                        this->loop_nodes, 0., true, nullptr, no_shadow_upper_ptr, true);
+                    return;
+                }
+
+                // All local boundary pieces share this fixed group top, so their ceiling is identical.
+                ExPolygons upper_slices_storage;
+                const ExPolygons *upper_slices = nullptr;
+                const size_t top_idx = group_top_patch->top_idx;
+                if (top_idx + 1 < this->object()->layer_count()) {
+                    // The next physical layer may be swallowed by another adaptive band. Build the
+                    // footprint that band will actually extrude so top-only walls see the real ceiling.
+                    const Layer *upper_layer = this->object()->get_layer(int(top_idx + 1));
+                    Polygons upper_footprint;
+                    for (const LayerRegion *upper_region : upper_layer->regions()) {
+                        if (upper_region->adaptive_merge_patches.empty()) {
+                            polygons_append(upper_footprint, to_polygons(upper_region->slices.surfaces));
+                        } else {
+                            for (const AdaptiveMergePatch &upper_patch : upper_region->adaptive_merge_patches)
+                                polygons_append(upper_footprint, to_polygons(upper_patch.area()));
+                        }
+                    }
+                    upper_slices_storage = union_ex(upper_footprint);
+                    // Same shadow-free coverage as the regular path above.
+                    if (const ExPolygons &transparent_above_top = this->object()->get_layer(int(top_idx))->part_limited_transparent;
+                        ! transparent_above_top.empty()) {
+                        const float opening_r = lm->flow(frExternalPerimeter).scaled_width() / 10.f;
+                        upper_slices_storage = opening_ex(
+                            diff_ex(upper_slices_storage, transparent_above_top, ApplySafetyOffset::Yes),
+                            opening_r);
+                    }
+                    upper_slices = &upper_slices_storage;
+                }
+
+                bool generated = false;
+                for (const AdaptiveMergePatch &patch : lm->adaptive_merge_patches) {
+                    if (! patch.group_top || patch.area().empty())
+                        continue;
+
+                    SurfaceCollection core_slices;
+                    const SurfaceCollection &patch_source = patch.bottom_idx == 0 ?
+                        this->object()->get_layer(0)->get_region(region_id)->slices : src;
+                    for (const Surface &s : patch_source.surfaces)
+                        for (ExPolygon &e : intersection_ex(ExPolygons{ s.expolygon }, patch.area()))
+                            core_slices.surfaces.emplace_back(s, std::move(e));
+                    if (core_slices.surfaces.empty())
+                        continue;
+
+                    // Each local piece rests immediately above its own obstruction. A suppressed orphan there is
+                    // sliced but not extruded, so the walls over it overhang.
+                    const ExPolygons *lower_slices = nullptr;
+                    ExPolygons        lower_storage;
+                    if (patch.bottom_idx > 0) {
+                        const Layer     *lower   = this->object()->get_layer(int(patch.bottom_idx - 1));
+                        const ExPolygons dropped = adaptive_suppressed_orphan_area(*lower);
+                        if (dropped.empty())
+                            lower_slices = &lower->lslices;
+                        else {
+                            lower_storage = diff_ex(lower->lslices, dropped);
+                            lower_slices  = &lower_storage;
+                        }
+                    }
+                    lm->make_perimeters(core_slices, perimeter_regions, out_fill, out_no_overlap,
+                                        this->loop_nodes, patch.merged_height, ! generated,
+                                        lower_slices, upper_slices, false, patch.bottom_idx == 0);
+                    generated = true;
+                }
+
+                // The part of the region a slab above extrudes still needs its fill surfaces here, as on a fully
+                // swallowed layer: without them discover_vertical_shells() sees no sparse infill there and turns
+                // the neighbouring layers solid. combine_adaptive_infill() handles them like any swallowed fill.
+                Polygons swallowed_here;
+                Polygons extruded_here;
+                for (const AdaptiveMergePatch &patch : lm->adaptive_merge_patches)
+                    polygons_append(patch.group_top ? extruded_here : swallowed_here, to_polygons(patch.area()));
+                if (! swallowed_here.empty()) {
+                    SurfaceCollection swallowed_fill;
+                    ExPolygons        swallowed_no_overlap;
+                    lm->make_perimeters(src, perimeter_regions, &swallowed_fill, &swallowed_no_overlap,
+                                        this->loop_nodes, 0., true, nullptr, no_shadow_upper_ptr, true);
+                    const ExPolygons swallowed_area = union_ex(swallowed_here);
+                    const ExPolygons extruded       = union_ex(extruded_here);
+                    auto clip_to_swallowed = [&](const ExPolygons &area) {
+                        ExPolygons clipped = intersection_ex(area, swallowed_area);
+                        return extruded.empty() ? clipped : diff_ex(clipped, extruded);
+                    };
+                    for (const Surface &surface : swallowed_fill.surfaces)
+                        for (ExPolygon &expolygon : clip_to_swallowed(ExPolygons{ surface.expolygon }))
+                            out_fill->surfaces.emplace_back(surface, std::move(expolygon));
+                    if (out_no_overlap != nullptr)
+                        append(*out_no_overlap, clip_to_swallowed(swallowed_no_overlap));
+                }
+                if (! generated) {
+                    lm->perimeters.clear();
+                    lm->thin_fills.clear();
+                }
+            };
+
 	        if (layerms.size() == 1) {  // optimization
 	            (*layerm)->fill_surfaces.surfaces.clear();
                 (*layerm)->fill_no_overlap_expolygons.clear();
-                (*layerm)->make_perimeters((*layerm)->slices, perimeter_regions, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons, this->loop_nodes);
+                generate_region_perimeters(*layerm, (*layerm)->slices, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
 
 	            (*layerm)->fill_expolygons = to_expolygons((*layerm)->fill_surfaces.surfaces);
 	        } else {
 	            SurfaceCollection new_slices;
-	            // Use the region with highest infill rate, as the make_perimeters() function below decides on the gap fill based on the infill existence.
-	            LayerRegion *layerm_config = layerms.front();
 	            {
 	                // group slices (surfaces) according to number of extra perimeters
 	                std::map<unsigned short, Surfaces> slices;  // extra_perimeters => [ surface, surface... ]
@@ -279,7 +436,7 @@ void Layer::make_perimeters()
 	            SurfaceCollection fill_surfaces;
                 //BBS
                 ExPolygons fill_no_overlap;
-                (*layerm)->make_perimeters(new_slices, perimeter_regions, &fill_surfaces, &fill_no_overlap, this->loop_nodes);
+                generate_region_perimeters(*layerm, new_slices, &fill_surfaces, &fill_no_overlap);
 
 	            // assign fill_surfaces to each layer
 	            if (!fill_surfaces.surfaces.empty()) {
@@ -294,6 +451,7 @@ void Layer::make_perimeters()
 	            }
 	        }
 	    }
+    }
 
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << " - Done";
 }
@@ -524,15 +682,15 @@ void Layer::simplify_support_entity_collection(ExtrusionEntityCollection* entity
     }
 }
 //BBS: method to simplify support path
+// 支撑始终做圆弧拟合，不受 enable_arc_fitting 控制，避免低分辨率支撑圆共振和倒塌；
+// 保持 SUPPORT_RESOLUTION 阈值，过大会导致支撑圆上下错层易断裂
 void Layer::simplify_support_path(ExtrusionPath * path)
 {
     const auto print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
-    if (enable_arc_fitting &&
-        !spiral_mode) {
+    if (!spiral_mode) {
         path->simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
     } else {
         path->simplify(scaled_resolution);
@@ -543,12 +701,10 @@ void Layer::simplify_support_multi_path(ExtrusionMultiPath* multipath)
 {
     const auto print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
     for (size_t i = 0; i < multipath->paths.size(); ++i) {
-        if (enable_arc_fitting &&
-            !spiral_mode) {
+        if (!spiral_mode) {
             multipath->paths[i].simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
         } else {
             multipath->paths[i].simplify(scaled_resolution);
@@ -560,12 +716,10 @@ void Layer::simplify_support_loop(ExtrusionLoop* loop)
 {
     const auto print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
     for (size_t i = 0; i < loop->paths.size(); ++i) {
-        if (enable_arc_fitting &&
-            !spiral_mode) {
+        if (!spiral_mode) {
             loop->paths[i].simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
         } else {
             loop->paths[i].simplify(scaled_resolution);
