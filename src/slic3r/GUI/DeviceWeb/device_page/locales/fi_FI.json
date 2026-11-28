@@ -226,6 +226,7 @@
   "Manual Entry": "Syötä käsin",
   "Manual Loading": "Manuaalinen lataus",
   "Manual action required": "Vaatii toimenpiteitä",
+  "Manual pull required": "Vedä filamentti ulos käsin",
   "Manual push: enqueued {{n}} spools": "Manuaalinen lähetys: jonossa olevia keloja {{n}}",
   "Material Type": "Materiaalityyppi",
   "Material Type is required": "Materiaalityyppi on pakollinen",
@@ -479,5 +480,6 @@
   "{{n}} selected": "{{n}} valittu",
   "{{remaining}} left / {{total}} total": "{{remaining}} jäljellä / {{total}} yhteensä",
   "{{slot}} filament {{op}} in progress": "Paikan {{slot}} filamentin {{op}} käynnissä",
-  "{{updateCount}} of {{totalCount}} selected slots already have records and will be overwritten with the latest AMS data. Proceed?": "Jo tallennettuja paikkoja: {{updateCount}} / {{totalCount}} valittua. Niiden tiedot korvataan uusimmilla AMS:n tiedoilla. Jatketaanko?"
+  "{{updateCount}} of {{totalCount}} selected slots already have records and will be overwritten with the latest AMS data. Proceed?": "Jo tallennettuja paikkoja: {{updateCount}} / {{totalCount}} valittua. Niiden tiedot korvataan uusimmilla AMS:n tiedoilla. Jatketaanko?",
+  "该续料组暂无手动添加耗材，重置仅对手动添加项生效": "Tähän täydennysryhmään ei ole lisätty filamentteja käsin. Palautus koskee vain käsin lisättyjä filamentteja."
 }
