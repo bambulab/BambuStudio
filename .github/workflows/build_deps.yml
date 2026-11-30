@@ -163,6 +163,18 @@ jobs:
           tar -zcvf "BambuStudio_dep_mac_${{ inputs.arch }}_$(date +"%Y%m%d").tar.gz" build
 
 
+      # CMake 4.4.5 for the Ubuntu deps, from Kitware's release (checksum checked). The runner
+      # images ship CMake 4.5, whose stricter source_group(TREE) check fails Boost 1.84's
+      # Boost.Locale configure (boostorg/boost#1162). Drop this once Boost ships the fix.
+      - name: Install CMake 4.4.5 on Ubuntu
+        if: inputs.os == 'ubuntu-22.04' || inputs.os == 'ubuntu-24.04' || inputs.os == 'ubuntu-26.04'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmake.tar.gz" https://github.com/Kitware/CMake/releases/download/v4.4.5/cmake-4.4.5-linux-x86_64.tar.gz
+          echo "ed85135c5a5135b45e50423cb406dea04ca3338da0b8ef3c9ede963559680be0  $RUNNER_TEMP/cmake.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cmake.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/cmake-4.4.5-linux-x86_64/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/cmake-4.4.5-linux-x86_64/bin/cmake" --version
+
       - name: Build on Ubuntu
         if: inputs.os == 'ubuntu-22.04' || inputs.os == 'ubuntu-24.04' || inputs.os == 'ubuntu-26.04'
         working-directory: ${{ github.workspace }}
