@@ -737,6 +737,8 @@ private:
     
     std::string get_source_printer_model() const;
     std::string get_source_image_bed_type() const;
+    BedType get_print_bed_type() const;
+    void update_plate_bed_type();
 
     int find_preset_matched_index() const;
 };

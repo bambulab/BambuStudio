@@ -217,9 +217,12 @@ void PrintJob::process()
     }
 
     PartPlate* curr_plate = m_plater->get_partplate_list().get_curr_plate();
-    if (curr_plate) {
+    if (m_print_type == "from_sdcard_view" && m_print_from_sdc_bed_type != btDefault) {
+        this->task_bed_type = bed_type_to_gcode_string(m_print_from_sdc_bed_type);
+    } else if (curr_plate) {
         this->task_bed_type = bed_type_to_gcode_string(plate_data.is_valid ? plate_data.bed_type : curr_plate->get_bed_type(true));
     }
+    BOOST_LOG_TRIVIAL(info) << "print_job: task_bed_type = " << this->task_bed_type;
 
     BBL::PrintParams params;
 
