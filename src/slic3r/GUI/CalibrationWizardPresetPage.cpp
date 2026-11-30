@@ -2605,6 +2605,8 @@ void CalibrationPresetPage::init_with_machine(MachineObject* obj)
 void CalibrationPresetPage::sync_ams_info(MachineObject* obj)
 {
     if (!obj) return;
+    // Filament presets can be added or deleted while this page lives: rescan them once per pass.
+    m_calibrate_filament_names.clear();
     // read ams slot info from printer, then save to DynamicPrintConfig
     std::map<int, DynamicPrintConfig> full_filament_ams_list = CalibUtils::build_filament_ams_list(obj);
     for (auto& [tray_id, tray_item] : full_filament_ams_list) {
