@@ -2760,6 +2760,9 @@ void GUI::ObjectList::add_new_model_object_from_old_object() {
     std::sort(vol_idxs.begin(), vol_idxs.end());
     ModelVolumePtrs sel_volumes;
     auto            mo = (*m_objects)[obj_idx];
+    // Brim ears refer to parts by index, so keep the old part order to move and reindex them below.
+    const ModelVolumePtrs old_volumes = mo->volumes;
+    std::map<const ModelVolume *, const ModelVolume *> moved_copies;
     for (int i = vol_idxs.size() - 1; i >= 0; i--) {
         if (vol_idxs[i] > mo->volumes.size()) {
             BOOST_LOG_TRIVIAL(info) << "check error:array bound";
@@ -2784,10 +2787,12 @@ void GUI::ObjectList::add_new_model_object_from_old_object() {
         new_object->name = sel_volumes.front()->name;
     else
         new_object->name = into_u8(_L("New Object"));
+    // Keep the source object's process settings. The extruder is set below from the moved parts.
+    new_object->config.assign_config(mo->config);
     new_object->add_instance(); // each object should have at least one instance
     int min_extruder = (int) EnforcerBlockerType::ExtruderMax;
     for (auto mv : sel_volumes) {
-        new_object->add_volume(*mv, mv->type());
+        moved_copies[mv] = new_object->add_volume(*mv, mv->type());
         auto option = mv->config.option("extruder");
         if (option) {
             auto volume_extruder_id = (dynamic_cast<const ConfigOptionInt *>(option))->getInt();
@@ -2800,6 +2805,50 @@ void GUI::ObjectList::add_new_model_object_from_old_object() {
         }
     }
     new_object->sort_volumes(true);
+    // The solid part an ear stored in object space (volume_idx -1) lies next to.
+    auto nearest_part = [&old_volumes](const BrimPoint &pt) {
+        double             best    = -1.;
+        const ModelVolume *nearest = nullptr;
+        for (const ModelVolume *volume : old_volumes) {
+            if (!volume->is_model_part())
+                continue;
+            const BoundingBoxf3 bb = volume->mesh().transformed_bounding_box(volume->get_matrix());
+            const double dx = std::max({ bb.min.x() - pt.pos.x(), 0., pt.pos.x() - bb.max.x() });
+            const double dy = std::max({ bb.min.y() - pt.pos.y(), 0., pt.pos.y() - bb.max.y() });
+            if (best < 0. || dx * dx + dy * dy < best) {
+                best    = dx * dx + dy * dy;
+                nearest = volume;
+            }
+        }
+        return nearest;
+    };
+    BrimPoints kept_brim_points;
+    for (BrimPoint pt : mo->brim_points) {
+        if (pt.volume_idx < 0) {
+            // An object-space ear next to a moved part goes with it, as an ear on that part.
+            const ModelVolume *volume = nearest_part(pt);
+            auto copy = volume ? moved_copies.find(volume) : moved_copies.end();
+            if (copy != moved_copies.end()) {
+                pt.set_transform(volume->get_matrix().inverse());
+                pt.volume_idx = static_cast<int>(std::find(new_object->volumes.begin(), new_object->volumes.end(), copy->second) - new_object->volumes.begin());
+                new_object->brim_points.emplace_back(pt);
+                continue;
+            }
+        }
+        if (pt.volume_idx >= 0 && pt.volume_idx < static_cast<int>(old_volumes.size())) {
+            const ModelVolume *volume = old_volumes[pt.volume_idx];
+            auto copy = moved_copies.find(volume);
+            if (copy != moved_copies.end()) {
+                // The copy keeps the part's transformation, so the ear position stays valid.
+                pt.volume_idx = static_cast<int>(std::find(new_object->volumes.begin(), new_object->volumes.end(), copy->second) - new_object->volumes.begin());
+                new_object->brim_points.emplace_back(pt);
+                continue;
+            }
+            pt.volume_idx = static_cast<int>(std::find(mo->volumes.begin(), mo->volumes.end(), volume) - mo->volumes.begin());
+        }
+        kept_brim_points.emplace_back(pt);
+    }
+    mo->brim_points = std::move(kept_brim_points);
     // set a default extruder value, since user can't add it manually
     new_object->config.set_key_value("extruder", new ConfigOptionInt(min_extruder));
     new_object->invalidate_bounding_box();
