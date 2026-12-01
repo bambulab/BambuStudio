@@ -156,9 +156,9 @@ SlicingParameters SlicingParameters::create_from_config(
     //BBS
     params.gap_object_support = object_config.support_bottom_z_distance.value; 
     params.gap_support_object = object_config.support_top_z_distance.value;
-    // A bottom distance of 0 means no gap, it does not fall back to the top distance.
+    // A bottom distance of 0 means no gap. Negative values still fall back to the top distance.
     if (params.gap_object_support < 0)
-        params.gap_object_support = 0;
+        params.gap_object_support = params.gap_support_object;
 
     if (!print_config.independent_support_layer_height) {
         // Snap to the grid the layers are actually on, which is params.layer_height once the preset height has
