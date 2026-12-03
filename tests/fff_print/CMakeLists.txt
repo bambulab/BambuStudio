@@ -77,4 +77,5 @@ if (MSVC)
 	target_link_options(filament_group_capacity_tests PRIVATE /FORCE:UNRESOLVED)
 endif()
 set_property(TARGET filament_group_capacity_tests PROPERTY FOLDER "tests")
-add_test(filament_group_capacity_tests filament_group_capacity_tests ${CATCH_EXTRA_ARGS})
+# test_data.cpp brings in its own [test_data] cases; run only this target's tests.
+add_test(filament_group_capacity_tests filament_group_capacity_tests "[FilamentGroupCapacity]" ${CATCH_EXTRA_ARGS})
