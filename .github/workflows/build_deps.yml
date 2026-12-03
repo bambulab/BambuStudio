@@ -121,7 +121,8 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
             brew install automake texinfo nasm yasm x264
-            brew uninstall --ignore-dependencies zstd
+            # unlink, not uninstall: Homebrew's own curl loads libzstd from opt/
+            brew unlink zstd
             brew unlink cmake || true
             brew tap --force homebrew/core  # brew extract needs the core formula sources
             brew tap-new $USER/old-cmake
@@ -134,14 +135,15 @@ jobs:
                 (cd "${{ github.workspace }}/deps/build/${arch}" && \
                 find . -mindepth 1 -maxdepth 1 ! -name 'BambuStudio_deps' -exec rm -rf {} +)
             done
-            brew install zstd
+            brew link zstd
       
       - name: Build on Mac ${{ inputs.arch }}
         if: inputs.os == 'macos-15' || inputs.os == 'macos-26'
         working-directory: ${{ github.workspace }}
         run: |
             brew install automake texinfo nasm yasm x264
-            brew uninstall --ignore-dependencies zstd
+            # unlink, not uninstall: Homebrew's own curl loads libzstd from opt/
+            brew unlink zstd
             brew unlink cmake || true
             brew tap --force homebrew/core  # brew extract needs the core formula sources
             brew tap-new $USER/old-cmake
@@ -154,7 +156,7 @@ jobs:
                 (cd "${{ github.workspace }}/deps/build/${arch}" && \
                 find . -mindepth 1 -maxdepth 1 ! -name 'BambuStudio_deps' -exec rm -rf {} +)
             done
-            brew install zstd
+            brew link zstd
 
       - name: pack deps on Macos
         if: inputs.os == 'macos-15-intel' || inputs.os == 'macos-15' || inputs.os == 'macos-26'
