@@ -657,10 +657,11 @@ public:
     void            stop_sync_user_preset();
     void            start_http_server();
     void            stop_http_server();
-    void            start_mcp_server(int port = 27183);
+    bool            start_mcp_server(int port, const std::string& token);
     void            stop_mcp_server();
-    bool            is_mcp_server_started() const;
-    MCPServer*      get_mcp_server();
+    // Access token MCP clients must send as "Authorization: Bearer <token>".
+    // Generated on first use and stored in the app config as "mcp_server_token".
+    std::string     get_or_create_mcp_token();
     void            switch_staff_pick(bool on);
 
     void            on_show_check_privacy_dlg(int online_login = 0);

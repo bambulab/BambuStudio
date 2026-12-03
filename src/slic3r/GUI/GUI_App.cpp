@@ -125,6 +125,7 @@
 #include "DownloadProgressDialog.hpp"
 #include "HttpServer.hpp"
 #include "MCP/MCPServer.hpp"
+#include <openssl/rand.h>
 
 #include "BitmapCache.hpp"
 #include "Notebook.hpp"
@@ -1339,18 +1340,29 @@ void GUI_App::post_init()
         BOOST_LOG_TRIVIAL(info) << "sync_user_preset: false";
     }
 
-    if (app_config->get("enable_mcp_server") == "true") {
-        std::string mcp_port_str = app_config->get("mcp_server_port");
-        int mcp_port = 27183;
+    if (const std::string enabled = app_config->get("enable_mcp_server"); enabled == "true" || enabled == "1") {
+        int mcp_port = MCPServer::default_port;
+        const std::string mcp_port_str = app_config->get("mcp_server_port");
         if (!mcp_port_str.empty()) {
+            size_t parsed_len = 0;
+            int    parsed     = 0;
             try {
-                mcp_port = std::stoi(mcp_port_str);
+                parsed = std::stoi(mcp_port_str, &parsed_len);
             } catch (...) {
-                mcp_port = 27183;
+                parsed_len = 0;
             }
+            if (parsed_len == mcp_port_str.size() && parsed >= MCPServer::min_port && parsed <= MCPServer::max_port)
+                mcp_port = parsed;
+            else
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " Invalid mcp_server_port '" << mcp_port_str << "', using " << mcp_port;
         }
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Starting Model Context Protocol (MCP) Server on loopback port " << mcp_port;
-        start_mcp_server(mcp_port);
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Starting Model Context Protocol (MCP) server on 127.0.0.1:" << mcp_port;
+        if (!start_mcp_server(mcp_port, get_or_create_mcp_token()) && plater_ != nullptr) {
+            plater_->get_notification_manager()->push_notification(
+                NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                format(_L("The MCP server could not be started on port %d. The port may be in use by another application "
+                          "or another Bambu Studio window."), mcp_port));
+        }
     }
 
 
@@ -7440,14 +7452,12 @@ void GUI_App::stop_http_server()
     m_http_server.stop();
 }
 
-void GUI_App::start_mcp_server(int port)
+bool GUI_App::start_mcp_server(int port, const std::string& token)
 {
     if (!m_mcp_server) {
         m_mcp_server = std::make_unique<MCPServer>();
     }
-    if (!m_mcp_server->is_started()) {
-        m_mcp_server->start(port);
-    }
+    return m_mcp_server->is_started() || m_mcp_server->start(port, token);
 }
 
 void GUI_App::stop_mcp_server()
@@ -7457,14 +7467,29 @@ void GUI_App::stop_mcp_server()
     }
 }
 
-bool GUI_App::is_mcp_server_started() const
+std::string GUI_App::get_or_create_mcp_token()
 {
-    return m_mcp_server && m_mcp_server->is_started();
-}
+    std::string token = app_config->get("mcp_server_token");
+    if (token.size() >= 32)
+        return token;
 
-MCPServer* GUI_App::get_mcp_server()
-{
-    return m_mcp_server.get();
+    unsigned char bytes[32];
+    if (RAND_bytes(bytes, sizeof(bytes)) != 1) {
+        // Fall back to the OS-backed UUID generator (also cryptographically random).
+        for (size_t i = 0; i < sizeof(bytes); i += 16) {
+            const boost::uuids::uuid u = boost::uuids::random_generator()();
+            std::copy(u.begin(), u.end(), bytes + i);
+        }
+    }
+    static const char hex[] = "0123456789abcdef";
+    token.clear();
+    for (unsigned char b : bytes) {
+        token.push_back(hex[b >> 4]);
+        token.push_back(hex[b & 0x0f]);
+    }
+    app_config->set("mcp_server_token", token);
+    app_config->save();
+    return token;
 }
 
 void GUI_App::switch_staff_pick(bool on)
