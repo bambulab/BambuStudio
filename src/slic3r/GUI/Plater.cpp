@@ -21557,6 +21557,7 @@ void Plater::priv::update_objects_position_when_select_preset(const std::functio
                 continue;
             content_bbox.merge(mo->instance_bounding_box(0));
         }
+        const Vec3d parts_center = content_bbox.center();
 
         // Merge footprint at the pre-switch anchor with the target printer's tower size.
         // filament_cnt comes from the pre-switch plate snapshot since new_plate's isn't settled yet.
@@ -21585,13 +21586,18 @@ void Plater::priv::update_objects_position_when_select_preset(const std::functio
         const Vec3d content_dim  = content_bbox.size();
         const bool  xy_over      = content_dim.x() > new_plate_sz.x() + xy_overflow_eps
                                 || content_dim.y() > new_plate_sz.y() + xy_overflow_eps;
-        if (xy_over) {
+        // A locked plate is never re-arranged: it is moved as a whole, even if it now overhangs.
+        const bool  locked_over  = xy_over && new_plate->is_locked();
+        if (xy_over && !locked_over) {
             for (int o : effective_objs)
                 reschedule_set.insert(o);
         } else {
             // Same plate size -> delta ends up ~zero, but still go through this
             // path so the wipe tower position write below always runs.
-            const Vec3d pass_center = same_plate_size ? old_plate_bbox_list[i].center() : content_bbox.center();
+            // An overhanging locked plate centers its parts only; step 3 pulls the tower back onto the bed.
+            const Vec3d pass_center = same_plate_size ? old_plate_bbox_list[i].center()
+                                    : locked_over     ? parts_center
+                                                      : content_bbox.center();
             const Vec3d center_delta = Vec3d(new_plate->get_center_origin() - pass_center);
 
             // Forbidden-region avoidance: try a whole-assembly axis-aligned translate
