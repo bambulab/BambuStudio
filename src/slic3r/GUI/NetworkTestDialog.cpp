@@ -797,7 +797,8 @@ void NetworkTestDialog::start_test_oss_download()
 		return;
 	}
 
-	m_in_testing[TEST_OSS_DOWNLOAD_JOB] = true;
+	// a second run at the same time would share the same temp files
+	if (m_in_testing[TEST_OSS_DOWNLOAD_JOB].exchange(true)) return;
 	update_status(TEST_OSS_DOWNLOAD_JOB, "test storage download start...");
 	m_download_cancel = false;
 	// get temp path
@@ -905,13 +906,20 @@ void NetworkTestDialog::start_test_oss_download()
 			if (cancel)
 				result = -1;
 		})
-		.on_complete([this, tmp_path, target_file_path](std::string body, unsigned status) {
+		.on_complete([this, &result, tmp_path, target_file_path](std::string body, unsigned status) {
 			BOOST_LOG_TRIVIAL(info) << "[test_storage_download] completed";
 			bool cancel = false;
 			fs::fstream file(tmp_path, std::ios::out | std::ios::binary | std::ios::trunc);
 			file.write(body.c_str(), body.size());
 			file.close();
-			fs::rename(tmp_path, target_file_path);
+			boost::system::error_code ec;
+			fs::rename(tmp_path, target_file_path, ec);
+			if (ec) {
+				BOOST_LOG_TRIVIAL(error) << "[test_storage_download] rename failed: " << ec.message();
+				this->update_status(-1, "[test_storage_download]: save file failed, error=" + ec.message());
+				fs::remove(tmp_path, ec);
+				result = -1;
+			}
 			//this->update_status(TEST_OSS_DOWNLOAD_JOB, "test storage download ok");
 		})
 		.on_error([this, &result](std::string body, std::string error, unsigned int status) {
@@ -945,7 +953,8 @@ void NetworkTestDialog:: start_test_plugin_download(){
         return;
     }
 
-    m_in_testing[TEST_PLUGIN_JOB] = true;
+    // a second run at the same time would share the same temp files
+    if (m_in_testing[TEST_PLUGIN_JOB].exchange(true)) return;
     update_status(TEST_PLUGIN_JOB, "test plugin download start...");
     m_download_cancel = false;
     // get temp path
@@ -1045,13 +1054,20 @@ void NetworkTestDialog:: start_test_plugin_download(){
 
             if (cancel) result = -1;
         })
-        .on_complete([this, tmp_path, target_file_path](std::string body, unsigned status) {
+        .on_complete([this, &result, tmp_path, target_file_path](std::string body, unsigned status) {
             BOOST_LOG_TRIVIAL(info) << "[test_plugin_download] completed";
             bool        cancel = false;
             fs::fstream file(tmp_path, std::ios::out | std::ios::binary | std::ios::trunc);
             file.write(body.c_str(), body.size());
             file.close();
-            fs::rename(tmp_path, target_file_path);
+            boost::system::error_code ec;
+            fs::rename(tmp_path, target_file_path, ec);
+            if (ec) {
+                BOOST_LOG_TRIVIAL(error) << "[test_plugin_download] rename failed: " << ec.message();
+                this->update_status(-1, "[test_plugin_download]: save file failed, error=" + ec.message());
+                fs::remove(tmp_path, ec);
+                result = -1;
+            }
         })
         .on_error([this, &result](std::string body, std::string error, unsigned int status) {
             BOOST_LOG_TRIVIAL(error) << "[test_plugin_download] downloading... on_error: " << error << ", body = " << body;
@@ -1118,6 +1134,7 @@ void NetworkTestDialog::start_test_oss_upgrade_thread()
 
 void NetworkTestDialog::start_test_oss_download_thread()
 {
+	if (m_in_testing[TEST_OSS_DOWNLOAD_JOB]) return;
 	test_job[TEST_OSS_DOWNLOAD_JOB] = new boost::thread([this] {
 		start_test_oss_download();
 	});
@@ -1132,6 +1149,7 @@ void NetworkTestDialog::start_test_oss_upload_thread()
 
 void NetworkTestDialog:: start_test_plugin_download_thread(){
 
+	if (m_in_testing[TEST_PLUGIN_JOB]) return;
 	test_job[TEST_PLUGIN_JOB] = new boost::thread([this] {
 		start_test_plugin_download();
 	});
