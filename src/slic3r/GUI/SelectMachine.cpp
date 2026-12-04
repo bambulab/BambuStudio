@@ -1170,6 +1170,7 @@ void SelectMachineDialog::init_bind()
             m_print_plate_idx--;
             update_page_turn_state(true);
             set_default_from_sdcard();
+            update_plate_bed_type();
             Layout();
         }
     });
@@ -1179,6 +1180,7 @@ void SelectMachineDialog::init_bind()
             m_print_plate_idx++;
             update_page_turn_state(true);
             set_default_from_sdcard();
+            update_plate_bed_type();
             Layout();
         }
     });
@@ -3767,6 +3769,7 @@ void SelectMachineDialog::on_send_print()
         catch (...) {
             BOOST_LOG_TRIVIAL(warning) << current_exception_message();
         }
+        m_print_job->m_print_from_sdc_bed_type = get_print_bed_type();
         BOOST_LOG_TRIVIAL(info) << "print_job: m_print_plate_idx =" << m_print_job->m_print_from_sdc_plate_idx;
 
         auto input_str_arr = wxGetApp().split_str(m_required_data_file_name, ".gcode.3mf");
@@ -4283,6 +4286,42 @@ std::string SelectMachineDialog::get_source_image_bed_type() const
         }
     }
     return std::string();
+}
+
+BedType SelectMachineDialog::get_print_bed_type() const
+{
+    if (m_print_type == PrintFromType::FROM_SDCARD_VIEW || m_print_type == PrintFromType::FROM_PRINT_QUEUE) {
+        auto config_bed_type = [](const DynamicPrintConfig& config) {
+            return config.has("curr_bed_type") ? config.opt_enum<BedType>("curr_bed_type") : btDefault;
+        };
+
+        // A plate without its own bed type follows the project bed type
+        BedType bed_type = btDefault;
+        if (m_print_plate_idx >= 0 && m_print_plate_idx < (int) m_required_data_plate_data_list.size() &&
+            m_required_data_plate_data_list[m_print_plate_idx])
+            bed_type = config_bed_type(m_required_data_plate_data_list[m_print_plate_idx]->config);
+        if (bed_type == btDefault)
+            bed_type = config_bed_type(m_required_data_config);
+        if (bed_type != btDefault)
+            return bed_type;
+    }
+
+    PartPlate* curr_plate = m_plater->get_partplate_list().get_curr_plate();
+    return curr_plate ? curr_plate->get_bed_type(true) : btDefault;
+}
+
+void SelectMachineDialog::update_plate_bed_type()
+{
+    BedType bed_type_value = get_print_bed_type();
+
+    const t_config_enum_values &enum_keys_map = ConfigOptionEnum<BedType>::get_enum_values();
+    std::string plate_name;
+    for (auto& elem : enum_keys_map) {
+        if (elem.second == bed_type_value)
+            plate_name = elem.first;
+    }
+
+    m_printer_box->UpdatePlate(plate_name, get_source_image_bed_type());
 }
 
 int SelectMachineDialog::find_preset_matched_index() const
@@ -6397,22 +6436,12 @@ bool SelectMachineDialog::Show(bool show)
     m_ams_mapping_result.clear();
     show_status(PrintDialogStatus::PrintStatusInit);
 
-    PartPlate* curr_plate = m_plater->get_partplate_list().get_curr_plate();
-    BedType bed_type_value = curr_plate ? curr_plate->get_bed_type(true) : btDefault;
-
-    const t_config_enum_values &enum_keys_map = ConfigOptionEnum<BedType>::get_enum_values();
-    std::string plate_name;
-    for (auto& elem : enum_keys_map) {
-        if (elem.second == bed_type_value)
-            plate_name = elem.first;
-    }
-
     // set default value when show this dialog
     wxGetApp().UpdateDlgDarkUI(this);
     wxGetApp().reset_to_active();
     set_default();
 
-    m_printer_box->UpdatePlate(plate_name, get_source_image_bed_type());
+    update_plate_bed_type();
 
     update_user_machine_list();
     update_by_obj(get_current_machine());
