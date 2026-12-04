@@ -1010,12 +1010,16 @@ bool Model::looks_like_imperial_units() const
 void Model::convert_from_imperial_units(bool only_small_volumes)
 {
     static constexpr const float in_to_mm = 25.4f;
-    std::set<const TriangleMesh*> scaled_meshes;
+    std::map<const TriangleMesh*, const ModelVolume*> scaled_meshes;
     for (ModelObject* obj : this->objects)
         if (! only_small_volumes || obj->get_object_stl_stats().volume < volume_threshold_inches) {
             for (ModelVolume* v : obj->volumes) {
-                if (scaled_meshes.insert(v->mesh_ptr()).second)
+                auto scaled = scaled_meshes.emplace(v->mesh_ptr(), v);
+                if (scaled.second)
                     v->scale_geometry_after_creation(in_to_mm);
+                else
+                    // The shared mesh is already scaled, so use the convex hull that was scaled with it.
+                    v->set_convex_hull_shared_ptr(scaled.first->second->get_convex_hull_shared_ptr());
                 v->set_offset(Vec3d(in_to_mm, in_to_mm, in_to_mm).cwiseProduct(v->get_offset()));
                 assert(! v->source.is_converted_from_meters);
                 v->source.is_converted_from_inches = true;
@@ -1048,12 +1052,16 @@ bool Model::looks_like_saved_in_meters() const
 void Model::convert_from_meters(bool only_small_volumes)
 {
     static constexpr const double m_to_mm = 1000;
-    std::set<const TriangleMesh*> scaled_meshes;
+    std::map<const TriangleMesh*, const ModelVolume*> scaled_meshes;
     for (ModelObject* obj : this->objects)
         if (! only_small_volumes || obj->get_object_stl_stats().volume < volume_threshold_meters) {
             for (ModelVolume* v : obj->volumes) {
-                if (scaled_meshes.insert(v->mesh_ptr()).second)
+                auto scaled = scaled_meshes.emplace(v->mesh_ptr(), v);
+                if (scaled.second)
                     v->scale_geometry_after_creation(m_to_mm);
+                else
+                    // The shared mesh is already scaled, so use the convex hull that was scaled with it.
+                    v->set_convex_hull_shared_ptr(scaled.first->second->get_convex_hull_shared_ptr());
                 v->set_offset(Vec3d(m_to_mm, m_to_mm, m_to_mm).cwiseProduct(v->get_offset()));
                 assert(! v->source.is_converted_from_inches);
                 v->source.is_converted_from_meters = true;
@@ -1984,10 +1992,14 @@ void ModelObject::mirror(Axis axis)
 // This method could only be called before the meshes of this ModelVolumes are not shared!
 void ModelObject::scale_mesh_after_creation(const float scale)
 {
-    std::set<const TriangleMesh*> scaled_meshes;
+    std::map<const TriangleMesh*, const ModelVolume*> scaled_meshes;
     for (ModelVolume *v : this->volumes) {
-        if (scaled_meshes.insert(v->mesh_ptr()).second)
+        auto scaled = scaled_meshes.emplace(v->mesh_ptr(), v);
+        if (scaled.second)
             v->scale_geometry_after_creation(scale);
+        else
+            // The shared mesh is already scaled, so use the convex hull that was scaled with it.
+            v->set_convex_hull_shared_ptr(scaled.first->second->get_convex_hull_shared_ptr());
         v->set_offset(Vec3d(scale, scale, scale).cwiseProduct(v->get_offset()));
     }
     this->invalidate_bounding_box();
