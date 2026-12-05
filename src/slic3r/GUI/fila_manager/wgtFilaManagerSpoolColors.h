@@ -51,6 +51,14 @@ struct SpoolSwatch
 // Bambu preset for spools that the Filament Manager left without one.
 std::vector<std::string> spool_preset_types(const FilamentSpool& spool, const SpoolColorRules& rules);
 
+// The colour word shown after a spool's name in the Filament Manager list.
+// A third-party spool usually has no stored colour name (the backend drops
+// that field for non-Bambu filament, so it can't be set), which left several
+// same-type spools showing an identical row. Falls back to the colour code,
+// or every colour of a multi-colour spool, so the rows stay distinguishable.
+// Empty only when the spool carries no colour at all.
+std::string spool_color_label(const FilamentSpool& spool);
+
 // Swatches of the usable spools offered under the filament preset being
 // coloured. A spool is offered when it is linked to that preset by its
 // `filament_id` (the Filament Manager "Prints With" field), or else when its

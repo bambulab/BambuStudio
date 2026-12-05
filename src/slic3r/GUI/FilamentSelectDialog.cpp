@@ -1,6 +1,7 @@
 #include "FilamentSelectDialog.hpp"
 #include "AMSMaterialsSetting.hpp"  // AMS_MATERIALS_SETTING_GREY* colour constants
 #include "EncodedFilament.hpp"
+#include "fila_manager/wgtFilaManagerSpoolColors.h"  // spool_color_label
 #include "FilamentBitmapUtils.hpp"
 #include "DeviceCore/DevDefs.h"  // DevAmsType
 #include "GUI_App.hpp"
@@ -941,7 +942,10 @@ wxWindow* FilamentSelectDialog::make_spool_row(wxWindow* parent, const FilamentS
         else                                name = _L("Filament");
     } else {
         name = spool_display_name(sp);
-        if (!sp.color_name.empty()) name += " " + wxString::FromUTF8(sp.color_name);
+        // Third-party spools rarely carry a colour name, so fall back to the
+        // colour code; without it several same-type spools render identically.
+        const std::string colour = spool_color_label(sp);
+        if (!colour.empty()) name += " " + wxString::FromUTF8(colour);
     }
     auto* name_lbl = new Label(row, name, wxST_ELLIPSIZE_END);
     name_lbl->SetFont(Label::Body_14);

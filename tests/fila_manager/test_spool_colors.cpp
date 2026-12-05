@@ -196,3 +196,28 @@ TEST_CASE("Spool preset types: a spool maps to the filament types named by its t
     no_series.material_type = "PETG";
     REQUIRE(spool_preset_types(no_series, rules) == std::vector<std::string>{"PETG"});
 }
+
+TEST_CASE("Spool colour label: the colour word shown after a spool's name, or its code when unnamed",
+          "[fila_manager][spool_colors]")
+{
+    // A named spool shows its colour name.
+    REQUIRE(spool_color_label(spool("Overture", "PLA Matte", "#6E8451", "Army Green")) == "Army Green");
+
+    // Third-party spools often have no colour name (the backend drops that
+    // field for non-Bambu filament); fall back to the code so otherwise
+    // identical rows stay distinguishable.
+    REQUIRE(spool_color_label(spool("Polychroma", "PLA Matte", "#8B4513", "")) == "#8B4513");
+
+    // No code either, but a colour in the list -> the list colour.
+    FilamentSpool from_colors = spool("Polychroma", "PLA Matte", "", "");
+    from_colors.colors = {"#AABBCC"};
+    REQUIRE(spool_color_label(from_colors) == "#AABBCC");
+
+    // Multi-colour (marble / metallic): every colour, so the row is not ambiguous.
+    FilamentSpool multi = spool("Polychroma", "PLA Marble", "", "");
+    multi.colors = {"#111111", "#222222"};
+    REQUIRE(spool_color_label(multi) == "#111111 / #222222");
+
+    // Nothing to show.
+    REQUIRE(spool_color_label(spool("Polychroma", "PLA Matte", "", "")).empty());
+}

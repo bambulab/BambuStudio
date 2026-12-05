@@ -113,4 +113,19 @@ std::vector<SpoolSwatch> spool_swatches_for(const std::vector<FilamentSpool>& sp
     return swatches;
 }
 
+std::string spool_color_label(const FilamentSpool& spool)
+{
+    if (!spool.color_name.empty()) return spool.color_name;
+
+    std::string joined;
+    for (const std::string& hex : spool.colors) {
+        if (hex.empty()) continue;
+        if (!joined.empty()) joined += " / ";
+        joined += hex;
+    }
+    if (!joined.empty()) return joined;
+
+    return spool.color_code;
+}
+
 }} // namespace Slic3r::GUI
