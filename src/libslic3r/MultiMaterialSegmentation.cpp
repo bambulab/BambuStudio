@@ -1516,22 +1516,29 @@ static inline std::vector<std::vector<ExPolygons>> mmu_segmentation_top_and_bott
     }
 #endif // MM_SEGMENTATION_DEBUG_TOP_BOTTOM
 
-    // When the upper surface of an object is occluded, it should no longer be considered the upper surface
+    // With cross-part penetration enabled, retain the original whole-object
+    // visibility rule. With it disabled, a painted part owns its surfaces even
+    // beneath another part (for example a clear cap over painted lettering).
     {
-        auto apply_occlusion = [&layers, &input_expolygons](std::vector<Polygons> &top, std::vector<Polygons> &bottom) {
-            for (size_t layer_idx = 0; layer_idx < layers.size(); ++layer_idx) {
-                if (layer_idx < top.size() && !top[layer_idx].empty() && layer_idx + 1 < layers.size())
-                    top[layer_idx] = diff(top[layer_idx], input_expolygons[layer_idx + 1]);
-                if (layer_idx < bottom.size() && !bottom[layer_idx].empty() && layer_idx > 0)
-                    bottom[layer_idx] = diff(bottom[layer_idx], input_expolygons[layer_idx - 1]);
+        auto apply_occlusion = [](std::vector<Polygons> &top, std::vector<Polygons> &bottom,
+                                  const std::vector<ExPolygons> &occluders) {
+            const size_t layer_count = std::max(top.size(), bottom.size());
+            for (size_t layer_idx = 0; layer_idx < layer_count; ++layer_idx) {
+                if (layer_idx < top.size() && !top[layer_idx].empty() && layer_idx + 1 < occluders.size())
+                    top[layer_idx] = diff(top[layer_idx], occluders[layer_idx + 1]);
+                if (layer_idx < bottom.size() && !bottom[layer_idx].empty() && layer_idx > 0 &&
+                    layer_idx - 1 < occluders.size())
+                    bottom[layer_idx] = diff(bottom[layer_idx], occluders[layer_idx - 1]);
             }
         };
         for (size_t extruder_idx = 0; extruder_idx < num_extruders; ++extruder_idx)
             if (!top_raw[extruder_idx].empty() || !bottom_raw[extruder_idx].empty())
-                apply_occlusion(top_raw[extruder_idx], bottom_raw[extruder_idx]);
-        // Part-limited sources get the same object-wide occlusion treatment as the merged ones.
+                apply_occlusion(top_raw[extruder_idx], bottom_raw[extruder_idx], input_expolygons);
+        // Self-occlusion still applies. Other parts must not erase this paint.
+        // The propagation pass below already clips paint to the source part on
+        // every layer, so preserving it does not paint the clear cover itself.
         for (PartLimitedPaintProjection &projection : part_limited_projections)
-            apply_occlusion(projection.top, projection.bottom);
+            apply_occlusion(projection.top, projection.bottom, *projection.part_slices);
     }
 
     std::vector<std::vector<ExPolygons>> triangles_by_color_bottom(num_extruders);
