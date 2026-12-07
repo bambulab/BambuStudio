@@ -2,6 +2,7 @@
 #define slic3r_OpenGLManager_hpp_
 
 #include "GLShadersManager.hpp"
+#include "OpenGLUtils.hpp"
 #include "RenderEnums.hpp"
 #include "libslic3r/Color.hpp"
 #include <memory>
@@ -143,6 +144,7 @@ public:
         std::string m_vendor;
         std::string m_renderer;
         int8_t m_max_offscreen_msaa{ 0 };
+        bool m_is_d3d12_mapping_layer{ false };
 
     public:
         GLInfo() = default;
@@ -152,6 +154,7 @@ public:
         const std::string& get_glsl_version() const;
         const std::string& get_vendor() const;
         const std::string& get_renderer() const;
+        bool is_d3d12_mapping_layer() const;
 
         int get_max_tex_size() const;
         float get_max_anisotropy() const;
@@ -292,6 +295,7 @@ public:
     static std::string framebuffer_type_to_string(EFramebufferType type);
     static wxGLCanvas* create_wxglcanvas(wxWindow& parent, EMSAAType msaa_type = EMSAAType::Disabled);
     static const GLInfo& get_gl_info() { return s_gl_info; }
+    static bool is_d3d12_mapping_layer() { return s_gl_info.is_d3d12_mapping_layer(); }
     static bool use_manually_generated_mipmaps() { return m_use_manually_generated_mipmaps; }
     static void       set_cut_plane_color(ColorRGBA);
     static const ColorRGBA &get_cut_plane_color();

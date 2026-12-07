@@ -180,6 +180,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/MP4/minih264_impl.c
     GUI/OpenGLManager.hpp
     GUI/OpenGLManager.cpp
+    GUI/OpenGLUtils.hpp
     GUI/Selection.hpp
     GUI/Selection.cpp
     GUI/SlicingProgressNotification.cpp
