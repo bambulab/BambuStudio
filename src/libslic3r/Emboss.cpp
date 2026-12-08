@@ -1193,6 +1193,31 @@ int Emboss::get_line_height(const FontFile &font, const FontProp &prop) {
 }
 
 namespace {
+// Rotate one glyph shape, still in glyph coordinates (before it moves to the cursor), by FontProp::char_rotation.
+// Horizontally the glyph turns around the center of its bounding box, vertically around the middle of the font's
+// ascent..descent, so rotated letters stay on one line instead of following their own heights.
+// The rotated glyph keeps its left edge. Returns how much wider it got, so the caller can extend the advance and keep
+// the gap to the next letter.
+Point::coord_type rotate_glyph(ExPolygons &shape, const FontFile &font, const FontProp &font_prop)
+{
+    if (!font_prop.char_rotation.has_value() || shape.empty())
+        return 0;
+    const double angle = static_cast<double>(*font_prop.char_rotation) * M_PI / 180.;
+    if (is_approx(angle, 0.))
+        return 0;
+    const BoundingBox     bb   = get_extents(shape);
+    const FontFile::Info &info = get_font_info(font, font_prop);
+    const Point center((bb.min.x() + bb.max.x()) / 2,
+                       static_cast<Point::coord_type>(std::round((info.ascent + info.descent) / 2. / SHAPE_SCALE)));
+    for (ExPolygon &expolygon : shape)
+        expolygon.rotate(angle, center);
+    const BoundingBox rotated = get_extents(shape);
+    const Point       keep_left(bb.min.x() - rotated.min.x(), 0);
+    for (ExPolygon &expolygon : shape)
+        expolygon.translate(keep_left);
+    return rotated.size().x() - bb.size().x();
+}
+
 ExPolygons letter2shapes(wchar_t letter, Point &cursor, FontFileWithCache &font_with_cache, const FontProp &font_prop, fontinfo_opt &font_info_cache)
 {
     assert(font_with_cache.has_value());
@@ -1229,10 +1254,11 @@ ExPolygons letter2shapes(wchar_t letter, Point &cursor, FontFileWithCache &font_
         return {};
     // move glyph to cursor position
     ExPolygons expolygons = glyph_ptr->shape; // copy
+    Point::coord_type widening = rotate_glyph(expolygons, font, font_prop);
     for (ExPolygon &expolygon : expolygons)
         expolygon.translate(cursor);
 
-    cursor.x() += glyph_ptr->advance_width;
+    cursor.x() += glyph_ptr->advance_width + widening;
     return expolygons;
 }
 
@@ -1311,17 +1337,20 @@ void letter2shapes(ExPolygons &       result,
     ExPolygons expolygons = glyph_ptr->shape; // copy
     if (real_scale > 0) {
         auto ratio = real_scale / cur_scale;
-        for (ExPolygon &expolygon : expolygons) {
+        for (ExPolygon &expolygon : expolygons)
             expolygon.scale(ratio);
+        // scaled into the main font's units, so rotate with the main font's line
+        Point::coord_type widening = rotate_glyph(expolygons, font, font_prop);
+        for (ExPolygon &expolygon : expolygons)
             expolygon.translate(cursor);
-        }
         auto new_advance_width = glyph_ptr->advance_width * ratio;
-        cursor.x() += new_advance_width;
+        cursor.x() += new_advance_width + widening;
     } else {
+        Point::coord_type widening = rotate_glyph(expolygons, font, font_prop);
         for (ExPolygon &expolygon : expolygons) {
             expolygon.translate(cursor);
         }
-        cursor.x() += glyph_ptr->advance_width;
+        cursor.x() += glyph_ptr->advance_width + widening;
     }
     result = expolygons;
 }
@@ -1453,26 +1482,31 @@ void Slic3r::Emboss::text2vshapes(EmbossShape &                emboss_shape,
     std::vector<FontFileWithCache> text_map_font;
     text_map_font.reserve(text.size());
 
+    // a space is shaped as 'i' and cleared below; keep its width unrotated
+    FontProp space_prop = font_prop;
+    space_prop.char_rotation.reset();
     for (wchar_t letter : text) {
         if (++counter == CANCEL_CHECK) {
             counter = 0;
             if (was_canceled())
                 return;
         }
-        if (letter == wchar_t(' ')) {
+        const bool is_space = letter == wchar_t(' ');
+        if (is_space) {
             letter = 'i';
         }
+        const FontProp &letter_prop = is_space ? space_prop : font_prop;
         unsigned id = static_cast<unsigned>(letter);
         float    real_scale = -1.f;
         if (bfc_fn) { // support_backup_fonts
             ExPolygons        exps;
             FontFileWithCache real_use_font;
-            letter2shapes(exps, standard_scale, real_use_font, real_scale, letter, cursor, font_with_cache, font_prop, font_info_cache, bfc_fn);
+            letter2shapes(exps, standard_scale, real_use_font, real_scale, letter, cursor, font_with_cache, letter_prop, font_info_cache, bfc_fn);
             result.push_back({id, exps});
             text_scales.emplace_back(real_scale);
             text_map_font.emplace_back(real_use_font);
         } else {
-            result.push_back({id, letter2shapes(letter, cursor, font_with_cache, font_prop, font_info_cache)});
+            result.push_back({id, letter2shapes(letter, cursor, font_with_cache, letter_prop, font_info_cache)});
             text_scales.emplace_back(real_scale);
         }
         cur_x = cursor.x() * standard_scale;

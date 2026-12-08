@@ -426,6 +426,7 @@ static constexpr const char *LINE_GAP_ATTR          = "line_gap";
 static constexpr const char *LINE_HEIGHT_ATTR       = "line_height";
 static constexpr const char *BOLDNESS_ATTR          = "boldness";
 static constexpr const char *SKEW_ATTR              = "skew";
+static constexpr const char *CHAR_ROTATION_ATTR     = "char_rotation";
 static constexpr const char *PER_GLYPH_ATTR         = "per_glyph";
 static constexpr const char *HORIZONTAL_ALIGN_ATTR  = "horizontal";
 static constexpr const char *VERTICAL_ALIGN_ATTR    = "vertical";
@@ -5520,6 +5521,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (line_gap != 0)
                 text_info.text_configuration.style.prop.line_gap = line_gap;
         }
+        // FontProp::char_rotation in degrees. Missing attribute (older files) means no rotation.
+        if (const float char_rotation = bbs_get_attribute_value_float(attributes, num_attributes, CHAR_ROTATION_ATTR); char_rotation != 0.f)
+            text_info.text_configuration.style.prop.char_rotation = char_rotation;
         // FontProp::align, same names as EmbossStyleManager. Missing attribute keeps the default center.
         {
             const std::string h = bbs_get_attribute_value_string(attributes, num_attributes, HORIZONTAL_ALIGN_ATTR);
@@ -8627,6 +8631,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         stream << TEXT_GAP_ATTR << "=\"" << text_info.m_text_gap << "\" ";
         if (text_info.text_configuration.style.prop.line_gap.has_value())
             stream << LINE_GAP_ATTR << "=\"" << *text_info.text_configuration.style.prop.line_gap << "\" ";
+        if (text_info.text_configuration.style.prop.char_rotation.value_or(0.f) != 0.f)
+            stream << CHAR_ROTATION_ATTR << "=\"" << *text_info.text_configuration.style.prop.char_rotation << "\" ";
         {
             const auto h = text_info.text_configuration.style.prop.align.first;
             const char *h_name = "center";

@@ -107,6 +107,7 @@ static const struct Limits
     Limit<float>   skew{{-1.f, 1.f}, {-100.f, 100.f}};   // ration without unit
     MinMax<int>    char_gap{-20000, 20000};              // in font points
     MinMax<int>    line_gap{-20000, 20000};              // in font points
+    MinMax<float>  char_rotation{-180.f, 180.f};         // in degrees
     // distance text object from surface
     MinMax<float> angle{-180.f, 180.f}; // in degrees
 } limits;
@@ -1846,6 +1847,7 @@ void GLGizmoText::load_init_text(bool first_open_text)
                     m_style_manager.get_font_prop().line_gap = text_info.text_configuration.style.prop.line_gap;
                     m_line_gap = get_style_line_gap_mm(m_style_manager);
                     m_style_manager.get_font_prop().align = text_info.text_configuration.style.prop.align;
+                    m_style_manager.get_font_prop().char_rotation = text_info.text_configuration.style.prop.char_rotation;
                     // Show the scaled gap, line gap, thickness and depth immediately, before the text is dragged.
                     m_text_scale_absorbed = absorb_text_scale_into_parameters();
                 }
@@ -2702,7 +2704,7 @@ void GLGizmoText::on_render_input_window(float x, float y, float bottom_limit)
         bool size_edited = false;
         {
             MetricInputStyle metric_input(currt_scale);
-            size_edited = ImGui::InputFloat("##text_height_layout", &edited, 0.0f, 0.0f, "%.0f");
+            size_edited = ImGui::InputFloat("##text_height_layout", &edited, 0.0f, 0.0f, "%.1f");
             size_input_h = ImGui::GetItemRectSize().y;
         }
         if (size_edited) {
@@ -3604,6 +3606,42 @@ void GLGizmoText::draw_advanced(float caption_size, float slider_width, float sl
     }
     if (ImGui::IsItemHovered())
         show_text_tooltip(m_imgui, value_range_tip(min_skew, max_skew, 1), m_gui_cfg->max_tooltip_width);
+
+    // rotation of each letter in place, the text line keeps its direction
+    std::optional<float> &char_rotation = m_style_manager.get_font_prop().char_rotation;
+    float rotation           = char_rotation.value_or(0.f);
+    const float min_rotation = static_cast<float>(limits.char_rotation.min);
+    const float max_rotation = static_cast<float>(limits.char_rotation.max);
+    auto set_char_rotation = [&char_rotation](float value) {
+        if (is_approx(value, 0.f))
+            char_rotation.reset(); // zero is not stored
+        else
+            char_rotation = value;
+    };
+    ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x);
+    m_imgui->text(_L("Letter rotation"));
+    ImGui::SameLine(caption_size);
+    ImGui::PushItemWidth(slider_width);
+    if (m_imgui->bbl_slider_float_style("##text_char_rotation", &rotation, min_rotation, max_rotation, "%.0f", 1.0f, true))
+        set_char_rotation(rotation);
+    if (m_imgui->get_last_slider_status().deactivated_after_edit)
+        m_need_update_text = true;
+    ImGui::SameLine(drag_left_width);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (ImGui::GetFrameHeight() - (ImGui::GetFontSize() + 8.f * m_parent.get_scale())) * 0.5f);
+    ImGui::PushItemWidth(1.5 * slider_icon_width);
+    bool rotation_edited = false;
+    {
+        MetricInputStyle metric_input(m_parent.get_scale());
+        rotation_edited = ImGui::BBLDragFloat("##text_char_rotation_input", &rotation, 1, min_rotation, max_rotation, "%.0f");
+    }
+    if (rotation_edited) {
+        set_char_rotation(std::clamp(rotation, min_rotation, max_rotation));
+        m_need_update_text = true;
+    }
+    if (ImGui::IsItemHovered())
+        show_text_tooltip(m_imgui, _L("Rotates each letter in place, in degrees. The text line keeps its direction.") + "\n" +
+                                       value_range_tip(min_rotation, max_rotation, 0, wxString::FromUTF8("\u00B0")),
+                          m_gui_cfg->max_tooltip_width);
 }
 
 void GLGizmoText::init_font_name_texture()
@@ -4149,6 +4187,7 @@ void GLGizmoText::load_from_text_info(const TextInfo &text_info)
     m_style_manager.get_font_prop().line_gap = text_info.text_configuration.style.prop.line_gap;
     m_line_gap = get_style_line_gap_mm(m_style_manager);
     m_style_manager.get_font_prop().align = text_info.text_configuration.style.prop.align;
+    m_style_manager.get_font_prop().char_rotation = text_info.text_configuration.style.prop.char_rotation;
     if (is_text_changed) {
         process(true,std::nullopt,false);
     }
