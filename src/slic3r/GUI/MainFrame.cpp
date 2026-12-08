@@ -255,7 +255,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         BOOST_LOG_TRIVIAL(warning) << KV(log_key::ret, ::GetLastError()) << "session notification register failed";
 
     // Starting point for the DPI changes logged later.
-    BOOST_LOG_TRIVIAL(info) << "display at start window_dpi=" << GetDPI().y << " system_dpi=" << ::GetDpiForSystem()
+    // The screen DC gives the system DPI; GetDpiForSystem does not exist before Windows 10 and stops the exe loading.
+    HDC       screen_dc  = ::GetDC(nullptr);
+    const int system_dpi = ::GetDeviceCaps(screen_dc, LOGPIXELSY);
+    ::ReleaseDC(nullptr, screen_dc);
+    BOOST_LOG_TRIVIAL(info) << "display at start window_dpi=" << GetDPI().y << " system_dpi=" << system_dpi
                             << " scale=" << scale_factor() << " em=" << em_unit() << " monitors=" << ::GetSystemMetrics(SM_CMONITORS);
 #endif
 
