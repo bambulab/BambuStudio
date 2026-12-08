@@ -298,6 +298,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/BedShapeDialog.hpp
     GUI/Plater.cpp
     GUI/Plater.hpp
+    GUI/StudioObjectClipboard.cpp
+    GUI/StudioObjectClipboard.hpp
+    GUI/StudioClipboardFilaments.hpp
+    GUI/StudioClipboardFilaments.cpp
     GUI/PositionConfigImport.cpp
     GUI/PositionConfigImport.hpp
     GUI/PartPlate.cpp
@@ -814,6 +818,7 @@ if (APPLE)
             GUI/RemovableDriveManagerMM.h
             GUI/Mouse3DHandlerMac.mm
             GUI/InstanceCheckMac.mm
+            GUI/StudioObjectClipboardMac.mm
             GUI/InstanceCheckMac.h
             GUI/CameraFullscreenMac.mm
             GUI/CameraFullscreenMac.hpp
@@ -840,6 +845,7 @@ endif ()
 if (UNIX AND NOT APPLE)
     list(APPEND SLIC3R_GUI_SOURCES
         GUI/Printer/gstbambusrc.c
+        GUI/StudioObjectClipboardGtk.cpp
     )
 endif ()
 

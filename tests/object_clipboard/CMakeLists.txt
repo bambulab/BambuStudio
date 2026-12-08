@@ -1,0 +1,4 @@
+add_executable(object_clipboard_tests object_clipboard_tests.cpp filament_mapping_tests.cpp)
+target_link_libraries(object_clipboard_tests test_gui)
+set_property(TARGET object_clipboard_tests PROPERTY FOLDER "tests")
+add_test(NAME object_clipboard_tests COMMAND object_clipboard_tests ${CATCH_EXTRA_ARGS})

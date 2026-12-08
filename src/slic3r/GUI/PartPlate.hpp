@@ -286,6 +286,7 @@ public:
 
     bool has_spiral_mode_config() const;
     bool get_spiral_vase_mode() const;
+    static bool is_object_config_compatible_with_spiral_vase(const ModelObject& object);
     void set_spiral_vase_mode(bool spiral_mode, bool as_global);
 
     //static const int plate_x_offset = 20; //mm

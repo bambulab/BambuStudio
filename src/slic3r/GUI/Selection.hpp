@@ -198,7 +198,9 @@ public:
         // It is created in constructor.
         std::unique_ptr<Model> m_model;
 
-        Selection::EMode m_mode;
+        Selection::EMode m_mode = Selection::Instance;
+        bool m_has_only_whole_instances = false;
+        bool m_has_cut_objects = false;
         int m_copy_volume_step{0};
 
     public:
@@ -212,6 +214,10 @@ public:
         ModelObject* add_object();
         ModelObject* get_object(unsigned int id);
         const ModelObjectPtrs& get_objects() const;
+        const Model* whole_instance_model() const { return m_has_only_whole_instances ? m_model.get() : nullptr; }
+        void set_has_only_whole_instances(bool value) { m_has_only_whole_instances = value; }
+        bool has_cut_objects() const { return m_has_cut_objects; }
+        void set_has_cut_objects(bool value) { m_has_cut_objects = value; }
 
         Selection::EMode get_mode() const { return m_mode; }
         void set_mode(Selection::EMode mode) { m_mode = mode; }
@@ -473,6 +479,11 @@ public:
     void cut_to_clipboard();
     void copy_to_clipboard();
     void paste_from_clipboard();
+    const Model* copied_object_model(std::string& error) const;
+    Vec2d copy_plate_origin() const;
+    std::optional<Vec2d> object_model_paste_shift(const Model& model, const Vec2d& source_plate_origin, std::string& error) const;
+    // Use immediately after planning the paste, while the active plate and model are unchanged.
+    void paste_object_model(const Model& model, const Vec2d& shift);
     //BBS get selected object instance lists
     std::set<std::pair<int, int>> get_selected_object_instances();
 

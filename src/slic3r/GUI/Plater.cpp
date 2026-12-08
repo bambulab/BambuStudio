@@ -118,6 +118,8 @@
 #include "GLCanvas3D.hpp"
 #include "OpenGLManager.hpp"
 #include "Selection.hpp"
+#include "StudioObjectClipboard.hpp"
+#include "StudioClipboardFilaments.hpp"
 #include "GLToolbar.hpp"
 #include "GUI_Preview.hpp"
 #include "3DBed.hpp"
@@ -10462,6 +10464,13 @@ private:
 public:
     // PIMPL back pointer ("Q-Pointer")
     Plater *q;
+    // Keep the native selection (including parts, settings and layers) until
+    // the system clipboard changes. Another process then reads the shared copy.
+    std::optional<unsigned long> local_copy_sequence;
+    std::optional<Vec2d> published_plate_origin;
+    bool use_local_clipboard() const {
+        return local_copy_sequence && *local_copy_sequence == StudioObjectClipboard::sequence();
+    }
     Sidebar *  sidebar;
     AuiMgr                 m_aui_mgr;
     wxString               m_default_window_layout;
@@ -30971,15 +30980,14 @@ void Plater::changed_object(int obj_idx)
     this->p->schedule_background_process();
 }
 
-void Plater::changed_objects(const std::vector<size_t>& object_idxs)
+void Plater::changed_objects(const std::vector<size_t>& object_idxs, bool align_to_bed)
 {
     if (object_idxs.empty())
         return;
 
-    for (size_t obj_idx : object_idxs) {
-        if (obj_idx < p->model.objects.size()) {
-            if (p->model.objects[obj_idx]->bounding_box().min.z() >= SINKING_Z_THRESHOLD)
-                // re - align to Z = 0
+    if (align_to_bed) {
+        for (size_t obj_idx : object_idxs) {
+            if (obj_idx < p->model.objects.size() && p->model.objects[obj_idx]->bounding_box().min.z() >= SINKING_Z_THRESHOLD)
                 p->model.objects[obj_idx]->ensure_on_bed();
         }
     }
@@ -31171,8 +31179,12 @@ void Plater::fill_color(int extruder_id)
 //BBS
 void Plater::cut_selection_to_clipboard()
 {
+    if (!can_cut_to_clipboard())
+        return;
+    p->local_copy_sequence = StudioObjectClipboard::sequence();
+    p->published_plate_origin.reset();
     Plater::TakeSnapshot snapshot(this, "Cut Selected Objects");
-    if (can_cut_to_clipboard() && !p->sidebar->obj_list()->cut_to_clipboard()) {
+    if (!p->sidebar->obj_list()->cut_to_clipboard()) {
         p->view3D->get_canvas3d()->get_selection().cut_to_clipboard();
     }
 }
@@ -31182,8 +31194,31 @@ void Plater::copy_selection_to_clipboard()
     // At first try to copy selected values to the ObjectList's clipboard
     // to check if Settings or Layers are selected in the list
     // and then copy to 3DCanvas's clipboard if not
-    if (can_copy_to_clipboard() && !p->sidebar->obj_list()->copy_to_clipboard())
-        p->view3D->get_canvas3d()->get_selection().copy_to_clipboard();
+    if (!can_copy_to_clipboard())
+        return;
+    p->local_copy_sequence = StudioObjectClipboard::sequence();
+    p->published_plate_origin.reset();
+    if (p->sidebar->obj_list()->copy_to_clipboard())
+        return;
+    Selection& selection = p->view3D->get_canvas3d()->get_selection();
+    selection.copy_to_clipboard();
+    std::string error;
+    if (const Model* copied = selection.copied_object_model(error)) {
+        try {
+            const Vec2d origin = selection.copy_plate_origin();
+            const auto filaments = StudioObjectClipboard::describe_used_filaments(*copied, *wxGetApp().preset_bundle);
+            if (StudioObjectClipboard::publish(*copied, filaments, {origin.x(), origin.y()}, error)) {
+                p->local_copy_sequence = StudioObjectClipboard::sequence();
+                p->published_plate_origin = origin;
+                return;
+            }
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        p->local_copy_sequence = StudioObjectClipboard::sequence();
+        show_error(this, _L("Could not copy objects to the system clipboard.") + "\n" + from_u8(error));
+    } else if (!error.empty())
+        show_error(this, from_u8(error));
 }
 
 void Plater::paste_from_clipboard()
@@ -31191,6 +31226,34 @@ void Plater::paste_from_clipboard()
     if (!can_paste_from_clipboard())
         return;
 
+    Selection& selection = p->view3D->get_canvas3d()->get_selection();
+    const bool local = p->use_local_clipboard();
+    std::string error;
+    const Model* cached = local && p->published_plate_origin ? selection.copied_object_model(error) : nullptr;
+    if (!local || cached) {
+        Model imported;
+        std::vector<StudioObjectClipboard::Filament> filaments;
+        try {
+            if (!cached && !StudioObjectClipboard::read(imported, filaments, error)) {
+                show_error(this, _L("Could not read objects from the system clipboard.") + "\n" + from_u8(error));
+                return;
+            }
+            const Model& objects = cached ? *cached : imported;
+            const Vec2d source_origin = cached ? *p->published_plate_origin : Vec2d(0., 0.);
+            const auto shift = selection.object_model_paste_shift(objects, source_origin, error);
+            if (!shift) {
+                show_error(this, error.empty() ? _L("The copied objects cannot be placed together on the active plate.") : from_u8(error));
+                return;
+            }
+            if (!cached && !StudioObjectClipboard::remap_filaments(imported, filaments, *wxGetApp().preset_bundle, this))
+                return;
+            Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
+            selection.paste_object_model(objects, *shift);
+        } catch (const std::exception& e) {
+            show_error(this, e.what());
+        }
+        return;
+    }
     Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
 
     // At first try to paste values from the ObjectList's clipboard
@@ -32741,9 +32804,13 @@ bool Plater::can_paste_from_clipboard() const
     if (!IsShown() || !p->is_view3D_shown()) return false;
 
     const Selection& selection = p->view3D->get_canvas3d()->get_selection();
+    if (!p->use_local_clipboard())
+        return (selection.is_empty() || selection.get_mode() == Selection::Instance) && StudioObjectClipboard::available();
+    if (!p->sidebar->obj_list()->clipboard_is_empty())
+        return true;
     const Selection::Clipboard& clipboard = selection.get_clipboard();
 
-    if (clipboard.is_empty() && p->sidebar->obj_list()->clipboard_is_empty())
+    if (clipboard.is_empty())
         return false;
 
     if ((wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA) && !clipboard.is_sla_compliant())

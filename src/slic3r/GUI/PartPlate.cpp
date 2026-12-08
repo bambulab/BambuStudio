@@ -3349,6 +3349,19 @@ void PartPlate::update_object_index(int obj_idx_removed, int obj_idx_max)
 
 }
 
+bool PartPlate::is_object_config_compatible_with_spiral_vase(const ModelObject& object)
+{
+    const DynamicPrintConfig& config = object.config.get();
+    return config.has("wall_loops") && config.opt_int("wall_loops") == 1 &&
+           config.has("top_shell_layers") && config.opt_int("top_shell_layers") == 0 &&
+           config.has("sparse_infill_density") && config.option<ConfigOptionPercent>("sparse_infill_density")->value == 0 &&
+           config.has("enable_support") && !config.opt_bool("enable_support") &&
+           config.has("enforce_support_layers") && config.opt_int("enforce_support_layers") == 0 &&
+           config.has("ensure_vertical_shell_thickness") && config.opt_enum<EnsureVerticalThicknessLevel>("ensure_vertical_shell_thickness") == EnsureVerticalThicknessLevel::evtEnabled &&
+           config.has("detect_thin_wall") && !config.opt_bool("detect_thin_wall") &&
+           config.has("timelapse_type") && config.opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlTraditional;
+}
+
 void PartPlate::set_vase_mode_related_object_config(int obj_id) {
 	ModelObjectPtrs obj_ptrs;
 	if (obj_id != -1) {
@@ -6082,21 +6095,6 @@ int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_n
 		}
 	}
 
-	auto is_object_config_compatible_with_spiral_vase = [](ModelObject* object) {
-		const DynamicPrintConfig& config = object->config.get();
-		if (config.has("wall_loops") && config.opt_int("wall_loops") == 1 &&
-			config.has("top_shell_layers") && config.opt_int("top_shell_layers") == 0 &&
-			config.has("sparse_infill_density") && config.option<ConfigOptionPercent>("sparse_infill_density")->value == 0 &&
-			config.has("enable_support") && !config.opt_bool("enable_support") &&
-			config.has("enforce_support_layers") && config.opt_int("enforce_support_layers") == 0 &&
-			config.has("ensure_vertical_shell_thickness") && config.opt_enum<EnsureVerticalThicknessLevel>("ensure_vertical_shell_thickness") == EnsureVerticalThicknessLevel::evtEnabled &&
-			config.has("detect_thin_wall") && !config.opt_bool("detect_thin_wall") &&
-			config.has("timelapse_type") && config.opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlTraditional)
-			return true;
-		else
-			return false;
-	};
-
 	//try to find a new plate
 	for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
 	{
@@ -6109,7 +6107,7 @@ int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_n
 			plate->add_instance(obj_id, instance_id, false, &boundingbox);
 
 			// spiral mode, update object setting
-			if (plate->config()->has("spiral_mode") && plate->config()->opt_bool("spiral_mode") && !is_object_config_compatible_with_spiral_vase(object)) {
+			if (plate->config()->has("spiral_mode") && plate->config()->opt_bool("spiral_mode") && !PartPlate::is_object_config_compatible_with_spiral_vase(*object)) {
 				if (!is_new) {
 					auto answer = static_cast<TabPrintPlate*>(wxGetApp().plate_tab)->show_spiral_mode_settings_dialog(true);
 					if (answer == wxID_YES) {
