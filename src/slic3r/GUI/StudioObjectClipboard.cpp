@@ -57,6 +57,7 @@ constexpr std::size_t max_paint_per_facet = 4096;
 constexpr std::size_t max_paint_nibbles = 4000000;
 constexpr auto model_file = "3D/3dmodel.model"sv;
 constexpr auto settings_file = "Metadata/model_settings.config"sv;
+constexpr auto brim_points_file = "Metadata/brim_ear_points.txt"sv;
 constexpr auto clipboard_metadata_file = "Metadata/clipboard.json"sv;
 constexpr auto relationships_file = "_rels/.rels"sv;
 constexpr auto content_types_file = "[Content_Types].xml"sv;
@@ -152,7 +153,7 @@ bool is_native_object_entry(std::string_view name)
 {
     return name == model_file || name == settings_file ||
         name == "Metadata/layer_config_ranges.xml"sv ||
-        name == "Metadata/brim_ear_points.txt"sv || name == "Metadata/cut_information.xml"sv ||
+        name == brim_points_file || name == "Metadata/cut_information.xml"sv ||
         is_svg(name);
 }
 
@@ -185,6 +186,52 @@ bool number(std::string_view text, double& value)
         return false;
     const auto result = fast_float::from_chars(text.data(), text.data() + text.size(), value);
     return result.ec == std::errc{} && result.ptr == text.data() + text.size() && std::isfinite(value);
+}
+
+std::string_view take_field(std::string_view& text, char separator)
+{
+    const auto end = text.find(separator);
+    const auto field = text.substr(0, end);
+    text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+    return field;
+}
+
+bool valid_brim_points(std::string_view data)
+{
+    constexpr auto version_key = "brim_points_format_version="sv;
+    constexpr auto object_key = "object_id="sv;
+    int version = 0;
+    if (data.substr(0, version_key.size()) == version_key) {
+        data.remove_prefix(version_key.size());
+        if (!integer(take_field(data, '\n'), version) || (version != 0 && version != 1))
+            return false;
+    }
+    if (data.empty())
+        return false;
+
+    // The native importer reads each point as a fixed-width group of fields.
+    while (!data.empty()) {
+        auto points = take_field(data, '\n');
+        if (points.substr(0, object_key.size()) != object_key)
+            return false;
+        points.remove_prefix(object_key.size());
+        int object_id = 0;
+        if (!integer(take_field(points, '|'), object_id) || object_id < 1 || object_id > max_objects ||
+            points.empty() || points.back() == ' ')
+            return false;
+
+        while (!points.empty()) {
+            for (int coordinate = 0; coordinate < 4; ++coordinate) {
+                double value = 0.;
+                if (!number(take_field(points, ' '), value) || std::abs(value) > std::numeric_limits<float>::max())
+                    return false;
+            }
+            int volume_index = 0;
+            if (version == 1 && !integer(take_field(points, ' '), volume_index))
+                return false;
+        }
+    }
+    return true;
 }
 
 bool transform(std::string_view text)
@@ -442,6 +489,8 @@ bool validate_archive(const Bytes& bytes, Json& metadata)
                    name == "Metadata/layer_config_ranges.xml"sv || name == "Metadata/cut_information.xml"sv) {
             if (!valid_xml(data, name == model_file))
                 return false;
+        } else if (name == brim_points_file && !valid_brim_points(data)) {
+            return false;
         }
     }
     return seen.count(std::string(model_file)) && seen.count(std::string(settings_file)) &&
@@ -523,7 +572,7 @@ bool usable_model(const Model& model)
     std::size_t vertices = 0;
     std::size_t triangles = 0;
     for (const ModelObject* object : model.objects) {
-        if (!object || object->instances.empty() || object->volumes.empty())
+        if (!object || object->instances.empty() || object->volumes.empty() || !object->origin_translation.allFinite())
             return false;
         resources += object->volumes.size();
         instances += object->instances.size();
@@ -555,6 +604,8 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
 {
     auto& objects = metadata["objects"];
     objects = Json::array();
+    auto& origins = metadata["origin_translations"];
+    origins = Json::array();
     unsigned int svg_index = 0;
     for (const ModelObject* object : selection.objects) {
         if (!object->sla_support_points.empty() || !object->sla_drain_holes.empty())
@@ -608,6 +659,8 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
             return fail(error, _u8L("An object has an invalid layer height profile and could not be copied."));
         copy->layer_height_profile.clear();
         objects.push_back(Json::array({extruder(object->config), std::move(parts), std::move(transforms), profile}));
+        const auto& origin = object->origin_translation;
+        origins.push_back(Json::array({origin.x(), origin.y(), origin.z()}));
     }
     return true;
 }
@@ -634,6 +687,9 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
     const auto& objects = metadata.at("objects");
     if (!objects.is_array() || objects.size() != model.objects.size())
         return false;
+    const auto origins = metadata.find("origin_translations");
+    if (origins != metadata.end() && (!origins->is_array() || origins->size() != objects.size()))
+        return false;
     for (std::size_t i = 0; i < objects.size(); ++i) {
         auto& object = *model.objects[i];
         const auto& entry = objects[i];
@@ -647,6 +703,16 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
         if (!std::all_of(profile.begin(), profile.end(), [](double value) { return std::isfinite(value); }))
             return false;
         object.layer_height_profile.set(std::move(profile));
+
+        if (origins != metadata.end()) {
+            const auto& origin = (*origins)[i];
+            if (!origin.is_array() || origin.size() != 3 ||
+                !std::all_of(origin.begin(), origin.end(), [](const Json& coordinate) { return coordinate.is_number(); }))
+                return false;
+            object.origin_translation = Vec3d(origin[0].get<double>(), origin[1].get<double>(), origin[2].get<double>());
+            if (!object.origin_translation.allFinite())
+                return false;
+        }
 
         if (object.input_file == path)
             object.input_file.clear();
@@ -666,11 +732,9 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
             }
         }
 
-        // The project importer folds a single volume's local translation into
-        // each instance and rounds transforms when writing the build section.
-        // Restore full transforms and compensate the volume in object space.
-        const auto& first = object.instances.front()->get_matrix();
-        const auto inverse = first.linear().inverse().eval();
+        // The project build section rounds instance transforms to nine significant digits.
+        // Only objects with one volume have its local offset folded into the instance by the importer.
+        const bool single_volume = object.volumes.size() == 1;
         Vec3d local_shift = Vec3d::Zero();
         for (std::size_t instance = 0; instance < object.instances.size(); ++instance) {
             const auto& saved = entry[2][instance];
@@ -683,20 +747,23 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
                 matrix(component % 3, component / 3) = saved[component].get<double>();
             }
             auto& current = *object.instances[instance];
-            const Vec3d shift = current.get_offset() - matrix.translation();
-            if (instance == 0)
-                local_shift = inverse * shift;
-            if (!matrix.matrix().allFinite() || !local_shift.allFinite() ||
-                !matrix.linear().isApprox(current.get_matrix().linear(), 1e-7) ||
-                (current.get_matrix().linear() * local_shift - shift).norm() > 1e-7 * std::max(1., shift.norm()))
+            const auto& imported = current.get_matrix();
+            if (!matrix.matrix().allFinite() || !matrix.linear().isApprox(imported.linear(), 1e-7))
                 return false;
+            if (single_volume) {
+                const Vec3d shift = imported.translation() - matrix.translation();
+                if (instance == 0)
+                    local_shift = imported.linear().inverse() * shift;
+                if (!local_shift.allFinite() ||
+                    (imported.linear() * local_shift - shift).norm() > 1e-7 * std::max(1., shift.norm()))
+                    return false;
+            } else if (!imported.translation().isApprox(matrix.translation(), 1e-8)) {
+                return false;
+            }
             current.set_transformation(Geometry::Transformation(matrix));
         }
-        if (!local_shift.isZero(1e-7)) {
-            if (object.volumes.size() != 1)
-                return false;
+        if (single_volume && !local_shift.isZero(1e-7))
             object.volumes.front()->translate(local_shift);
-        }
         object.invalidate_bounding_box();
     }
     return true;

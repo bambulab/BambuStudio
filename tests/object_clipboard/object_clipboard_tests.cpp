@@ -13,6 +13,7 @@ TEST_CASE("Object clipboard preserves an editable multipart selection", "[object
     Model source;
     auto* single = source.add_object();
     single->name = "Painted object";
+    single->origin_translation = Vec3d(-4.125, 6.25, -10.5);
     auto* part = single->add_volume(TriangleMesh(its_make_cube(10, 15, 20)));
     part->set_offset(Vec3d(4, -6, 10));
     part->config.set_key_value("extruder", new ConfigOptionInt(3));
@@ -27,6 +28,8 @@ TEST_CASE("Object clipboard preserves an editable multipart selection", "[object
     auto* multipart = source.add_object();
     multipart->name = "Multipart object";
     multipart->module_name = "Selected module";
+    multipart->origin_translation = Vec3d(0.123456789, -0.987654321, -1.25);
+    multipart->brim_points.emplace_back(Vec3f(0.5f, -1.25f, 0.f), 2.25f, 0);
     multipart->layer_config_ranges[{0.25, 1.0}].set_key_value("layer_height", new ConfigOptionFloat(0.1));
     multipart->layer_height_profile.set({0., 0.23456789, 2., 0.23456789});
     auto* embossed = multipart->add_volume(TriangleMesh(its_make_cube(5, 3, 2)));
@@ -43,7 +46,8 @@ TEST_CASE("Object clipboard preserves an editable multipart selection", "[object
     text.m_text = "Editable text";
     text.m_font_name = "Sans";
     text_volume->set_text_info(text);
-    multipart->add_instance()->set_offset(Vec3d(380, -170, 12));
+    auto* group_instance = multipart->add_instance();
+    group_instance->set_offset(Vec3d(480.123456789, -170.987654321, 12.123456789));
 
     const std::vector<Clipboard::Filament> filaments{{1, "PLA", "#FF0000"}, {3, "PETG", "#0000FF"}};
     std::vector<unsigned char> bytes;
@@ -65,6 +69,7 @@ TEST_CASE("Object clipboard preserves an editable multipart selection", "[object
     REQUIRE(decoded.objects.size() == 2);
     const auto& first = *decoded.objects[0];
     CHECK(first.name == single->name);
+    CHECK(first.origin_translation.isApprox(single->origin_translation));
     REQUIRE(first.instances.size() == 2);
     CHECK(first.instances[0]->get_offset().isApprox(Vec3d(20, 25, 11)));
     Transform3d expected = second->get_matrix();
@@ -79,8 +84,14 @@ TEST_CASE("Object clipboard preserves an editable multipart selection", "[object
     const auto& group = *decoded.objects[1];
     CHECK(group.name == multipart->name);
     CHECK(group.module_name == multipart->module_name);
+    CHECK(group.origin_translation.isApprox(multipart->origin_translation));
     REQUIRE(group.instances.size() == 1);
-    CHECK(group.instances[0]->get_offset().isApprox(Vec3d(80, 80, 12)));
+    expected = group_instance->get_matrix();
+    expected.translation() -= Vec3d(300, -250, 0);
+    CHECK(group.instances[0]->get_matrix().matrix().isApprox(expected.matrix()));
+    REQUIRE(group.brim_points.size() == 1);
+    CHECK(group.brim_points.front() == multipart->brim_points.front());
+    CHECK(group.brim_points.front().volume_idx == multipart->brim_points.front().volume_idx);
     CHECK(group.layer_config_ranges.size() == 1);
     CHECK(group.layer_height_profile.get() == multipart->layer_height_profile.get());
     REQUIRE(group.volumes.size() == 3);

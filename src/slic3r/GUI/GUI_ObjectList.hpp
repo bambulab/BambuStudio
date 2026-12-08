@@ -501,7 +501,7 @@ public:
     bool can_paste_settings_into_list();
     bool clipboard_is_empty() const { return m_clipboard.empty(); }
     void paste_volumes_into_list(int obj_idx, const ModelVolumePtrs& volumes);
-    void paste_objects_into_list(const std::vector<size_t>& object_idxs, bool align_to_bed = true);
+    void paste_objects_into_list(const std::vector<size_t>& object_idxs, bool align_to_bed = true, bool notify_partplate = true);
 
     void msw_rescale();
     void sys_color_changed();

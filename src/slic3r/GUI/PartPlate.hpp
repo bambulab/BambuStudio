@@ -141,6 +141,7 @@ private:
     std::string m_gcode_path_from_3mf;  //use a path to store the gcode loaded from 3mf
 
     friend class PartPlateList;
+    static bool is_object_config_compatible_with_spiral_vase(const ModelObject& object);
 
     Pointfs m_raw_shape;
     Pointfs m_shape;
@@ -286,7 +287,6 @@ public:
 
     bool has_spiral_mode_config() const;
     bool get_spiral_vase_mode() const;
-    static bool is_object_config_compatible_with_spiral_vase(const ModelObject& object);
     void set_spiral_vase_mode(bool spiral_mode, bool as_global);
 
     //static const int plate_x_offset = 20; //mm
@@ -977,7 +977,7 @@ public:
     int find_instance_belongs(int obj_id, int instance_id);
 
     //notify instance's update, need to refresh the instance in plates
-    int notify_instance_update(int obj_id, int instance_id, bool is_new = false);
+    int notify_instance_update(int obj_id, int instance_id, bool is_new = false, bool update_spiral_vase_settings = true);
 
     //notify instance is removed
     int notify_instance_removed(int obj_id, int instance_id);

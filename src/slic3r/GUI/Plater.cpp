@@ -10464,12 +10464,11 @@ private:
 public:
     // PIMPL back pointer ("Q-Pointer")
     Plater *q;
-    // Keep the native selection (including parts, settings and layers) until
-    // the system clipboard changes. Another process then reads the shared copy.
+    // A newer Studio object payload takes precedence over this window's local copy.
     std::optional<unsigned long> local_copy_sequence;
-    std::optional<Vec2d> published_plate_origin;
-    bool use_local_clipboard() const {
-        return local_copy_sequence && *local_copy_sequence == StudioObjectClipboard::sequence();
+    bool has_external_object_copy() const {
+        return StudioObjectClipboard::available() &&
+               local_copy_sequence != StudioObjectClipboard::sequence();
     }
     Sidebar *  sidebar;
     AuiMgr                 m_aui_mgr;
@@ -31182,7 +31181,6 @@ void Plater::cut_selection_to_clipboard()
     if (!can_cut_to_clipboard())
         return;
     p->local_copy_sequence = StudioObjectClipboard::sequence();
-    p->published_plate_origin.reset();
     Plater::TakeSnapshot snapshot(this, "Cut Selected Objects");
     if (!p->sidebar->obj_list()->cut_to_clipboard()) {
         p->view3D->get_canvas3d()->get_selection().cut_to_clipboard();
@@ -31197,7 +31195,6 @@ void Plater::copy_selection_to_clipboard()
     if (!can_copy_to_clipboard())
         return;
     p->local_copy_sequence = StudioObjectClipboard::sequence();
-    p->published_plate_origin.reset();
     if (p->sidebar->obj_list()->copy_to_clipboard())
         return;
     Selection& selection = p->view3D->get_canvas3d()->get_selection();
@@ -31209,7 +31206,6 @@ void Plater::copy_selection_to_clipboard()
             const auto filaments = StudioObjectClipboard::describe_used_filaments(*copied, *wxGetApp().preset_bundle);
             if (StudioObjectClipboard::publish(*copied, filaments, {origin.x(), origin.y()}, error)) {
                 p->local_copy_sequence = StudioObjectClipboard::sequence();
-                p->published_plate_origin = origin;
                 return;
             }
         } catch (const std::exception& e) {
@@ -31227,28 +31223,24 @@ void Plater::paste_from_clipboard()
         return;
 
     Selection& selection = p->view3D->get_canvas3d()->get_selection();
-    const bool local = p->use_local_clipboard();
-    std::string error;
-    const Model* cached = local && p->published_plate_origin ? selection.copied_object_model(error) : nullptr;
-    if (!local || cached) {
+    if (p->has_external_object_copy()) {
         Model imported;
         std::vector<StudioObjectClipboard::Filament> filaments;
+        std::string error;
         try {
-            if (!cached && !StudioObjectClipboard::read(imported, filaments, error)) {
+            if (!StudioObjectClipboard::read(imported, filaments, error)) {
                 show_error(this, _L("Could not read objects from the system clipboard.") + "\n" + from_u8(error));
                 return;
             }
-            const Model& objects = cached ? *cached : imported;
-            const Vec2d source_origin = cached ? *p->published_plate_origin : Vec2d(0., 0.);
-            const auto shift = selection.object_model_paste_shift(objects, source_origin, error);
+            if (!StudioObjectClipboard::remap_filaments(imported, filaments, *wxGetApp().preset_bundle, this))
+                return;
+            const auto shift = selection.object_model_paste_shift(imported, error);
             if (!shift) {
                 show_error(this, error.empty() ? _L("The copied objects cannot be placed together on the active plate.") : from_u8(error));
                 return;
             }
-            if (!cached && !StudioObjectClipboard::remap_filaments(imported, filaments, *wxGetApp().preset_bundle, this))
-                return;
             Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
-            selection.paste_object_model(objects, *shift);
+            selection.paste_object_model(imported, *shift);
         } catch (const std::exception& e) {
             show_error(this, e.what());
         }
@@ -32804,13 +32796,11 @@ bool Plater::can_paste_from_clipboard() const
     if (!IsShown() || !p->is_view3D_shown()) return false;
 
     const Selection& selection = p->view3D->get_canvas3d()->get_selection();
-    if (!p->use_local_clipboard())
-        return (selection.is_empty() || selection.get_mode() == Selection::Instance) && StudioObjectClipboard::available();
-    if (!p->sidebar->obj_list()->clipboard_is_empty())
-        return true;
+    if (p->has_external_object_copy())
+        return selection.is_empty() || selection.get_mode() == Selection::Instance;
     const Selection::Clipboard& clipboard = selection.get_clipboard();
 
-    if (clipboard.is_empty())
+    if (clipboard.is_empty() && p->sidebar->obj_list()->clipboard_is_empty())
         return false;
 
     if ((wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA) && !clipboard.is_sla_compliant())

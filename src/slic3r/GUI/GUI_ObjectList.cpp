@@ -1632,7 +1632,7 @@ void ObjectList::paste_volumes_into_list(int obj_idx, const ModelVolumePtrs& vol
     notify_instance_updated(obj_idx);
 }
 
-void ObjectList::paste_objects_into_list(const std::vector<size_t>& object_idxs, bool align_to_bed)
+void ObjectList::paste_objects_into_list(const std::vector<size_t>& object_idxs, bool align_to_bed, bool notify_partplate)
 {
     if (object_idxs.empty())
         return;
@@ -1640,7 +1640,7 @@ void ObjectList::paste_objects_into_list(const std::vector<size_t>& object_idxs,
     wxDataViewItemArray items;
     for (const size_t object : object_idxs)
     {
-        add_object_to_list(object);
+        add_object_to_list(object, true, notify_partplate);
         items.Add(m_objects_model->GetItemById(object));
     }
 

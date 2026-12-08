@@ -481,7 +481,7 @@ public:
     void paste_from_clipboard();
     const Model* copied_object_model(std::string& error) const;
     Vec2d copy_plate_origin() const;
-    std::optional<Vec2d> object_model_paste_shift(const Model& model, const Vec2d& source_plate_origin, std::string& error) const;
+    std::optional<Vec2d> object_model_paste_shift(const Model& model, std::string& error) const;
     // Use immediately after planning the paste, while the active plate and model are unchanged.
     void paste_object_model(const Model& model, const Vec2d& shift);
     //BBS get selected object instance lists

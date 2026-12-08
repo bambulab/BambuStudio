@@ -18,6 +18,7 @@ struct SystemClipboard {
     GtkClipboard* board = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     unsigned long generation = 0;
     std::optional<bool> has_objects;
+    bool owns_objects = false;
 
     SystemClipboard() {
         g_signal_connect(board, "owner-change", G_CALLBACK(owner_changed), this);
@@ -25,6 +26,10 @@ struct SystemClipboard {
 
     static void owner_changed(GtkClipboard*, GdkEventOwnerChange*, gpointer user) {
         auto& self = *static_cast<SystemClipboard*>(user);
+        // Our write has already advanced the generation. GTK can deliver the
+        // corresponding owner-change event after the Copy command returns.
+        if (self.owns_objects)
+            return;
         ++self.generation;
         self.has_objects.reset();
     }
@@ -45,6 +50,10 @@ void provide_data(GtkClipboard*, GtkSelectionData* selection, guint, gpointer us
 void release_data(GtkClipboard*, gpointer user)
 {
     delete static_cast<Bytes*>(user);
+    auto& state = clipboard();
+    state.owns_objects = false;
+    state.has_objects.reset();
+    ++state.generation;
 }
 }
 
@@ -74,12 +83,10 @@ bool write_bytes(const Bytes& bytes, std::string& error)
         return false;
     }
     payload.release(); // GTK owns these bytes until it relinquishes the clipboard.
+    state.owns_objects = true;
+    ++state.generation;
     state.has_objects = true;
     gtk_clipboard_set_can_store(state.board, &target, 1);
-    // A clipboard manager can take ownership so Paste survives producer exit.
-    // Desktops without persistence continue requesting bytes from this process.
-    if (gdk_display_supports_clipboard_persistence(gtk_clipboard_get_display(state.board)))
-        gtk_clipboard_store(state.board);
     return true;
 }
 

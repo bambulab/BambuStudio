@@ -3775,7 +3775,11 @@ BoundingBoxf3 PartPlate::get_build_volume(bool use_share) const
     const auto eps = Slic3r::BuildVolume::SceneEpsilon;
     Vec3d up_point(m_origin.x() + m_width + eps, m_origin.y() + m_depth + eps, m_origin.z() + m_height + eps);
     Vec3d low_point(m_origin.x() - eps, m_origin.y() - eps, m_origin.z() - eps);
-    if (!m_raw_shape.empty()) {
+    if (m_bounding_box.defined && !m_shape.empty() && m_shape.front() != to_2d(m_bounding_box.min)) {
+        // A circular or custom profile need not start at the lower-left corner of its bounds.
+        up_point.head<2>() = m_bounding_box.max.head<2>().array() + eps;
+        low_point.head<2>() = m_bounding_box.min.head<2>().array() - eps;
+    } else if (!m_raw_shape.empty()) {
         up_point.x() += m_raw_shape[0].x();
         up_point.y() += m_raw_shape[0].y();
         low_point.x() += m_raw_shape[0].x();
@@ -6008,7 +6012,7 @@ int PartPlateList::find_instance_belongs(int obj_id, int instance_id)
 
 //notify instance's update, need to refresh the instance in plates
 //newly added or modified
-int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_new)
+int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_new, bool update_spiral_vase_settings)
 {
 	int ret = 0, index;
 	PartPlate* plate = NULL;
@@ -6107,7 +6111,8 @@ int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_n
 			plate->add_instance(obj_id, instance_id, false, &boundingbox);
 
 			// spiral mode, update object setting
-			if (plate->config()->has("spiral_mode") && plate->config()->opt_bool("spiral_mode") && !PartPlate::is_object_config_compatible_with_spiral_vase(*object)) {
+			if (update_spiral_vase_settings && plate->config()->has("spiral_mode") && plate->config()->opt_bool("spiral_mode") &&
+			    !PartPlate::is_object_config_compatible_with_spiral_vase(*object)) {
 				if (!is_new) {
 					auto answer = static_cast<TabPrintPlate*>(wxGetApp().plate_tab)->show_spiral_mode_settings_dialog(true);
 					if (answer == wxID_YES) {
