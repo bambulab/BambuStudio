@@ -248,6 +248,7 @@ public:
     void set_bed_type(BedType bed_type);
     void reset_bed_type();
     DynamicPrintConfig* config() { return &m_config; }
+    void apply_slicing_config(DynamicPrintConfig& config) const;
     bool has_default_settings_for_paste() const;
 
     void set_logo_box_by_bed(const BoundingBoxf3& box);

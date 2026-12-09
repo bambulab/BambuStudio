@@ -4,6 +4,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/PlatePrintConfig.hpp"
 #include "slic3r/GUI/Selection.hpp"
 
 #include <algorithm>
@@ -118,6 +119,75 @@ TEST_CASE("Spiral vase clipboard placement checks settings only for selected pri
         CHECK_FALSE(plan(error).has_value());
         CHECK(error.find("incompatible with spiral vase mode") != std::string::npos);
     }
+    SECTION("Disabled parent already on the destination plate") {
+        selected->printable = false;
+        auto* existing_reference = existing.add_object("Existing reference", "", TriangleMesh(its_make_cube(10, 10, 10)));
+        auto* existing_instance = existing_reference->add_instance();
+        existing_instance->set_offset(Vec3d(120, 120, 0));
+        REQUIRE(existing_instance->printable);
+        REQUIRE(plate.add_instance(0, 0, false) == 0);
+
+        existing_reference->printable = false;
+        CHECK(plan(error).has_value());
+        CHECK(error.empty());
+
+        existing_reference->printable = true;
+        CHECK_FALSE(plan(error).has_value());
+        CHECK(error.find("By object") != std::string::npos);
+    }
+}
+
+TEST_CASE("Clipboard placement uses the inherited nozzle assignment in manual grouping", "[object_clipboard][placement]")
+{
+    PresetBundle bundle;
+    const std::string printer_model = "Clipboard Rack";
+    DynamicPrintConfig printer = bundle.printers.default_preset().config;
+    printer.opt_string("printer_model", true) = printer_model;
+    printer.opt_string("printer_variant", true) = "0.4";
+    printer.option<ConfigOptionFloatsNullable>("nozzle_diameter", true)->values = {0.4};
+    printer.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {3};
+    bundle.printers.load_preset({}, printer_model, std::move(printer), true);
+    bundle.nozzle_inventory.select_printer(bundle.printers);
+    bundle.nozzle_inventory.sync_machine(printer_model, {{NozzleSlot{},
+        {"0.4", nvtStandard, NozzleSlotStatus::Normal}, NozzleSlot{}}});
+
+    bundle.filament_presets = {bundle.filaments.default_preset().name};
+    bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values = {"#FF0000"};
+    bundle.project_config.option<ConfigOptionInts>("filament_map")->values = {1};
+    bundle.project_config.option<ConfigOptionInts>("filament_nozzle_map")->values = {1};
+    bundle.project_config.option<ConfigOptionInts>("filament_volume_map")->values = {nvtStandard};
+
+    Model existing, incoming;
+    GUI::PartPlate plate(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &existing);
+    plate.set_index(0);
+    const Pointfs bed{{0, 0}, {256, 0}, {256, 256}, {0, 256}};
+    plate.set_shape(bed, {}, {bed}, {256}, Vec2d::Zero(), 0., 0.);
+    plate.config()->set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmNozzleManual));
+    plate.config()->set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPEI));
+
+    auto* object = incoming.add_object("Cube", "", TriangleMesh(its_make_cube(10, 10, 10)));
+    auto* instance = object->add_instance();
+    instance->set_offset(Vec3d(20, 20, 0));
+    const GUI::Selection::PasteObjects objects{{object, {instance}}};
+    std::string error;
+    const auto plan = [&] {
+        return GUI::Selection::object_model_paste_shift(objects, &plate, false, error, bundle, existing);
+    };
+    REQUIRE(plan().has_value());
+
+    plate.set_filament_maps({});
+    plate.set_filament_nozzle_maps({});
+    plate.set_filament_volume_maps({});
+    const DynamicPrintConfig effective = GUI::plate_print_config(bundle, plate);
+    CHECK(effective.option<ConfigOptionInts>("filament_map")->values == std::vector<int>{1});
+    CHECK(effective.option<ConfigOptionInts>("filament_nozzle_map")->values == std::vector<int>{1});
+    CHECK(effective.option<ConfigOptionInts>("filament_volume_map")->values == std::vector<int>{nvtStandard});
+    CHECK(effective.opt_enum<BedType>("curr_bed_type") == btPEI);
+    CHECK(plan().has_value());
+
+    plate.set_filament_nozzle_maps({0});
+    CHECK_FALSE(plan().has_value());
+    CHECK(error.find("selected filament mapping") != std::string::npos);
 }
 
 TEST_CASE("Sliced clipboard nozzle footprints follow the configured filament regions", "[object_clipboard][placement]")

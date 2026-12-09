@@ -3445,7 +3445,7 @@ int PartPlate::printable_instance_size()
         ModelObject *  object   = m_model->objects[obj_id];
         ModelInstance *instance = object->instances[instance_id];
 
-        if ((instance->printable) && (instance_outside_set.find(std::pair(obj_id, instance_id)) == instance_outside_set.end())) {
+        if (object->printable && instance->printable && instance_outside_set.find(*it) == instance_outside_set.end()) {
             size++;
         }
     }
@@ -4455,6 +4455,16 @@ static constexpr std::pair<const char*, int> plate_filament_map_defaults[] = {
     {"filament_nozzle_map", 0},
     {"filament_volume_map", static_cast<int>(NozzleVolumeType::nvtStandard)}
 };
+
+void PartPlate::apply_slicing_config(DynamicPrintConfig& config) const
+{
+    auto keys = m_config.keys();
+    // Present but empty maps inherit the effective assignments already in config.
+    for (const auto& map : plate_filament_map_defaults)
+        if (const auto* option = m_config.option<ConfigOptionInts>(map.first); option && option->values.empty())
+            keys.erase(std::remove(keys.begin(), keys.end(), map.first), keys.end());
+    config.apply_only(m_config, keys);
+}
 
 static FilamentMapMode default_plate_filament_map_mode(const ConfigBase* printer_config)
 {

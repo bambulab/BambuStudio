@@ -12,6 +12,10 @@
 
 namespace Slic3r::GUI {
 
+class PartPlate;
+bool remap_project_filament_assignments(PresetBundle& bundle, DynamicPrintConfig& process_cache,
+                                        const std::vector<PartPlate*>& plates, const std::vector<int>& old_to_new);
+
 // The model and plate configs are captured by UndoRedo. Replay the corresponding
 // slot insertions on the live project palette because its settings are edited separately.
 class ClipboardPaletteChange {
@@ -384,6 +388,30 @@ private:
     State m_after;
     std::map<std::string, EmbeddedPreset> m_embedded;
     std::map<int, std::vector<std::pair<size_t, CustomGCode::Item>>> m_removed_tool_changes;
+};
+
+struct ClipboardPaletteHistory {
+    std::map<size_t, ClipboardPaletteChange> changes;
+
+    void discard_after(size_t timestamp)
+    {
+        const auto first = changes.upper_bound(timestamp);
+        if (first != changes.end()) {
+            // Older snapshots may still reference slots that were deleted while the paste was live.
+            m_discarded_paste = true;
+            changes.erase(first, changes.end());
+        }
+    }
+
+    std::vector<int> snapshot_mapping(const std::vector<size_t>& captured, const std::vector<size_t>& live) const
+    {
+        if ((!m_discarded_paste && changes.empty()) || captured.empty() || captured == live)
+            return {};
+        return ClipboardPaletteChange::mapping(captured, live);
+    }
+
+private:
+    bool m_discarded_paste = false;
 };
 
 } // namespace Slic3r::GUI

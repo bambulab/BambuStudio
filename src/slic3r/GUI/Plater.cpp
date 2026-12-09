@@ -7300,10 +7300,8 @@ size_t Sidebar::add_custom_filaments(const std::vector<std::pair<wxColour, std::
     wxGetApp().preset_bundle->set_num_filaments((unsigned int)(total + k), first_color);
 
     // Maintain physical-first ordering: rotate the new slots from the end to insert_pos.
-    if (insert_pos < total) {
+    if (insert_pos < total)
         wxGetApp().preset_bundle->move_appended_filament_slots(insert_pos, total);
-        wxGetApp().plater()->remap_mixed_filament_ids(insert_pos, insert_pos + k);
-    }
 
     auto& project_config = wxGetApp().preset_bundle->project_config;
     auto* colour_opt = project_config.option<ConfigOptionStrings>("filament_colour");
@@ -7369,9 +7367,11 @@ size_t Sidebar::add_custom_filaments(const std::vector<std::pair<wxColour, std::
         }
     }
 
-    // Plate maps append one slot per call; keep that contract for each new physical.
-    for (size_t i = 1; i <= k; ++i)
-        wxGetApp().plater()->get_partplate_list().on_filament_added((int)(total + i));
+    if (insert_pos < total)
+        wxGetApp().plater()->remap_mixed_filament_ids(insert_pos, insert_pos + k);
+    else
+        for (size_t i = 1; i <= k; ++i)
+            wxGetApp().plater()->get_partplate_list().on_filament_added((int)(total + i));
 
     if (inherit_nozzle_from >= 0 && filament_nozzle_chip_supported())
         apply_nozzle_manual_maps_to_plates();
@@ -11173,7 +11173,7 @@ private:
     wxString                    m_project_name;
 
     Slic3r::UndoRedo::Stack 	m_undo_redo_stack_main;
-    std::map<size_t, ClipboardPaletteChange> m_clipboard_palette_changes;
+    ClipboardPaletteHistory m_clipboard_palette_history;
     Slic3r::UndoRedo::Stack 	m_undo_redo_stack_gizmos;
     // Assembly view owns an independent Undo/Redo stack, fully decoupled from the prepare view / sidebar.
     // It serializes m_assemble_model only and never touches the slicing / sidebar / project machinery.
@@ -15556,7 +15556,7 @@ static DynamicPrintConfig build_plate_apply_config(PresetBundle* preset_bundle, 
 DynamicPrintConfig plate_print_config(PresetBundle& bundle, PartPlate& plate)
 {
     DynamicPrintConfig config = build_plate_apply_config(&bundle, &plate, true);
-    config.apply(*plate.config());
+    plate.apply_slicing_config(config);
     return config;
 }
 
@@ -24104,10 +24104,9 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
 
     if (snapshot_type == UndoRedo::SnapshotType::ProjectSeparator) {
         this->undo_redo_stack().clear();
-        m_clipboard_palette_changes.clear();
+        m_clipboard_palette_history = {};
     } else if (&this->undo_redo_stack() == &m_undo_redo_stack_main) {
-        const auto first_discarded = m_clipboard_palette_changes.upper_bound(m_undo_redo_stack_main.active_snapshot_time());
-        m_clipboard_palette_changes.erase(first_discarded, m_clipboard_palette_changes.end());
+        m_clipboard_palette_history.discard_after(m_undo_redo_stack_main.active_snapshot_time());
     }
     this->undo_redo_stack().take_snapshot(snapshot_name, model, get_current_canvas3D()->get_canvas_type() == GLCanvas3D::CanvasAssembleView ? assemble_view->get_canvas3d()->get_selection() : view3D->get_canvas3d()->get_selection(), gizmos, partplate_list, snapshot_data);
     if (snapshot_type == UndoRedo::SnapshotType::LeavingGizmoWithAction) {
@@ -24215,8 +24214,8 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
 
     const size_t previous_time = this->undo_redo_stack().active_snapshot_time();
     const size_t target_time = it_snapshot->timestamp;
-    auto first_change = m_clipboard_palette_changes.upper_bound(std::min(previous_time, target_time));
-    auto end_change = m_clipboard_palette_changes.upper_bound(std::max(previous_time, target_time));
+    auto first_change = m_clipboard_palette_history.changes.upper_bound(std::min(previous_time, target_time));
+    auto end_change = m_clipboard_palette_history.changes.upper_bound(std::max(previous_time, target_time));
     const bool main_stack = &this->undo_redo_stack() == &m_undo_redo_stack_main;
     auto& bundle = *wxGetApp().preset_bundle;
     auto final_layout = ClipboardPaletteChange::layout(bundle);
@@ -24331,8 +24330,8 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
             }
             // Archived model and plate assignments use the palette that was live at capture time.
             const auto& snapshot_ids = snapshot_copy.snapshot_data.filament_slot_ids;
-            if (!m_clipboard_palette_changes.empty() && !snapshot_ids.empty() && snapshot_ids != final_layout.ids) {
-                const auto map = ClipboardPaletteChange::mapping(snapshot_ids, final_layout.ids);
+            const auto map = m_clipboard_palette_history.snapshot_mapping(snapshot_ids, final_layout.ids);
+            if (!map.empty()) {
                 StudioObjectClipboard::remap_snapshot_filaments(model, map, final_layout.ids.size());
                 for (int i = 0; i < partplate_list.get_plate_count(); ++i)
                     partplate_list.get_plate(i)->remap_filament_slots(map, bundle.project_config, final_layout.ids.size());
@@ -29990,6 +29989,26 @@ void Plater::replace_filament_on_model(size_t from_id, size_t to_id)
     update();
 }
 
+bool remap_project_filament_assignments(PresetBundle& bundle, DynamicPrintConfig& process_cache,
+                                        const std::vector<PartPlate*>& plates, const std::vector<int>& old_to_new)
+{
+    bool changed = false;
+    for (DynamicPrintConfig* config : {&process_cache, &bundle.prints.get_edited_preset().config})
+        for (const auto& key : filament_index_object_keys()) {
+            auto* option = config->option<ConfigOptionInt>(key);
+            if (!option || option->value <= 0 || size_t(option->value) > old_to_new.size())
+                continue;
+            const int mapped = old_to_new[option->value - 1];
+            if (mapped != option->value) {
+                option->value = mapped;
+                changed = true;
+            }
+        }
+    for (auto* plate : plates)
+        plate->remap_filament_slots(old_to_new, bundle.project_config, bundle.filament_presets.size());
+    return changed;
+}
+
 // Physical filaments always precede mixed ones, so a change in the physical count moves every mixed
 // filament id (1-based, above old_physical_count) by the difference. Physical ids in
 // (new_physical_count, old_physical_count] no longer exist and fall back to the default filament.
@@ -30055,22 +30074,7 @@ void Plater::remap_mixed_filament_ids(size_t old_physical_count, size_t new_phys
     // Object / part rows are refreshed by on_filament_count_change(), height range rows are not.
     sidebar().obj_list()->update_layer_range_filament_values();
 
-    bool support_changed        = false;
-    auto remap_support_filament = [&remap, &support_changed](DynamicPrintConfig &cfg) {
-        for (const char *key : {"support_filament", "support_interface_filament"}) {
-            if (!cfg.has(key))
-                continue;
-            const int v  = cfg.opt_int(key);
-            const int nv = remap(v);
-            if (nv != v) {
-                cfg.set_key_value(key, new ConfigOptionInt(nv));
-                support_changed = true;
-            }
-        }
-    };
-    remap_support_filament(*p->config);
-    remap_support_filament(wxGetApp().preset_bundle->prints.get_edited_preset().config);
-    if (support_changed)
+    if (remap_project_filament_assignments(*wxGetApp().preset_bundle, *p->config, p->partplate_list.get_plate_list(), old_to_new))
         if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
             print_tab->update_dirty();
             print_tab->reload_config();
@@ -31432,7 +31436,7 @@ void Plater::paste_from_clipboard()
             if (snapshot_time == previous_time)
                 return;
             ClipboardPaletteChange* change = palette
-                ? &p->m_clipboard_palette_changes.emplace(snapshot_time, std::move(*palette)).first->second : nullptr;
+                ? &p->m_clipboard_palette_history.changes.emplace(snapshot_time, std::move(*palette)).first->second : nullptr;
             bool shifted = false;
             bool plates_swapped = false;
             bool palette_applied = false;
@@ -31449,7 +31453,7 @@ void Plater::paste_from_clipboard()
                     update_filament_colors_in_full_config();
                 }
                 if (change)
-                    p->m_clipboard_palette_changes.erase(snapshot_time);
+                    p->m_clipboard_palette_history.changes.erase(snapshot_time);
             });
             if (change) {
                 palette_applied = true;
@@ -33093,7 +33097,11 @@ bool Plater::can_scale_to_print_volume() const { return p->can_scale_to_print_vo
 #endif // ENABLE_ENHANCED_PRINT_VOLUME_FIT
 
 const UndoRedo::Stack& Plater::undo_redo_stack_main() const { return p->undo_redo_stack_main(); }
-void Plater::clear_undo_redo_stack_main() { p->undo_redo_stack_main().clear(); }
+void Plater::clear_undo_redo_stack_main()
+{
+    p->undo_redo_stack_main().clear();
+    p->m_clipboard_palette_history = {};
+}
 void Plater::enter_gizmos_stack() { p->enter_gizmos_stack(); }
 bool Plater::leave_gizmos_stack() { return p->leave_gizmos_stack(); } // BBS: return false if not changed
 bool Plater::inside_snapshot_capture() { return p->inside_snapshot_capture(); }

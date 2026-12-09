@@ -1,6 +1,8 @@
+#define CATCH_CONFIG_RUNNER
 #include <catch_main.hpp>
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/StudioClipboardFilaments.hpp"
 #include "slic3r/GUI/StudioObjectClipboard.hpp"
@@ -9,6 +11,12 @@
 
 using namespace Slic3r;
 namespace Clipboard = Slic3r::GUI::StudioObjectClipboard;
+
+int main(int argc, char* argv[])
+{
+    set_resources_dir(CLIPBOARD_TEST_RESOURCES_DIR);
+    return Catch::Session().run(argc, argv);
+}
 
 TEST_CASE("Object clipboard preserves an editable multipart selection", "[object_clipboard]")
 {

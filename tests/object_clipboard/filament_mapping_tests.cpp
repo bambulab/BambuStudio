@@ -2,7 +2,6 @@
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
-#include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/StudioClipboardFilaments.hpp"
 #include "slic3r/GUI/StudioObjectClipboard.hpp"
 
@@ -155,7 +154,6 @@ TEST_CASE("Clipboard preserves distinct portable settings on same-color filament
 
 TEST_CASE("Clipboard initializes a new filament from the mounted nozzle rack", "[object_clipboard]")
 {
-    set_resources_dir(CLIPBOARD_TEST_RESOURCES_DIR);
     PresetBundle bundle;
     DynamicPrintConfig printer = bundle.printers.default_preset().config;
     printer.opt_string("printer_model", true) = "Clipboard Rack";
@@ -356,7 +354,6 @@ TEST_CASE("Clipboard inserts physical slots ahead of existing mixes and remaps m
 
 TEST_CASE("Clipboard maps mixed components to a common installed nozzle diameter", "[object_clipboard]")
 {
-    set_resources_dir(CLIPBOARD_TEST_RESOURCES_DIR);
     PresetBundle bundle;
     const std::string printer_model = "Bambu Lab H2D";
     DynamicPrintConfig printer = bundle.printers.default_preset().config;

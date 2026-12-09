@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/Model.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/StudioClipboardFilaments.hpp"
 #include "slic3r/GUI/StudioClipboardPalette.hpp"
 
@@ -243,4 +244,86 @@ TEST_CASE("Clipboard snapshot rebinds restored object, volume and layer assignme
     CHECK(object->config.opt_int("extruder") == 1);
     CHECK_FALSE(volume->config.has("extruder"));
     CHECK(object->layer_config_ranges.begin()->second.opt_int("wall_filament") == 3);
+}
+
+TEST_CASE("Branching after undoing the only palette paste still rebinds older snapshots", "[object_clipboard][undo]")
+{
+    PresetBundle live;
+    live.filament_presets = {live.filaments.default_preset().name};
+    live.set_num_filaments(2);
+    const auto archived = live.filament_slot_ids();
+    PresetBundle staged(live);
+    staged.insert_project_filament_slots(2, 1);
+
+    GUI::ClipboardPaletteHistory history;
+    CHECK(history.snapshot_mapping(archived, {archived.back()}).empty());
+    auto& paste = history.changes.try_emplace(5, live, staged).first->second;
+    DynamicPrintConfig cache;
+    Model model;
+    paste.apply(live, cache, true);
+    live.update_num_filaments(0);
+    paste.replay(live, cache, model.plates_custom_gcodes, false);
+    REQUIRE(live.filament_slot_ids() == std::vector<size_t>{archived.back()});
+    history.discard_after(4);
+    REQUIRE(history.changes.empty());
+
+    const auto map = history.snapshot_mapping(archived, live.filament_slot_ids());
+    REQUIRE(map == std::vector<int>{0, 1});
+    auto* object = model.add_object();
+    object->config.set_key_value("extruder", new ConfigOptionInt(2));
+    GUI::StudioObjectClipboard::remap_snapshot_filaments(model, map, 1);
+    CHECK(object->config.opt_int("extruder") == 1);
+    GUI::PartPlate plate(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
+    plate.set_filament_nozzle_maps({0, 1});
+    plate.remap_filament_slots(map, live.project_config, 1);
+    CHECK(plate.get_filament_nozzle_maps() == std::vector<int>{1});
+}
+
+TEST_CASE("Inserting physical filaments ahead of a mix keeps its process roles and plate settings", "[object_clipboard][undo]")
+{
+    PresetBundle live;
+    set_original_palette(live); // A, mix
+    const auto old_ids = live.filament_slot_ids();
+    auto& process = live.prints.get_edited_preset().config;
+    DynamicPrintConfig cache;
+    const std::vector<std::string> roles = {"wall_filament", "solid_infill_filament", "sparse_infill_filament",
+                                            "support_filament", "support_interface_filament"};
+    for (const auto& key : roles) {
+        process.set_key_value(key, new ConfigOptionInt(2));
+        cache.set_key_value(key, new ConfigOptionInt(2));
+    }
+    cache.set_key_value("solid_infill_filament", new ConfigOptionInt(1));
+    cache.set_key_value("support_interface_filament", new ConfigOptionInt(0));
+
+    Model model;
+    GUI::PartPlate custom(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
+    GUI::PartPlate inherited(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
+    custom.set_filament_maps({1, 2});
+    custom.set_filament_nozzle_maps({0, 1});
+    custom.set_filament_volume_maps({0, 1});
+    custom.set_first_layer_print_sequence({2, 1});
+    inherited.set_filament_maps({});
+    inherited.set_filament_nozzle_maps({});
+
+    live.set_num_filaments(4);
+    live.move_appended_filament_slots(1, 2); // A, B, C, mix
+    live.project_config.option<ConfigOptionInts>("filament_nozzle_map")->values = {0, 2, 3, 0};
+    const auto map = ClipboardPaletteChange::mapping(old_ids, live.filament_slot_ids());
+    REQUIRE(map == std::vector<int>{1, 4});
+    CHECK(GUI::remap_project_filament_assignments(live, cache, {&custom, &inherited}, map));
+    for (const auto& key : roles)
+        CHECK(process.opt_int(key) == 4);
+    CHECK(cache.opt_int("wall_filament") == 4);
+    CHECK(cache.opt_int("sparse_infill_filament") == 4);
+    CHECK(cache.opt_int("support_filament") == 4);
+    CHECK(cache.opt_int("solid_infill_filament") == 1);
+    CHECK(cache.opt_int("support_interface_filament") == 0);
+    CHECK(custom.get_filament_maps() == std::vector<int>{1, 1, 1, 2});
+    CHECK(custom.get_filament_nozzle_maps() == std::vector<int>{0, 2, 3, 1});
+    CHECK(custom.get_filament_volume_maps() == std::vector<int>{0, 0, 0, 1});
+    CHECK(custom.get_first_layer_print_sequence() == std::vector<int>{4, 1, 2, 3});
+    CHECK(inherited.get_filament_maps().empty());
+    CHECK(inherited.get_filament_nozzle_maps().empty());
+    CHECK_FALSE(inherited.config()->has("filament_volume_map"));
+    CHECK_FALSE(GUI::remap_project_filament_assignments(live, cache, {}, {1, 2, 3, 4}));
 }
