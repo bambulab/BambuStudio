@@ -246,7 +246,7 @@ public:
     void jump_to_option(size_t selected);
     void jump_to_option(const std::string& opt_key, Preset::Type type, const std::wstring& category);
     // BBS. Add filament_added() method.
-    void on_filament_count_change(size_t num_filaments);
+    void on_filament_count_change(size_t num_filaments, bool validate_nozzles = true);
     void on_filaments_delete(size_t filament_id);
 
     void add_filament();
@@ -698,7 +698,7 @@ public:
     // BBS: return false if not changed
     bool leave_gizmos_stack();
 
-    void on_filament_count_change(size_t extruders_count);
+    void on_filament_count_change(size_t extruders_count, bool validate_nozzles = true);
     void on_filaments_delete(size_t extruders_count, size_t filament_id, int replace_filament_id = -1, const std::vector<unsigned char>& is_mixed_before_delete = {});
     // Repaint model usage (objects, parts, height ranges, color painting, tool changes) of from_id with to_id, both 0-based.
     void replace_filament_on_model(size_t from_id, size_t to_id);

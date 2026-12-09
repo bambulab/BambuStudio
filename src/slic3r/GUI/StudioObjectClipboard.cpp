@@ -17,6 +17,7 @@
 #include "libslic3r/Semver.hpp"
 #include "libslic3r/miniz_extension.hpp"
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -60,6 +61,8 @@ constexpr int max_triangles = 2000000;
 constexpr std::size_t max_paint_per_facet = 4096;
 constexpr std::size_t max_paint_nibbles = 4000000;
 constexpr std::size_t max_filament_colors = 64;
+constexpr std::size_t max_preset_parameters = 32;
+constexpr std::size_t max_recipe_text = 16 * 1024;
 constexpr std::size_t max_plate_name_bytes = 1024;
 constexpr int object_payload_version = 1;
 constexpr int plate_payload_version = 2;
@@ -557,13 +560,78 @@ bool make_clipboard_archive(const fs::path& file, const std::string& metadata, B
     bytes.assign(first, first + size);
     return true;
 }
+
+std::string_view recipe_field(std::string_view& text)
+{
+    const auto field = take_field(text, ',');
+    const auto first = field.find_first_not_of(" \t");
+    return first == field.npos ? std::string_view{} : field.substr(first, field.find_last_not_of(" \t") - first + 1);
+}
+
+bool recipe_number(std::string_view field, double& value)
+{
+    if (!field.empty() && field.front() == '+') {
+        field.remove_prefix(1);
+        if (!field.empty() && field.front() == '-')
+            return false;
+    }
+    return number(field, value);
+}
+
+bool valid_ratio_list(std::string_view text, std::size_t count, bool fractional)
+{
+    if (text.empty())
+        return true; // The native mixer supplies equal ratios or its default gradient range.
+    if (text.size() > max_recipe_text || static_cast<std::size_t>(std::count(text.begin(), text.end(), ',')) + 1 != count)
+        return false;
+    double sum = 0.;
+    for (std::size_t i = 0; i < count; ++i) {
+        double value;
+        if (!recipe_number(recipe_field(text), value) || value <= 0. || (fractional && value >= 1.))
+            return false;
+        sum += value;
+    }
+    return std::isfinite(sum);
+}
+
+bool valid_gradient_curve(std::string_view text)
+{
+    if (text.empty())
+        return true;
+    if (text.size() > max_recipe_text || text.back() == '|' || text.find('|') == text.npos)
+        return false;
+    while (!text.empty()) {
+        auto point = take_field(text, '|');
+        const auto fields = std::count(point.begin(), point.end(), ',') + 1;
+        if (fields != 2 && fields != 4)
+            return false;
+        for (int i = 0; i < fields; ++i) {
+            const auto field = recipe_field(point);
+            if (i >= 2 && (field.empty() || boost::iequals(field, "nan"sv)))
+                continue; // Optional tangents use the mixer's default interpolation.
+            double value;
+            if (!recipe_number(field, value) || (i < 2 && (value < 0. || value > 1.)))
+                return false;
+        }
+    }
+    return true;
+}
+
 bool valid_filaments(const std::vector<Filament>& filaments)
 {
     std::set<int> ids;
+    std::set<int> physical_ids;
     for (const auto& filament : filaments) {
         if (filament.id < 1 || filament.id > static_cast<int>(MAX_FILAMENT_COUNT) ||
-            filament.material.size() > 256 || filament.color.size() > 64 || !ids.insert(filament.id).second)
+            filament.material.size() > 256 || filament.color.size() > 64 || filament.preset_name.size() > 1024 ||
+            std::any_of(filament.preset_name.begin(), filament.preset_name.end(), [](unsigned char ch) { return ch < 32 || ch == 127; }) ||
+            !ids.insert(filament.id).second || filament.preset_parameters.size() > max_preset_parameters)
             return false;
+        for (const auto& [key, value] : filament.preset_parameters)
+            if (!is_portable_filament_parameter(key) || !std::isfinite(value))
+                return false;
+        if (!filament.is_mixed)
+            physical_ids.insert(filament.id);
         if (const auto& details = filament.color_details; details &&
             (details->colors.size() > max_filament_colors || details->colors.size() == 1 ||
              (details->is_gradient && details->colors.empty()) ||
@@ -571,6 +639,48 @@ bool valid_filaments(const std::vector<Filament>& filaments)
                          [](const std::string& color) { return color.empty() || color.size() > 64; })))
             return false;
     }
+    for (const auto& filament : filaments) {
+        if (!filament.mixed)
+            continue; // Legacy mixed descriptors contain no recipe.
+        const auto& recipe = *filament.mixed;
+        if (!filament.is_mixed || recipe.components.size() < 2 || recipe.components.size() > MAX_FILAMENT_COUNT ||
+            (recipe.gradient && recipe.components.size() != 2) ||
+            !std::all_of(recipe.components.begin(), recipe.components.end(), [&](int id) { return physical_ids.count(id) != 0; }) ||
+            !valid_ratio_list(recipe.ratios, recipe.components.size(), false) ||
+            !valid_ratio_list(recipe.gradient_range, 2, true) || !valid_gradient_curve(recipe.gradient_curve))
+            return false;
+    }
+    return true;
+}
+
+bool read_filament_preset(const Json& row, Filament& filament)
+{
+    if (!row.is_array() || row.size() != 3 || !row[0].is_string() || !row[1].is_object() ||
+        row[1].size() > max_preset_parameters)
+        return false;
+    filament.preset_name = row[0].get<std::string>();
+    for (auto it = row[1].begin(); it != row[1].end(); ++it) {
+        if (!it.value().is_number())
+            return false;
+        filament.preset_parameters.emplace(it.key(), it.value().get<double>());
+    }
+    const auto& mix = row[2];
+    if (mix.is_null())
+        return true;
+    if (!mix.is_array() || mix.size() != 6 || !mix[0].is_array() || mix[0].size() > MAX_FILAMENT_COUNT ||
+        !mix[1].is_string() || !mix[2].is_boolean() || !mix[3].is_string() || !mix[4].is_string() || !mix[5].is_boolean())
+        return false;
+    auto& recipe = filament.mixed.emplace();
+    for (const auto& id : mix[0]) {
+        if (!id.is_number_unsigned() || id.get<std::uint64_t>() < 1 || id.get<std::uint64_t>() > MAX_FILAMENT_COUNT)
+            return false;
+        recipe.components.push_back(id.get<int>());
+    }
+    recipe.ratios = mix[1].get<std::string>();
+    recipe.gradient = mix[2].get<bool>();
+    recipe.gradient_range = mix[3].get<std::string>();
+    recipe.gradient_curve = mix[4].get<std::string>();
+    recipe.per_part_gradient = mix[5].get<bool>();
     return true;
 }
 
@@ -806,6 +916,9 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
     const auto color_details = metadata.find("filament_color_details");
     if (color_details != metadata.end() && (!color_details->is_array() || color_details->size() != palette.size()))
         return false;
+    const auto presets = metadata.find("filament_presets");
+    if (presets != metadata.end() && (!presets->is_array() || presets->size() != palette.size()))
+        return false;
     for (std::size_t i = 0; i < palette.size(); ++i) {
         const auto& entry = palette[i];
         if (!entry.is_array() || entry.size() != 4 || !entry[0].is_number_integer() ||
@@ -823,6 +936,8 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
                 filament.color_details = FilamentColorDetails{details[0].get<bool>(), details[1].get<std::vector<std::string>>()};
             }
         }
+        if (presets != metadata.end() && !read_filament_preset((*presets)[i], filament))
+            return false;
         filaments.push_back(std::move(filament));
     }
     if (!valid_filaments(filaments))
@@ -946,11 +1061,17 @@ bool encode(const Model& model, const std::vector<Filament>& filaments, Bytes& b
         Json metadata = {{"version", layout ? plate_payload_version : object_payload_version},
                          {"filaments", Json::array()}, {"objects", Json::array()}};
         auto& color_details = metadata["filament_color_details"] = Json::array();
+        auto& presets = metadata["filament_presets"] = Json::array();
         for (const auto& filament : filaments) {
             metadata["filaments"].push_back({filament.id, filament.material, filament.color, filament.is_mixed});
             color_details.push_back(filament.color_details
                 ? Json::array({filament.color_details->is_gradient, filament.color_details->colors})
                 : Json(nullptr));
+            Json recipe = nullptr;
+            if (const auto& mix = filament.mixed)
+                recipe = Json::array({mix->components, mix->ratios, mix->gradient, mix->gradient_range,
+                                      mix->gradient_curve, mix->per_part_gradient});
+            presets.push_back(Json::array({filament.preset_name, filament.preset_parameters, std::move(recipe)}));
         }
         if (layout) {
             auto& names = metadata["plates"] = Json::array();

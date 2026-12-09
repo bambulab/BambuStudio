@@ -2690,6 +2690,13 @@ void PresetBundle::export_selections(AppConfig &config)
 // BBS
 void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
 {
+    resize_filament_slots(n, new_color, true);
+    validate_filament_nozzle_diameter_selections();
+    update_multi_material_filament_presets();
+}
+
+void PresetBundle::resize_filament_slots(unsigned int n, const std::string &new_color, bool inherit_nozzle_selection)
+{
     if (n > (unsigned int)(EnforcerBlockerType::ExtruderMax))
         n = (unsigned int)(EnforcerBlockerType::ExtruderMax);
     unsigned old_filament_count = this->filament_presets.size();
@@ -2719,7 +2726,7 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
     // new slot's filament cannot print that flow (e.g. a 2.85mm TPU needs a TPU285 nozzle).
     // Restricted to the machines whose filament panel exposes the per-slot nozzle selector: elsewhere
     // filament_volume_map is a grouping input/result rather than a user choice worth propagating.
-    const bool inherit_nozzle_selection = old_filament_count > 0 &&
+    inherit_nozzle_selection = inherit_nozzle_selection && old_filament_count > 0 &&
         multi_nozzle_diameter_mode_enabled(project_config) &&
         supports_multi_nozzle_diameter_mode(printers.get_edited_preset().config);
     const int inherited_volume = (inherit_nozzle_selection && source_slot < filament_volume_map->values.size())
@@ -2729,9 +2736,10 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
         ? selected_nozzle_diameters->values[source_slot]
         : std::string();
 
-    filament_color->resize(n);
-    filament_multi_color->resize(n);
-    filament_color_type->resize(n);
+    const ConfigOptionString empty_color("");
+    filament_color->resize(n, &empty_color);
+    filament_multi_color->resize(n, &empty_color);
+    filament_color_type->resize(n, &empty_color);
     filament_map->values.resize(n, 1);
     ams_multi_color_filment.resize(n);
     filament_nozzle_map->values.resize(n, 0);
@@ -2764,8 +2772,48 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
         }
     }
 
-    validate_filament_nozzle_diameter_selections();
+}
+
+void PresetBundle::insert_project_filament_slots(size_t index, size_t count)
+{
+    const size_t original_count = filament_presets.size();
+    if (original_count > MAX_FILAMENT_COUNT || count > MAX_FILAMENT_COUNT - original_count || index > original_count)
+        throw ConfigurationError("Invalid project filament slot range");
+    if (count == 0)
+        return;
+    const size_t total = original_count + count;
+    resize_filament_slots(static_cast<unsigned int>(total), {}, false);
     update_multi_material_filament_presets();
+    if (index == original_count)
+        return;
+
+    const auto insert = [index, original_count](auto &values) {
+        std::rotate(values.begin() + index, values.begin() + original_count, values.end());
+    };
+    insert(filament_presets);
+    insert(ams_multi_color_filment);
+    for (const char *key : {"filament_colour", "filament_multi_colour", "filament_colour_type", "filament_diameter_map",
+                            "filament_mixed_components", "filament_mixed_sublayer_ratios", "filament_mixed_gradient_range",
+                            "filament_mixed_gradient_curve"})
+        insert(project_config.option<ConfigOptionStrings>(key)->values);
+    for (const char *key : {"filament_map", "filament_nozzle_map", "filament_volume_map"})
+        insert(project_config.option<ConfigOptionInts>(key)->values);
+    for (const char *key : {"filament_is_mixed", "filament_mixed_gradient", "filament_mixed_gradient_per_part"})
+        insert(project_config.option<ConfigOptionBools>(key)->values);
+
+    auto &flush_vector = project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values;
+    std::rotate(flush_vector.begin() + 2 * index, flush_vector.begin() + 2 * original_count, flush_vector.end());
+    auto &flush_matrix = project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+    const auto original_matrix = flush_matrix;
+    std::vector<size_t> previous_indices(total);
+    std::iota(previous_indices.begin(), previous_indices.end(), 0);
+    insert(previous_indices);
+    const size_t matrix_size = total * total;
+    for (size_t offset = 0; offset < flush_matrix.size(); offset += matrix_size)
+        for (size_t row = 0; row < total; ++row)
+            for (size_t column = 0; column < total; ++column)
+                flush_matrix[offset + row * total + column] =
+                    original_matrix[offset + previous_indices[row] * total + previous_indices[column]];
 }
 
 void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)

@@ -19,6 +19,7 @@ class GLVolume;
 class GLArrow;
 class GLCurvedArrow;
 class DynamicPrintConfig;
+class PresetBundle;
 class GLShaderProgram;
 #if ENABLE_ENHANCED_PRINT_VOLUME_FIT
 class BuildVolume;
@@ -486,9 +487,12 @@ public:
     void copy_to_clipboard();
     void paste_from_clipboard();
     const Model* copied_object_model(std::string& error) const;
-    std::optional<Vec2d> object_model_paste_shift(const Model& model, std::string& error) const;
+    // A staged destination can supply a palette and existing objects with updated filament assignments.
+    std::optional<Vec2d> object_model_paste_shift(const Model& model, std::string& error, PresetBundle* staged_bundle = nullptr,
+                                                 const Model* staged_existing_model = nullptr) const;
     std::optional<std::vector<int>> object_model_paste_plates(const Model& model, const StudioObjectClipboard::PlateLayout& layout,
-                                                             std::string& error) const;
+                                                             std::string& error, PresetBundle* staged_bundle = nullptr,
+                                                             const Model* staged_existing_model = nullptr) const;
     // Use immediately after planning the paste, while the active plate and model are unchanged.
     void paste_object_model(const Model& model, const Vec2d& shift);
     void paste_object_model(const Model& model, const StudioObjectClipboard::PlateLayout& layout, const std::vector<int>& destination_plates);
@@ -512,7 +516,8 @@ public:
 
 private:
     using PasteObjects = std::vector<std::pair<const ModelObject*, std::vector<const ModelInstance*>>>;
-    std::optional<Vec2d> object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate, std::string& error) const;
+    std::optional<Vec2d> object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate, std::string& error,
+                                                 PresetBundle& bundle, const Model& existing_model) const;
     void paste_object_model(const Model& model, const Vec2d& shift, const StudioObjectClipboard::PlateLayout* layout,
                             const std::vector<int>& destination_plates);
     void update_valid();

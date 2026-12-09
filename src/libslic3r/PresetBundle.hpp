@@ -274,6 +274,9 @@ public:
 
     // BBS
     void            set_num_filaments(unsigned int n, std::string new_col = "");
+    // Reserve project slots without validating or changing existing preset/nozzle selections.
+    // Physical slots are inserted before the mixed tail; mixed slots are appended.
+    void            insert_project_filament_slots(size_t index, size_t count);
     void         update_num_filaments(unsigned int to_del_flament_id);
 
     bool is_mixed_filament(size_t idx) const;
@@ -585,6 +588,7 @@ public:
 	static const char *BBL_DEFAULT_PRINTER_VARIANT;
 	static const char *BBL_DEFAULT_FILAMENT;
 private:
+    void resize_filament_slots(unsigned int n, const std::string &new_color, bool inherit_nozzle_selection);
     //std::pair<PresetsConfigSubstitutions, std::string> load_system_presets(ForwardCompatibilitySubstitutionRule compatibility_rule);
     //BBS: add json related logic
     std::pair<PresetsConfigSubstitutions, std::string> load_system_presets_from_json(ForwardCompatibilitySubstitutionRule compatibility_rule);
