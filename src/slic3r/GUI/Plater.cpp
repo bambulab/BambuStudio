@@ -31192,13 +31192,18 @@ static StudioObjectClipboard::PlateLayout clipboard_plate_layout(const Selection
     StudioObjectClipboard::PlateLayout layout;
     const int plate_count = plates.get_plate_count();
     std::vector<bool> included(plate_count, selection.is_explicit_select_all());
+    bool has_unassigned_instance = false;
     // Selection::copy_to_clipboard copies objects and instances in this same iteration order.
     for (const auto& [object_index, instances] : selection.get_content()) {
         auto& instance_plates = layout.instance_plates.emplace_back();
         for (int instance_index : instances) {
             int plate_index = plates.find_instance(object_index, instance_index);
-            if (plate_index < 0)
+            if (plate_index < 0) {
+                has_unassigned_instance = true;
                 plate_index = plates.get_curr_plate_index();
+            }
+            if (plate_index < 0 || plate_index >= plate_count)
+                throw std::runtime_error(_u8L("No build plate is available for the selected objects."));
             instance_plates.push_back(plate_index);
             included[plate_index] = true;
         }
@@ -31213,6 +31218,10 @@ static StudioObjectClipboard::PlateLayout clipboard_plate_layout(const Selection
         layout_indices[plate_index] = layout.plates.size();
         layout.plates.push_back({plate.get_plate_name(), {origin.x(), origin.y()}});
     }
+    if (layout.plates.empty())
+        throw std::runtime_error(_u8L("No build plate is available for the selected objects."));
+    if (layout.plates.size() > 1 && has_unassigned_instance)
+        throw std::runtime_error(_u8L("To copy multiple plates, move each selected object onto a build plate or deselect the objects outside the plates."));
     for (auto& instance_plates : layout.instance_plates)
         for (size_t& plate_index : instance_plates)
             plate_index = layout_indices[plate_index];
