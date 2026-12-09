@@ -1169,6 +1169,14 @@ public:
     }
     //BBS
     static StringObjectException sequential_print_clearance_valid(const Print &print, Polygons *polygons = nullptr, std::vector<std::pair<Polygon, float>>* height_polygons = nullptr);
+    StringObjectException validate_spiral_vase_mode() const;
+
+    struct FilamentFootprint {
+        unsigned int filament;
+        Polygon hull;
+        double max_z;
+    };
+    std::vector<FilamentFootprint> filament_footprints();
     // Pre-slice clearance check against a compacted prime tower, see wipe_tower_no_sparse_layers. Works
     // on an estimated tower footprint so that it can run from validate(), and reports through polygons /
     // height_polygons so that the plater can draw the collision area and the height limit.

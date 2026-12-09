@@ -115,6 +115,57 @@ TEST_CASE("Object clipboard preserves an editable multipart selection", "[object
     CHECK(palette[1].material == filaments[1].material);
 }
 
+TEST_CASE("Object clipboard preserves disabled parents and individual instance flags", "[object_clipboard]")
+{
+    Model source;
+    auto* disabled = source.add_object("Disabled", "", TriangleMesh(its_make_cube(10, 10, 10)));
+    disabled->printable = false;
+    disabled->add_instance()->printable = false;
+    disabled->add_instance()->printable = true;
+    auto* enabled = source.add_object("Enabled", "", TriangleMesh(its_make_cube(5, 5, 5)));
+    enabled->add_instance()->printable = false;
+
+    Model decoded;
+    std::vector<unsigned char> bytes;
+    std::vector<Clipboard::Filament> filaments;
+    std::string error;
+    REQUIRE(Clipboard::encode(source, {}, bytes, error));
+    CHECK(disabled->instances[1]->printable);
+    REQUIRE(Clipboard::decode(bytes, decoded, filaments, error));
+    REQUIRE(decoded.objects.size() == 2);
+    auto* copy = decoded.objects[0];
+    REQUIRE(copy->instances.size() == 2);
+    CHECK_FALSE(copy->printable);
+    CHECK_FALSE(copy->instances[0]->printable);
+    CHECK(copy->instances[1]->printable);
+    CHECK_FALSE(copy->instances[1]->is_printable());
+    CHECK(decoded.objects[1]->printable);
+    REQUIRE(decoded.objects[1]->instances.size() == 1);
+    CHECK_FALSE(decoded.objects[1]->instances[0]->printable);
+}
+
+TEST_CASE("Object clipboard accepts POSIX source filenames containing a colon", "[object_clipboard]")
+{
+    Model source;
+    auto* object = source.add_object("Fixture", "", TriangleMesh(its_make_cube(10, 10, 10)));
+    object->add_instance();
+    object->volumes[0]->source.input_file = "/models/fixture:large.stl";
+    auto* other = object->add_volume(TriangleMesh(its_make_cube(5, 5, 5)));
+    other->source.input_file = "C:/models/fixture-small.stl";
+
+    Model decoded;
+    std::vector<unsigned char> bytes;
+    std::vector<Clipboard::Filament> filaments;
+    std::string error;
+    REQUIRE(Clipboard::encode(source, {}, bytes, error));
+    CHECK(object->volumes[0]->source.input_file == "/models/fixture:large.stl");
+    REQUIRE(Clipboard::decode(bytes, decoded, filaments, error));
+    REQUIRE(decoded.objects.size() == 1);
+    REQUIRE(decoded.objects[0]->volumes.size() == 2);
+    CHECK(decoded.objects[0]->volumes[0]->source.input_file.empty());
+    CHECK(decoded.objects[0]->volumes[1]->source.input_file == "fixture-small.stl");
+}
+
 TEST_CASE("Build plate clipboard preserves names, membership, and plate-local placement", "[object_clipboard]")
 {
     Model source;

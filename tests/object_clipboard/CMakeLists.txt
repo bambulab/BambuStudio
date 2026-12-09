@@ -1,4 +1,4 @@
-add_executable(object_clipboard_tests object_clipboard_tests.cpp filament_mapping_tests.cpp)
+add_executable(object_clipboard_tests object_clipboard_tests.cpp filament_mapping_tests.cpp placement_tests.cpp)
 target_link_libraries(object_clipboard_tests test_gui)
 set_property(TARGET object_clipboard_tests PROPERTY FOLDER "tests")
 if (WIN32)

@@ -5,6 +5,7 @@
 #include "ClipperUtils.hpp"
 #include "ElephantFootCompensation.hpp"
 #include "Geometry.hpp"
+#include "Geometry/ConvexHull.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
 #include "MutablePolygon.hpp"
@@ -322,6 +323,50 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
     }
 
     return geometric_unprintables;
+}
+
+std::vector<Print::FilamentFootprint> Print::filament_footprints()
+{
+    struct LayerFootprint {
+        Points points;
+        double max_z = 0.;
+    };
+    std::vector<FilamentFootprint> footprints;
+    for (PrintObject* object : m_objects) {
+        object->set_auto_circle_compenstaion_params(AutoContourHolesCompensationParams(m_config));
+        object->make_perimeters();
+        object->infill();
+        std::map<unsigned int, LayerFootprint> by_filament;
+        const auto add = [&](int filament, const ExPolygons& polygons, double z) {
+            if (filament <= 0 || polygons.empty())
+                return;
+            LayerFootprint& footprint = by_filament[filament];
+            for (const ExPolygon& polygon : polygons)
+                append(footprint.points, polygon.contour.points);
+            footprint.max_z = std::max(footprint.max_z, z);
+        };
+        // Use the same wall and fill regions as the geometric nozzle checks.
+        for (const Layer* layer : object->layers())
+            for (const LayerRegion* region : layer->regions()) {
+                const auto& config = region->region().config();
+                if (!region->fills.entities.empty()) {
+                    add(config.solid_infill_filament, region->fill_expolygons, layer->print_z);
+                    add(config.sparse_infill_filament, region->fill_expolygons, layer->print_z);
+                }
+                if (!region->perimeters.entities.empty())
+                    add(config.wall_filament, diff_ex(region->raw_slices, region->fill_expolygons), layer->print_z);
+            }
+        for (auto& [filament, footprint] : by_filament) {
+            const Polygon hull = Geometry::convex_hull(std::move(footprint.points));
+            if (hull.is_valid())
+                for (const PrintInstance& instance : object->instances()) {
+                    Polygon placed = hull;
+                    placed.translate(instance.shift);
+                    footprints.push_back({filament, std::move(placed), footprint.max_z});
+                }
+        }
+    }
+    return footprints;
 }
 
 

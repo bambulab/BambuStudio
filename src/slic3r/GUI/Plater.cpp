@@ -118,6 +118,7 @@
 #include "GLCanvas3D.hpp"
 #include "OpenGLManager.hpp"
 #include "Selection.hpp"
+#include "PlatePrintConfig.hpp"
 #include "StudioObjectClipboard.hpp"
 #include "StudioClipboardFilaments.hpp"
 #include "GLToolbar.hpp"
@@ -15562,7 +15563,7 @@ static std::vector<int> resolve_filament_volume_maps_for_apply(PresetBundle *pre
 // otherwise a subsequent apply() rebuilds a different config (global map mode and no nozzle map)
 // and spuriously invalidates a still-valid slice result, i.e. the slice state is reset right
 // after slicing in custom (manual / nozzle-manual) filament grouping mode.
-static DynamicPrintConfig build_plate_apply_config(PresetBundle* preset_bundle, PartPlate* plate)
+static DynamicPrintConfig build_plate_apply_config(PresetBundle* preset_bundle, PartPlate* plate, bool use_plate_mapping = false)
 {
     auto full_cfg = preset_bundle->full_config();
     auto ext_max_nozzle = full_cfg.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
@@ -15578,7 +15579,7 @@ static DynamicPrintConfig build_plate_apply_config(PresetBundle* preset_bundle, 
     // Only single-extruder multi-nozzle (N1X) needs the plate-specific filament_map_mode and
     // filament_nozzle_map injected so this apply config matches the one update_background_process()
     // uses when slicing. Multi-extruder machines (e.g. H2D) keep their original apply path unchanged.
-    if (has_multi_nozzle && !multi_extruder) {
+    if ((has_multi_nozzle && !multi_extruder) || use_plate_mapping) {
         FilamentMapMode plate_mode = plate->get_real_filament_map_mode(preset_bundle->project_config);
         apply_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = plate_mode;
         auto plate_nozzle_maps = plate->get_filament_nozzle_maps();
@@ -15586,6 +15587,13 @@ static DynamicPrintConfig build_plate_apply_config(PresetBundle* preset_bundle, 
             apply_config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = plate_nozzle_maps;
     }
     return apply_config;
+}
+
+DynamicPrintConfig plate_print_config(PresetBundle& bundle, PartPlate& plate)
+{
+    DynamicPrintConfig config = build_plate_apply_config(&bundle, &plate, true);
+    config.apply(*plate.config());
+    return config;
 }
 
 // Update background processing thread from the current config and Model.
@@ -24343,7 +24351,6 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
                     tower_x_opt->set_at(&tower_x_new, plate_idx, 0);
                     tower_y_opt->set_at(&tower_y_new, plate_idx, 0);
                     need_update = true;
-                    break;
                 }
             }
 

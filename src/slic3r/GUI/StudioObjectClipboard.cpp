@@ -59,6 +59,7 @@ constexpr int max_vertices = 1500000;
 constexpr int max_triangles = 2000000;
 constexpr std::size_t max_paint_per_facet = 4096;
 constexpr std::size_t max_paint_nibbles = 4000000;
+constexpr std::size_t max_filament_colors = 64;
 constexpr std::size_t max_plate_name_bytes = 1024;
 constexpr int object_payload_version = 1;
 constexpr int plate_payload_version = 2;
@@ -563,6 +564,12 @@ bool valid_filaments(const std::vector<Filament>& filaments)
         if (filament.id < 1 || filament.id > static_cast<int>(MAX_FILAMENT_COUNT) ||
             filament.material.size() > 256 || filament.color.size() > 64 || !ids.insert(filament.id).second)
             return false;
+        if (const auto& details = filament.color_details; details &&
+            (details->colors.size() > max_filament_colors || details->colors.size() == 1 ||
+             (details->is_gradient && details->colors.empty()) ||
+             std::any_of(details->colors.begin(), details->colors.end(),
+                         [](const std::string& color) { return color.empty() || color.size() > 64; })))
+            return false;
     }
     return true;
 }
@@ -687,6 +694,11 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
     objects = Json::array();
     auto& origins = metadata["origin_translations"];
     origins = Json::array();
+    // Native 3MF stores only instance printability. Older clipboard readers must
+    // also keep every instance of a disabled object out of the print.
+    const bool has_disabled_objects = std::any_of(selection.objects.begin(), selection.objects.end(),
+        [](const ModelObject* object) { return !object->printable; });
+    Json disabled_instance_flags = Json::array();
     unsigned int svg_index = 0;
     for (std::size_t object_index = 0; object_index < selection.objects.size(); ++object_index) {
         const auto* object = selection.objects[object_index];
@@ -697,6 +709,12 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
         Json parts = Json::array();
         for (std::size_t i = 0; i < copy->volumes.size(); ++i) {
             parts.push_back(extruder(object->volumes[i]->config));
+            // The native writer keeps only the basename. A colon is legal in a
+            // POSIX basename but cannot travel as a portable source filename.
+            auto& source_file = copy->volumes[i]->source.input_file;
+            const auto basename = std::string_view(source_file).substr(source_file.find_last_of("/\\") + 1);
+            if (basename.find(':') != std::string_view::npos)
+                source_file.clear();
             auto& shape = copy->volumes[i]->emboss_shape;
             if (!shape || !shape->svg_file)
                 continue;
@@ -724,8 +742,13 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
         }
 
         Json transforms = Json::array();
+        Json instance_flags = nullptr;
         for (std::size_t i = 0; i < copy->instances.size(); ++i) {
             ModelInstance* instance = copy->instances[i];
+            if (!object->printable) {
+                instance_flags.push_back(instance->printable);
+                instance->printable = false;
+            }
             Vec3d origin = source_plate_origin;
             if (layout) {
                 const auto& plate = layout->plates[layout->instance_plates[object_index][i]];
@@ -752,7 +775,11 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
         objects.push_back(Json::array({extruder(object->config), std::move(parts), std::move(transforms), profile}));
         const auto& object_origin = object->origin_translation;
         origins.push_back(Json::array({object_origin.x(), object_origin.y(), object_origin.z()}));
+        if (has_disabled_objects)
+            disabled_instance_flags.push_back(std::move(instance_flags));
     }
+    if (has_disabled_objects)
+        metadata["disabled_object_instance_flags"] = std::move(disabled_instance_flags);
     return true;
 }
 
@@ -776,13 +803,27 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
     const auto& palette = metadata.at("filaments");
     if (!palette.is_array() || palette.size() > MAX_FILAMENT_COUNT)
         return false;
-    for (const auto& entry : palette) {
+    const auto color_details = metadata.find("filament_color_details");
+    if (color_details != metadata.end() && (!color_details->is_array() || color_details->size() != palette.size()))
+        return false;
+    for (std::size_t i = 0; i < palette.size(); ++i) {
+        const auto& entry = palette[i];
         if (!entry.is_array() || entry.size() != 4 || !entry[0].is_number_integer() ||
             entry[0].get<std::int64_t>() < 1 || entry[0].get<std::int64_t>() > static_cast<std::int64_t>(MAX_FILAMENT_COUNT) ||
             !entry[1].is_string() || !entry[2].is_string() || !entry[3].is_boolean())
             return false;
-        filaments.push_back({entry[0].get<int>(), entry[1].get<std::string>(),
-                             entry[2].get<std::string>(), entry[3].get<bool>()});
+        Filament filament{entry[0].get<int>(), entry[1].get<std::string>(), entry[2].get<std::string>(), entry[3].get<bool>()};
+        if (color_details != metadata.end()) {
+            const auto& details = (*color_details)[i];
+            if (!details.is_null()) {
+                if (!details.is_array() || details.size() != 2 || !details[0].is_boolean() || !details[1].is_array() ||
+                    details[1].size() > max_filament_colors || !std::all_of(details[1].begin(), details[1].end(),
+                                                         [](const Json& color) { return color.is_string(); }))
+                    return false;
+                filament.color_details = FilamentColorDetails{details[0].get<bool>(), details[1].get<std::vector<std::string>>()};
+            }
+        }
+        filaments.push_back(std::move(filament));
     }
     if (!valid_filaments(filaments))
         return false;
@@ -792,6 +833,9 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
         return false;
     const auto origins = metadata.find("origin_translations");
     if (origins != metadata.end() && (!origins->is_array() || origins->size() != objects.size()))
+        return false;
+    const auto disabled_flags = metadata.find("disabled_object_instance_flags");
+    if (disabled_flags != metadata.end() && (!disabled_flags->is_array() || disabled_flags->size() != objects.size()))
         return false;
     for (std::size_t i = 0; i < objects.size(); ++i) {
         auto& object = *model.objects[i];
@@ -806,6 +850,16 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
         if (!std::all_of(profile.begin(), profile.end(), [](double value) { return std::isfinite(value); }))
             return false;
         object.layer_height_profile.set(std::move(profile));
+
+        if (disabled_flags != metadata.end() && !(*disabled_flags)[i].is_null()) {
+            const auto& flags = (*disabled_flags)[i];
+            if (!flags.is_array() || flags.size() != object.instances.size() ||
+                !std::all_of(flags.begin(), flags.end(), [](const Json& flag) { return flag.is_boolean(); }))
+                return false;
+            object.printable = false;
+            for (std::size_t instance = 0; instance < flags.size(); ++instance)
+                object.instances[instance]->printable = flags[instance].get<bool>();
+        }
 
         if (origins != metadata.end()) {
             const auto& origin = (*origins)[i];
@@ -891,8 +945,13 @@ bool encode(const Model& model, const std::vector<Filament>& filaments, Bytes& b
 
         Json metadata = {{"version", layout ? plate_payload_version : object_payload_version},
                          {"filaments", Json::array()}, {"objects", Json::array()}};
-        for (const auto& filament : filaments)
+        auto& color_details = metadata["filament_color_details"] = Json::array();
+        for (const auto& filament : filaments) {
             metadata["filaments"].push_back({filament.id, filament.material, filament.color, filament.is_mixed});
+            color_details.push_back(filament.color_details
+                ? Json::array({filament.color_details->is_gradient, filament.color_details->colors})
+                : Json(nullptr));
+        }
         if (layout) {
             auto& names = metadata["plates"] = Json::array();
             for (const auto& plate : layout->plates)

@@ -1414,6 +1414,37 @@ int Print::get_config_index(int filament_id, int layer_id, const std::vector<std
     }
 }
 
+StringObjectException Print::validate_spiral_vase_mode() const
+{
+    if (!m_config.spiral_mode)
+        return {};
+
+    size_t total_copies_count = 0;
+    for (const PrintObject* object : m_objects)
+        total_copies_count += object->instances().size();
+    if (total_copies_count > 1 && m_config.print_sequence != PrintSequence::ByObject)
+        return {L("Please select \"By object\" print sequence to print multiple objects in spiral vase mode."), nullptr, "spiral_mode"};
+
+    bool multi_material = false;
+    bool multi_region   = false;
+    bool uses_mixed     = false;
+    const auto &is_mixed = m_config.filament_is_mixed.values;
+    for (const PrintObject* object : m_objects) {
+        if (object->object_extruders().size() > 1)
+            multi_material = true;
+        if (object->all_regions().size() > 1)
+            multi_region = true;
+        for (unsigned int ext : object->object_extruders())
+            if (ext < is_mixed.size() && is_mixed[ext])
+                uses_mixed = true;
+    }
+    if (multi_material || uses_mixed)
+        return {L("The spiral vase mode does not work when an object contains more than one materials."), nullptr, "spiral_mode"};
+    if (multi_region)
+        return {L("The spiral vase mode does not work when an object contains regions with different print settings."), nullptr, "spiral_mode"};
+    return {};
+}
+
 // Precondition: Print::validate() requires the Print::apply() to be called its invocation.
 //BBS: refine seq-print validation logic
 StringObjectException Print::validate(std::vector<StringObjectException> *warnings, Polygons* collison_polygons, std::vector<std::pair<Polygon, float>>* height_polygons) const
@@ -1475,33 +1506,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
-    if (m_config.spiral_mode) {
-        size_t total_copies_count = 0;
-        for (const PrintObject* object : m_objects)
-            total_copies_count += object->instances().size();
-        // #4043
-        if (total_copies_count > 1 && m_config.print_sequence != PrintSequence::ByObject)
-            return {L("Please select \"By object\" print sequence to print multiple objects in spiral vase mode."), nullptr, "spiral_mode"};
-
-        bool multi_material = false;
-        bool multi_region   = false;
-        bool uses_mixed     = false;
-        const auto &is_mixed = m_config.filament_is_mixed.values;
-        for (const PrintObject *object : m_objects) {
-            if (object->object_extruders().size() > 1)
-                multi_material = true;
-            if (object->all_regions().size() > 1)
-                multi_region = true;
-            for (unsigned int ext : object->object_extruders()) {
-                if (ext < is_mixed.size() && is_mixed[ext])
-                    uses_mixed = true;
-            }
-        }
-        if (multi_material || uses_mixed)
-            return {L("The spiral vase mode does not work when an object contains more than one materials."), nullptr, "spiral_mode"};
-        if (multi_region)
-            return {L("The spiral vase mode does not work when an object contains regions with different print settings."), nullptr, "spiral_mode"};
-    }
+    if (auto spiral_error = validate_spiral_vase_mode(); !spiral_error.string.empty())
+        return spiral_error;
 
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.

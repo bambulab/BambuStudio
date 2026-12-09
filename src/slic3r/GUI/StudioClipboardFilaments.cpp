@@ -4,11 +4,13 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/TriangleSelector.hpp"
+#include "libslic3r/Utils.hpp"
 
 #include <algorithm>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <boost/algorithm/string/predicate.hpp>
@@ -69,6 +71,18 @@ Filament describe_filament(const PresetBundle &bundle, int id)
     const auto *colors = bundle.project_config.option<ConfigOptionStrings>("filament_colour");
     if (colors != nullptr && index < colors->values.size())
         filament.color = colors->values[index];
+    filament.color_details.emplace();
+    const auto *color_packs = bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour");
+    if (color_packs != nullptr && index < color_packs->values.size()) {
+        std::vector<std::string> pack = split_string(color_packs->values[index], ' ');
+        pack.erase(std::remove(pack.begin(), pack.end(), std::string{}), pack.end());
+        if (pack.size() > 1) {
+            const auto *types = bundle.project_config.option<ConfigOptionStrings>("filament_colour_type");
+            if (types != nullptr && index < types->values.size())
+                filament.color_details->is_gradient = types->values[index] == "0";
+            filament.color_details->colors = std::move(pack);
+        }
+    }
     if (const Preset *preset = bundle.filaments.find_preset(bundle.filament_presets[index]))
         if (const auto *types = preset->config.option<ConfigOptionStrings>("filament_type"); types != nullptr && !types->values.empty())
             filament.material = types->values.front();
@@ -79,7 +93,17 @@ Filament describe_filament(const PresetBundle &bundle, int id)
 wxString filament_label(const Filament &filament)
 {
     const wxString material = filament.material.empty() ? _L("Unknown material") : wxString::FromUTF8(filament.material);
-    const wxString color = filament.color.empty() ? _L("Unknown color") : wxString::FromUTF8(filament.color);
+    wxString color = filament.color.empty() ? _L("Unknown color") : wxString::FromUTF8(filament.color);
+    if (filament.color_details && !filament.color_details->colors.empty()) {
+        color.clear();
+        for (const std::string &component : filament.color_details->colors) {
+            if (!color.empty())
+                color += ", ";
+            color += wxString::FromUTF8(component);
+        }
+        color = filament.color_details->is_gradient ? wxString::Format(_L("Gradient: %s"), color)
+                                                   : wxString::Format(_L("Multicolor: %s"), color);
+    }
     return filament.is_mixed
         ? wxString::Format(_L("Filament %d (%s, %s, mixed)"), filament.id, material, color)
         : wxString::Format(_L("Filament %d (%s, %s)"), filament.id, material, color);
@@ -94,10 +118,15 @@ int choose_filament(const Filament &source, const std::vector<Filament> &destina
         const Filament &target = destination[index];
         const bool same_kind = source.is_mixed == target.is_mixed;
         const bool same_material = !source.material.empty() && source.material == target.material;
-        const bool same_color = !source.color.empty() && boost::iequals(source.color, target.color);
+        const bool same_primary = !source.color.empty() && boost::iequals(source.color, target.color);
+        const bool same_color = same_primary && source.color_details && target.color_details &&
+            source.color_details->is_gradient == target.color_details->is_gradient &&
+            std::equal(source.color_details->colors.begin(), source.color_details->colors.end(),
+                       target.color_details->colors.begin(), target.color_details->colors.end(),
+                       [](const std::string &left, const std::string &right) { return boost::iequals(left, right); });
         if (!source.is_mixed && same_kind && same_material && same_color)
             ++exact_matches;
-        const int score = 4 * same_kind + 2 * same_material + same_color;
+        const int score = 8 * same_kind + 4 * same_material + 2 * same_color + same_primary;
         if (score > best_score) {
             best_index = index;
             best_score = score;
