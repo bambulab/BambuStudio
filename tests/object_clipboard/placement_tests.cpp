@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Selection.hpp"
@@ -64,6 +65,59 @@ TEST_CASE("Spiral vase paste validation detects multiple regions with the same f
     const auto error = print.validate_spiral_vase_mode();
     CHECK_FALSE(error.string.empty());
     CHECK(error.opt_key == "spiral_mode");
+}
+
+TEST_CASE("Spiral vase clipboard placement checks settings only for selected printable instances", "[object_clipboard][placement]")
+{
+    PresetBundle bundle;
+    bundle.filament_presets = {bundle.filaments.default_preset().name};
+    auto& process = bundle.prints.get_edited_preset().config;
+    process.set_key_value("spiral_mode", new ConfigOptionBool(true));
+    process.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByLayer));
+    process.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    for (const char* key : {"enable_prime_tower", "enable_support", "detect_thin_wall", "alternate_extra_wall", "periodic_modifier",
+                           "z_direction_outwall_speed_continuous", "enable_wrapping_detection"})
+        process.set_key_value(key, new ConfigOptionBool(false));
+    process.set_key_value("enforce_support_layers", new ConfigOptionInt(0));
+
+    Model existing, incoming;
+    GUI::PartPlate plate(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &existing);
+    plate.set_index(0);
+    plate.set_shape({{0, 0}, {256, 0}, {256, 256}, {0, 256}}, {}, {}, {}, Vec2d::Zero(), 0., 0.);
+
+    auto* vase = incoming.add_object("Vase", "", TriangleMesh(its_make_cube(10, 10, 10)));
+    auto* vase_instance = vase->add_instance();
+    vase_instance->set_offset(Vec3d(20, 20, 0));
+    auto* reference = incoming.add_object("Reference", "", TriangleMesh(its_make_cube(10, 10, 10)));
+    reference->config.set_key_value("wall_loops", new ConfigOptionInt(2));
+    auto* selected = reference->add_instance();
+    selected->set_offset(Vec3d(70, 70, 0));
+    auto* unselected = reference->add_instance();
+    unselected->set_offset(Vec3d(120, 120, 0));
+    REQUIRE(unselected->printable);
+
+    const GUI::Selection::PasteObjects objects{{vase, {vase_instance}}, {reference, {selected}}};
+    const auto plan = [&](std::string& error) {
+        return GUI::Selection::object_model_paste_shift(objects, &plate, false, error, bundle, existing);
+    };
+    std::string error;
+    SECTION("Disabled parent") {
+        reference->printable = false;
+        CHECK(plan(error).has_value());
+        CHECK(error.empty());
+    }
+    SECTION("Disabled selected instance with an enabled unselected instance") {
+        selected->printable = false;
+        CHECK(plan(error).has_value());
+        CHECK(error.empty());
+
+        selected->set_offset(Vec3d(70, 70, 300));
+        CHECK_FALSE(plan(error).has_value());
+    }
+    SECTION("Enabled parent and selected instance") {
+        CHECK_FALSE(plan(error).has_value());
+        CHECK(error.find("incompatible with spiral vase mode") != std::string::npos);
+    }
 }
 
 TEST_CASE("Sliced clipboard nozzle footprints follow the configured filament regions", "[object_clipboard][placement]")
@@ -266,4 +320,109 @@ TEST_CASE("Clipboard placement validates the required tower on the combined plat
     pasted->invalidate_bounding_box();
     print.apply(model, config);
     CHECK(print.validate_projected_wipe_tower().string.empty());
+}
+
+TEST_CASE("Clipboard palette updates preserve inherited plate maps and remap explicit overrides", "[object_clipboard][placement]")
+{
+    Model model;
+    GUI::PartPlate no_override(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
+    GUI::PartPlate inherited(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
+    GUI::PartPlate custom(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
+    no_override.set_index(0);
+    inherited.set_index(1);
+    custom.set_index(2);
+    inherited.set_filament_maps({});
+    inherited.set_filament_nozzle_maps({});
+    inherited.set_filament_volume_maps({});
+    custom.set_filament_maps({1, 2});
+    custom.set_filament_nozzle_maps({0, 1});
+    custom.set_filament_volume_maps({1, 0});
+    custom.set_first_layer_print_sequence({2, 1});
+    const std::vector<LayerPrintSequence> original_layers = {{{2, 5}, {1, 2}}};
+    custom.set_other_layers_print_sequence(original_layers);
+
+    DynamicPrintConfig project = placement_config();
+    const auto update_count = [&](int count) {
+        no_override.set_filament_count(count);
+        inherited.set_filament_count(count);
+        custom.set_filament_count(count);
+
+        for (const char* key : {"filament_map", "filament_nozzle_map", "filament_volume_map"}) {
+            CHECK_FALSE(no_override.config()->has(key));
+            const auto* empty = inherited.config()->option<ConfigOptionInts>(key);
+            REQUIRE(empty);
+            CHECK(empty->values.empty());
+        }
+        bool uses_global = false;
+        CHECK(inherited.get_real_filament_maps(project, &uses_global) == project.option<ConfigOptionInts>("filament_map")->values);
+        CHECK(uses_global);
+        CHECK(inherited.get_real_filament_volume_maps(project, &uses_global) ==
+              project.option<ConfigOptionInts>("filament_volume_map")->values);
+        CHECK(uses_global);
+        custom.get_real_filament_maps(project, &uses_global);
+        CHECK_FALSE(uses_global);
+    };
+    project.set_key_value("filament_map", new ConfigOptionInts({2, 1}));
+    project.set_key_value("filament_nozzle_map", new ConfigOptionInts({1, 0}));
+    project.set_key_value("filament_volume_map", new ConfigOptionInts({0, 1}));
+    const DynamicPrintConfig original_project = project;
+    const DynamicPrintConfig before_paste = *custom.config();
+
+    // Simulate a new slot inserted before a retained slot, as in a mixed filament tail.
+    project.option<ConfigOptionInts>("filament_map")->values = {2, 2, 1};
+    project.option<ConfigOptionInts>("filament_nozzle_map")->values = {1, 2, 0};
+    project.option<ConfigOptionInts>("filament_volume_map")->values = {0, 0, 1};
+    const DynamicPrintConfig expanded_project = project;
+    for (auto* plate : {&no_override, &inherited, &custom})
+        plate->remap_filament_slots({1, 3}, project, 3);
+    const DynamicPrintConfig after_paste = *custom.config();
+    update_count(3);
+    CHECK(custom.get_filament_maps() == std::vector<int>{1, 2, 2});
+    CHECK(custom.get_filament_nozzle_maps() == std::vector<int>{0, 2, 1});
+    CHECK(custom.get_filament_volume_maps() == std::vector<int>{1, 0, 0});
+    CHECK(custom.get_first_layer_print_sequence() == std::vector<int>{3, 1, 2});
+    CHECK(custom.get_other_layers_print_sequence() == std::vector<LayerPrintSequence>{{{2, 5}, {1, 3, 2}}});
+
+    custom.remap_filament_slots({1, 0, 2}, original_project, 2);
+    CHECK(*custom.config() == before_paste);
+
+    *custom.config() = before_paste;
+    project = original_project;
+    update_count(2);
+    CHECK(custom.get_filament_maps() == std::vector<int>{1, 2});
+    CHECK(custom.get_other_layers_print_sequence() == original_layers);
+
+    *custom.config() = after_paste;
+    project = expanded_project;
+    update_count(3);
+    CHECK(custom.get_filament_maps() == std::vector<int>{1, 2, 2});
+
+    inherited.on_filament_added();
+    inherited.on_filament_deleted(3, 1);
+    update_count(3);
+}
+
+TEST_CASE("Plate-set paste can reuse an empty plate with fresh settings", "[object_clipboard][placement]")
+{
+    Model model;
+    GUI::PartPlate active(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
+    active.set_index(0);
+    REQUIRE(active.empty());
+    CHECK(active.has_default_settings_for_paste());
+
+    active.set_filament_maps({});
+    CHECK(active.has_default_settings_for_paste());
+
+    SECTION("An explicit bed type reserves the empty plate") {
+        active.config()->set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPEI));
+        CHECK_FALSE(active.has_default_settings_for_paste());
+    }
+    SECTION("A manual filament assignment reserves the empty plate") {
+        active.set_filament_maps({1, 2});
+        CHECK_FALSE(active.has_default_settings_for_paste());
+    }
+    SECTION("A placed wipe tower reserves the empty plate") {
+        active.set_wipe_tower_placed(true);
+        CHECK_FALSE(active.has_default_settings_for_paste());
+    }
 }

@@ -124,6 +124,11 @@ bool paste_spiral_config_compatible(const DynamicPrintConfig& config)
            !config.opt_bool("periodic_modifier");
 }
 
+bool paste_instance_is_printable(const ModelObject& object, const ModelInstance& instance)
+{
+    return object.printable && instance.printable;
+}
+
 struct PasteFootprint
 {
     Polygon hull;
@@ -361,7 +366,7 @@ ModelObject* Selection::Clipboard::add_object()
     return m_model->add_object();
 }
 
-ModelObject* Selection::Clipboard::get_object(unsigned int id)
+const ModelObject* Selection::Clipboard::get_object(unsigned int id) const
 {
     return (id < (unsigned int)m_model->objects.size()) ? m_model->objects[id] : nullptr;
 }
@@ -830,10 +835,11 @@ void Selection::clone(int numbers)
         return;
 
     wxGetApp().plater()->take_snapshot(std::string("Selection-clone"));
-    copy_to_clipboard();
+    Clipboard clipboard;
+    copy_to_clipboard(clipboard);
     for (int i = 0; i < numbers; i++) {
-        m_clipboard.copy_volume_step_up();
-        paste_from_clipboard();
+        clipboard.copy_volume_step_up();
+        paste_from_clipboard(clipboard);
     }
 }
 
@@ -2562,10 +2568,15 @@ void Selection::cut_to_clipboard()
 
 void Selection::copy_to_clipboard()
 {
+    copy_to_clipboard(m_clipboard);
+}
+
+void Selection::copy_to_clipboard(Clipboard& clipboard)
+{
     if (!m_valid)
         return;
 
-    m_clipboard.reset();
+    clipboard.reset();
 
     if (std::any_of(m_list.begin(), m_list.end(), [this](unsigned int index) {
             return index >= m_volumes->size() || (*m_volumes)[index]->is_wipe_tower;
@@ -2594,7 +2605,7 @@ void Selection::copy_to_clipboard()
     {
         ModelObject* src_object = m_model->objects[object.first];
         has_cut_objects = has_cut_objects || has_cut_relationships(*src_object);
-        ModelObject* dst_object = m_clipboard.add_object();
+        ModelObject* dst_object = clipboard.add_object();
         dst_object->name                 = src_object->name;
         dst_object->module_name          = src_object->module_name;
         dst_object->input_file           = src_object->input_file;
@@ -2638,9 +2649,9 @@ void Selection::copy_to_clipboard()
         }
     }
 
-    m_clipboard.set_mode(m_mode);
-    m_clipboard.set_has_only_whole_instances(has_only_whole_instances);
-    m_clipboard.set_has_cut_objects(has_cut_objects);
+    clipboard.set_mode(m_mode);
+    clipboard.set_has_only_whole_instances(has_only_whole_instances);
+    clipboard.set_has_cut_objects(has_cut_objects);
 }
 
 const Model* Selection::copied_object_model(std::string& error) const
@@ -2675,7 +2686,7 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
 }
 
 std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate, std::string& error,
-                                                         PresetBundle& bundle, const Model& existing_model, bool source_position_only) const
+                                                         PresetBundle& bundle, const Model& existing_model, bool source_position_only)
 {
     if (plate == nullptr)
         return std::nullopt;
@@ -2755,17 +2766,18 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
         if (instances.empty())
             return std::nullopt;
 
+        const size_t printable_count = std::count_if(instances.begin(), instances.end(), [object](const ModelInstance* instance) {
+            return paste_instance_is_printable(*object, *instance);
+        });
         std::set<int> additional_filaments;
         PasteSupportFilaments support;
-        if (check_nozzle_reach || spiral_vase || by_object) {
+        if (check_nozzle_reach && printable_count > 0) {
             additional_filaments = paste_additional_filaments(*object, global_features);
             support = paste_support_filaments(*object, print_config, filament_count);
-        }
-        if (check_nozzle_reach && object->printable) {
             refine_support |= !support.explicit_filaments.empty() || support.uses_current_filament;
             refine_roles |= !additional_filaments.empty() || object->is_mm_painted();
         }
-        if (spiral_vase) {
+        if (spiral_vase && printable_count > 0) {
             DynamicPrintConfig effective = spiral_process;
             effective.apply(object->config.get());
             if (!paste_spiral_config_compatible(effective))
@@ -2784,9 +2796,7 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
                 if (!paste_spiral_config_compatible(range_config))
                     return reject_spiral_vase();
             }
-            if (object->printable)
-                printable_instances += std::count_if(instances.begin(), instances.end(),
-                    [](const ModelInstance* instance) { return instance->printable; });
+            printable_instances += printable_count;
             if (printable_instances > 1 && !by_object) {
                 error = _u8L("Select By object print sequence to paste multiple objects on a spiral vase plate.");
                 return std::nullopt;
@@ -2794,6 +2804,7 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
         }
 
         for (const ModelInstance* instance : instances) {
+            const bool printable = paste_instance_is_printable(*object, *instance);
             const size_t first_footprint = footprints.size();
             double instance_max_z = -std::numeric_limits<double>::infinity();
             for (const ModelVolume* volume : object->volumes) {
@@ -2817,7 +2828,7 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
                 if (!hull.is_valid())
                     continue;
                 instance_max_z = std::max(instance_max_z, box.max.z());
-                if (check_nozzle_reach && object->printable && instance->printable) {
+                if (check_nozzle_reach && printable) {
                     const auto filaments = footprint_filaments(*volume, additional_filaments, support);
                     refine_roles |= filaments.size() > 1;
                     for (const int filament : filaments)
@@ -2830,7 +2841,7 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
             Points points;
             for (size_t index = first_footprint; index < footprints.size(); ++index)
                 append(points, footprints[index].hull.points);
-            if (by_object && object->printable && instance->printable)
+            if (by_object && printable)
                 sequential_hulls.push_back(instance_hulls.size());
             instance_hulls.push_back(Geometry::convex_hull(std::move(points)));
         }
@@ -2885,18 +2896,18 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
             for (const ModelObject* object : existing_objects) {
                 std::vector<const ModelInstance*> instances;
                 for (const ModelInstance* instance : object->instances)
-                    if (instance->printable && plate->contains(object->instance_convex_hull_bounding_box(instance)))
+                    if (paste_instance_is_printable(*object, *instance) && plate->contains(object->instance_convex_hull_bounding_box(instance)))
                         instances.push_back(instance);
-                if (object->printable && !instances.empty())
+                if (!instances.empty())
                     add_paste_print_object(*preview, *object, instances, Vec2d::Zero());
             }
             fixed_count = preview->objects.size();
             for (const auto& [object, instances] : objects) {
                 std::vector<const ModelInstance*> printable;
                 for (const auto* instance : instances)
-                    if (instance->printable)
+                    if (paste_instance_is_printable(*object, *instance))
                         printable.push_back(instance);
-                if (object->printable && !printable.empty())
+                if (!printable.empty())
                     add_paste_print_object(*preview, *object, printable, Vec2d::Zero());
             }
         }
@@ -2945,7 +2956,7 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
                     }
                 }
             }
-            if (object->printable && instance->printable && !sequential_hulls.empty() && plate->contains(box)) {
+            if (paste_instance_is_printable(*object, *instance) && !sequential_hulls.empty() && plate->contains(box)) {
                 const Polygon hull = object->convex_hull_2d(instance->get_matrix());
                 if (hull.is_valid())
                     append(sequential_occupied, offset(hull, sequential_offset, ClipperLib::jtRound, scaled(0.1)));
@@ -3167,11 +3178,9 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
         FilamentFootprints fixed_by_filament;
 
         for (const ModelObject* object : existing_objects) {
-            if (!object->printable)
-                continue;
             std::vector<const ModelInstance*> on_plate;
             for (const ModelInstance* instance : object->instances)
-                if (instance->printable && plate->contains(object->instance_convex_hull_bounding_box(instance)))
+                if (paste_instance_is_printable(*object, *instance) && plate->contains(object->instance_convex_hull_bounding_box(instance)))
                     on_plate.push_back(instance);
             if (on_plate.empty())
                 continue;
@@ -3346,7 +3355,8 @@ std::optional<std::vector<Selection::PastePlate>> Selection::object_model_paste_
     };
     std::vector<PastePlate> destination;
     destination.reserve(groups.size());
-    if (active && active->empty() && !active->is_locked() && !active->is_slice_result_valid() && active->get_plate_name().empty()) {
+    if (active && active->empty() && !active->is_locked() && !active->is_slice_result_valid() &&
+        active->get_plate_name().empty() && active->has_default_settings_for_paste()) {
         const auto custom_gcode = existing_model.plates_custom_gcodes.find(active->get_index());
         if (custom_gcode == existing_model.plates_custom_gcodes.end() || custom_gcode->second.gcodes.empty())
             if (const auto placement = fits_at_source_position(groups.front(), active, false))
@@ -3508,22 +3518,27 @@ void Selection::paste_object_model(const Model& model, const PastePlacement& pla
 
 void Selection::paste_from_clipboard()
 {
-    if (!m_valid || m_clipboard.is_empty())
+    paste_from_clipboard(m_clipboard);
+}
+
+void Selection::paste_from_clipboard(const Clipboard& clipboard)
+{
+    if (!m_valid || clipboard.is_empty())
         return;
 
-    switch (m_clipboard.get_mode())
+    switch (clipboard.get_mode())
     {
     case Volume:
     {
         if (is_from_single_instance())
-            paste_volumes_from_clipboard();
+            paste_volumes_from_clipboard(clipboard);
 
         break;
     }
     case Instance:
     {
         if (m_mode == Instance)
-            paste_objects_from_clipboard();
+            paste_objects_from_clipboard(clipboard);
 
         break;
     }
@@ -4527,7 +4542,7 @@ bool Selection::is_from_fully_selected_instance(unsigned int volume_idx) const
     return count == (unsigned int)m_model->objects[object_idx]->volumes.size();
 }
 
-void Selection::paste_volumes_from_clipboard()
+void Selection::paste_volumes_from_clipboard(const Clipboard& clipboard)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
@@ -4543,7 +4558,7 @@ void Selection::paste_volumes_from_clipboard()
     if ((dst_inst_idx < 0) || ((int)dst_object->instances.size() <= dst_inst_idx))
         return;
 
-    ModelObject* src_object = m_clipboard.get_object(0);
+    const ModelObject* src_object = clipboard.get_object(0);
     if (src_object != nullptr)
     {
         ModelInstance* dst_instance = dst_object->instances[dst_inst_idx];
@@ -4574,7 +4589,7 @@ void Selection::paste_volumes_from_clipboard()
             dst_volume->ensure_part_guid(true);
             if (from_same_object)
             {
-                int step = m_clipboard.copy_volume_step();
+                int step = clipboard.copy_volume_step();
                 if (step > 0) {
                     double offset = sel_bb.size().x() * step;
                     const Vec3d displacement = dst_matrix.inverse() * Vec3d(offset, -0.5 * offset, 0.0);
@@ -4617,7 +4632,7 @@ void Selection::paste_volumes_from_clipboard()
 #endif /* _DEBUG */
 }
 
-void Selection::paste_objects_from_clipboard()
+void Selection::paste_objects_from_clipboard(const Clipboard& clipboard)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
@@ -4625,7 +4640,7 @@ void Selection::paste_objects_from_clipboard()
 
     const size_t filaments_count = destination_filament_count(*wxGetApp().preset_bundle);
     std::vector<size_t> object_idxs;
-    const ModelObjectPtrs& src_objects = m_clipboard.get_objects();
+    const ModelObjectPtrs& src_objects = clipboard.get_objects();
     PartPlate *            plate       = wxGetApp().plater()->get_partplate_list().get_curr_plate();
 
     //BBS: if multiple objects are selected, move them as a whole after copy

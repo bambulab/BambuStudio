@@ -638,6 +638,7 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
     physical_printers   = rhs.physical_printers;
 
     filament_presets    = rhs.filament_presets;
+    m_filament_slot_ids = rhs.filament_slot_ids();
     project_config      = rhs.project_config;
     vendors             = rhs.vendors;
     obsolete_presets    = rhs.obsolete_presets;
@@ -2400,6 +2401,9 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
         this->filament_presets.emplace_back(remove_ini_suffix(config.get("presets", name)));
     }
 
+    m_filament_slot_ids.clear();
+    resize_filament_slot_ids(filament_presets.size());
+
     // Load data from AppConfig to ProjectConfig when Studio is initialized.
     std::vector<std::string> filament_colors;
     if (config.has("presets", "filament_colors")) {
@@ -2695,11 +2699,32 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
     update_multi_material_filament_presets();
 }
 
+std::vector<size_t> PresetBundle::filament_slot_ids() const
+{
+    auto ids = m_filament_slot_ids;
+    // Legacy callers can initialize filament_presets directly. Their original slots have
+    // deterministic IDs, including in staged copies made before the first structural edit.
+    for (size_t i = ids.size(); i < filament_presets.size(); ++i)
+        ids.push_back(i + 1);
+    ids.resize(filament_presets.size());
+    return ids;
+}
+
+void PresetBundle::resize_filament_slot_ids(size_t count)
+{
+    static std::atomic<size_t> next_id { size_t(1) << (sizeof(size_t) * 8 - 1) };
+    while (m_filament_slot_ids.size() < count)
+        m_filament_slot_ids.push_back(next_id.fetch_add(1, std::memory_order_relaxed));
+    m_filament_slot_ids.resize(count);
+}
+
 void PresetBundle::resize_filament_slots(unsigned int n, const std::string &new_color, bool inherit_nozzle_selection)
 {
     if (n > (unsigned int)(EnforcerBlockerType::ExtruderMax))
         n = (unsigned int)(EnforcerBlockerType::ExtruderMax);
     unsigned old_filament_count = this->filament_presets.size();
+    m_filament_slot_ids = filament_slot_ids();
+    resize_filament_slot_ids(n);
     // New slots copy the last physical slot. Mixed slots sit after the physical ones, so back()
     // would copy a mixed slot instead of the filament the user sees last in the list.
     // Read before the resizes below: they grow filament_is_mixed.
@@ -2784,12 +2809,18 @@ void PresetBundle::insert_project_filament_slots(size_t index, size_t count)
     const size_t total = original_count + count;
     resize_filament_slots(static_cast<unsigned int>(total), {}, false);
     update_multi_material_filament_presets();
-    if (index == original_count)
-        return;
+    move_appended_filament_slots(index, original_count);
+}
 
+void PresetBundle::move_appended_filament_slots(size_t index, size_t original_count)
+{
+    const size_t total = filament_presets.size();
+    if (index >= original_count || original_count >= total)
+        return;
     const auto insert = [index, original_count](auto &values) {
         std::rotate(values.begin() + index, values.begin() + original_count, values.end());
     };
+    insert(m_filament_slot_ids);
     insert(filament_presets);
     insert(ams_multi_color_filment);
     for (const char *key : {"filament_colour", "filament_multi_colour", "filament_colour_type", "filament_diameter_map",
@@ -2820,6 +2851,8 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
 {
     unsigned old_filament_count = this->filament_presets.size();
     assert(to_del_flament_id < old_filament_count);
+    m_filament_slot_ids = filament_slot_ids();
+    m_filament_slot_ids.erase(m_filament_slot_ids.begin() + to_del_flament_id);
     filament_presets.erase(filament_presets.begin() + to_del_flament_id);
 
     // update edited_preset
@@ -2865,6 +2898,12 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
     erase_or_resize(filament_multi_color->values);
     erase_or_resize(filament_color_type->values);
     erase_or_resize(selected_nozzle_diameters->values);
+    for (const char* key : {"filament_nozzle_map", "filament_volume_map"})
+        if (auto* values = project_config.option<ConfigOptionInts>(key); values && to_del_flament_id < values->size())
+            values->values.erase(values->values.begin() + to_del_flament_id);
+    if (auto* purge = project_config.option<ConfigOptionFloats>("flush_volumes_vector");
+        purge && 2 * (to_del_flament_id + 1) <= purge->size())
+        purge->values.erase(purge->values.begin() + 2 * to_del_flament_id, purge->values.begin() + 2 * (to_del_flament_id + 1));
     erase_or_resize(ams_multi_color_filment);
 
     {
@@ -3197,7 +3236,9 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
 
     // Snapshot and temporarily strip mixed filament slots so AMS sync
     // operates on physical filaments only, preserving "physical-first" ordering.
+    m_filament_slot_ids = filament_slot_ids();
     struct MixedSlotSnapshot {
+        size_t slot_id;
         std::string preset;
         std::string color;
         std::string color_type;
@@ -3221,6 +3262,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             if (!is_mixed_opt->values[i])
                 continue;
             MixedSlotSnapshot snap;
+            snap.slot_id = m_filament_slot_ids[i];
             snap.preset     = this->filament_presets[i];
             snap.color      = (i < filament_color->values.size())      ? filament_color->values[i]      : "";
             snap.color_type = (i < filament_color_type->values.size()) ? filament_color_type->values[i] : "";
@@ -3236,6 +3278,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             BOOST_LOG_TRIVIAL(info) << "stripping " << mixed_snapshots.size() << " mixed filament slot(s) before AMS sync";
             size_t phys_count = this->filament_presets.size() - mixed_snapshots.size();
             this->filament_presets.resize(phys_count);
+            m_filament_slot_ids.resize(phys_count);
             filament_color->values.resize(phys_count);
             filament_color_type->values.resize(phys_count);
             filament_map->values.resize(phys_count, 1);
@@ -3400,6 +3443,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         this->filament_presets = exist_filament_presets;
         filament_map->values.resize(exist_filament_presets.size(), 1);
     } else { // overwrite;
+        m_filament_slot_ids.clear();
         filament_color->values = ams_filament_colors;
         filament_color_type->values = ams_filament_color_types;
         this->filament_presets = ams_filament_presets;
@@ -3483,6 +3527,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
     // sizes filament_diameter_map by filament_is_mixed / filament_mixed_components, so a dropped slot left
     // in them comes back as an empty filament_diameter_map entry.
     const size_t new_phys_count = this->filament_presets.size();
+    resize_filament_slot_ids(new_phys_count);
     BOOST_LOG_TRIVIAL(info) << "AMS sync: resize mixed filament arrays to " << new_phys_count << " physical slot(s)";
     if (is_mixed_opt)         is_mixed_opt->values.resize(new_phys_count, (unsigned char)false);
     if (mixed_comp_opt)       mixed_comp_opt->values.resize(new_phys_count);
@@ -3497,6 +3542,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         BOOST_LOG_TRIVIAL(info) << "re-appending " << mixed_snapshots.size() << " mixed filament slot(s) after AMS sync";
         for (auto& snap : mixed_snapshots) {
             this->filament_presets.push_back(snap.preset);
+            m_filament_slot_ids.push_back(snap.slot_id);
             filament_color->values.push_back(snap.color);
             filament_color_type->values.push_back(snap.color_type);
             ams_multi_color_filment.push_back({snap.color});
@@ -6028,6 +6074,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                 this->project_config.set_key_value(key, optdef->create_default_option());
             }
         }
+
+        m_filament_slot_ids.clear();
+        resize_filament_slot_ids(filament_presets.size());
 
         // 4) Load the project config values (the per extruder wipe matrix etc).
         this->project_config.apply_only(config, s_project_options);

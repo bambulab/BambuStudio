@@ -219,7 +219,7 @@ public:
         bool is_sla_compliant() const;
 
         ModelObject* add_object();
-        ModelObject* get_object(unsigned int id);
+        const ModelObject* get_object(unsigned int id) const;
         const ModelObjectPtrs& get_objects() const;
         const Model* whole_instance_model() const { return m_has_only_whole_instances ? m_model.get() : nullptr; }
         void set_has_only_whole_instances(bool value) { m_has_only_whole_instances = value; }
@@ -501,6 +501,9 @@ public:
     };
     std::optional<PastePlacement> object_model_paste_shift(const Model& model, std::string& error, PresetBundle* staged_bundle = nullptr,
                                                  const Model* staged_existing_model = nullptr) const;
+    using PasteObjects = std::vector<std::pair<const ModelObject*, std::vector<const ModelInstance*>>>;
+    static std::optional<PastePlacement> object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate,
+                std::string& error, PresetBundle& bundle, const Model& existing_model, bool source_position_only = false);
     std::optional<std::vector<PastePlate>> object_model_paste_plates(const Model& model, const StudioObjectClipboard::PlateLayout& layout,
                                                              std::string& error, PresetBundle* staged_bundle = nullptr,
                                                              const Model* staged_existing_model = nullptr) const;
@@ -526,9 +529,6 @@ public:
     std::vector<unsigned int> get_unselected_volume_idxs_from(const std::vector<unsigned int>& volume_idxs) const;
 
 private:
-    using PasteObjects = std::vector<std::pair<const ModelObject*, std::vector<const ModelInstance*>>>;
-    std::optional<PastePlacement> object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate, std::string& error,
-                                                 PresetBundle& bundle, const Model& existing_model, bool source_position_only = false) const;
     void paste_object_model(const Model& model, const PastePlacement& placement, const StudioObjectClipboard::PlateLayout* layout,
                             const std::vector<PastePlate>& destination_plates);
     void update_valid();
@@ -575,8 +575,10 @@ private:
     void ensure_not_below_bed();
     bool is_from_fully_selected_instance(unsigned int volume_idx) const;
 
-    void paste_volumes_from_clipboard();
-    void paste_objects_from_clipboard();
+    void copy_to_clipboard(Clipboard& clipboard);
+    void paste_from_clipboard(const Clipboard& clipboard);
+    void paste_volumes_from_clipboard(const Clipboard& clipboard);
+    void paste_objects_from_clipboard(const Clipboard& clipboard);
 
     void transform_instance_relative(
         GLVolume &volume, const VolumeCache &volume_data, TransformationType transformation_type, const Transform3d &transform, const Vec3d &world_pivot);

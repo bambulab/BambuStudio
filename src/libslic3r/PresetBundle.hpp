@@ -277,6 +277,11 @@ public:
     // Reserve project slots without validating or changing existing preset/nozzle selections.
     // Physical slots are inserted before the mixed tail; mixed slots are appended.
     void            insert_project_filament_slots(size_t index, size_t count);
+    // Move appended slots into their physical-first position, including both axes of every purge plane.
+    void            move_appended_filament_slots(size_t index, size_t original_count);
+    // Session-local slot identities follow edits to presets, colors and mappings.
+    std::vector<size_t> filament_slot_ids() const;
+    void restore_filament_slot_ids(std::vector<size_t> ids) { m_filament_slot_ids = std::move(ids); }
     void         update_num_filaments(unsigned int to_del_flament_id);
 
     bool is_mixed_filament(size_t idx) const;
@@ -588,6 +593,8 @@ public:
 	static const char *BBL_DEFAULT_PRINTER_VARIANT;
 	static const char *BBL_DEFAULT_FILAMENT;
 private:
+    std::vector<size_t> m_filament_slot_ids;
+    void resize_filament_slot_ids(size_t count);
     void resize_filament_slots(unsigned int n, const std::string &new_color, bool inherit_nozzle_selection);
     //std::pair<PresetsConfigSubstitutions, std::string> load_system_presets(ForwardCompatibilitySubstitutionRule compatibility_rule);
     //BBS: add json related logic

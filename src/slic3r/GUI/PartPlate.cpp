@@ -4450,14 +4450,40 @@ void PartPlate::clear_filament_map_mode()
         m_config.erase("filament_map_mode");
 }
 
+static constexpr std::pair<const char*, int> plate_filament_map_defaults[] = {
+    {"filament_map", 1},
+    {"filament_nozzle_map", 0},
+    {"filament_volume_map", static_cast<int>(NozzleVolumeType::nvtStandard)}
+};
+
+static FilamentMapMode default_plate_filament_map_mode(const ConfigBase* printer_config)
+{
+    // Single-extruder multi-nozzle printers default to nozzle matching.
+    return printer_config && is_single_ext_multi_nozzle(*printer_config) ? fmmAutoForMatch : fmmAutoForFlush;
+}
+
 void PartPlate::reset_default_filament_map_mode(const ConfigBase* printer_config)
 {
-    // 单挤出机多喷嘴机型默认使用便捷分组模式，其余机型默认使用省料模式
-    const FilamentMapMode default_mode =
-        (printer_config && is_single_ext_multi_nozzle(*printer_config))
-            ? FilamentMapMode::fmmAutoForMatch
-            : FilamentMapMode::fmmAutoForFlush;
-    m_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = default_mode;
+    m_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value =
+        default_plate_filament_map_mode(printer_config);
+}
+
+bool PartPlate::has_default_settings_for_paste() const
+{
+    if (m_wipe_tower_placed)
+        return false;
+
+    const PresetBundle* bundle = m_plater ? wxGetApp().preset_bundle : nullptr;
+    const ConfigBase* printer_config = bundle ? &bundle->printers.get_edited_preset().config : nullptr;
+    DynamicPrintConfig defaults;
+    defaults.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value =
+        default_plate_filament_map_mode(printer_config);
+
+    DynamicPrintConfig settings = m_config;
+    for (const auto& map : plate_filament_map_defaults)
+        if (const auto* option = settings.option<ConfigOptionInts>(map.first); option && option->values.empty())
+            settings.erase(map.first);
+    return settings == defaults;
 }
 
 void PartPlate::on_extruder_count_changed(int extruder_count)
@@ -4477,61 +4503,84 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
 
 void PartPlate::set_filament_count(int filament_count)
 {
-    if (m_config.has("filament_map")) {
-        std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
-        filament_maps.resize(filament_count, 1);
+    // Missing and empty maps both inherit the project assignment.
+    for (const auto& [key, default_value] : plate_filament_map_defaults)
+        if (auto* option = m_config.option<ConfigOptionInts>(key); option && !option->values.empty())
+            option->values.resize(filament_count, default_value);
+}
+
+void PartPlate::remap_filament_slots(const std::vector<int>& old_to_new, const DynamicPrintConfig& project, size_t new_count)
+{
+    for (const auto& [key, default_value] : plate_filament_map_defaults) {
+        auto* option = m_config.option<ConfigOptionInts>(key);
+        if (!option || option->values.empty())
+            continue;
+
+        std::vector<int> entries;
+        if (const auto* inherited = project.option<ConfigOptionInts>(key))
+            entries = inherited->values;
+        entries.resize(new_count, default_value);
+        for (size_t slot = 0; slot < std::min(option->values.size(), old_to_new.size()); ++slot) {
+            const int new_id = old_to_new[slot];
+            if (new_id > 0 && size_t(new_id) <= new_count)
+                entries[new_id - 1] = option->values[slot];
+        }
+        option->values = std::move(entries);
     }
 
-	if(m_config.has("filament_nozzle_map")){
-		std::vector<int>& filament_nozzle_map = m_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
-		filament_nozzle_map.resize(filament_count, 0);
-	}
-	if (m_config.has("filament_volume_map")) {
-		std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
-		filament_volume_map.resize(filament_count, static_cast<int>(NozzleVolumeType::nvtStandard));
-	}
-
+    const auto remap_order = [&](std::vector<int>& order) {
+        std::vector<int> remapped;
+        remapped.reserve(new_count);
+        std::vector<bool> placed(new_count, false);
+        for (int old_id : order) {
+            if (old_id <= 0 || size_t(old_id) > old_to_new.size())
+                continue;
+            const int new_id = old_to_new[old_id - 1];
+            if (new_id > 0 && size_t(new_id) <= new_count && !placed[new_id - 1]) {
+                remapped.push_back(new_id);
+                placed[new_id - 1] = true;
+            }
+        }
+        for (size_t slot = 0; slot < new_count; ++slot)
+            if (!placed[slot])
+                remapped.push_back(int(slot + 1));
+        order = std::move(remapped);
+    };
+    if (auto* first = m_config.option<ConfigOptionInts>("first_layer_print_sequence");
+        first && !first->values.empty() && first->values.front() > 0)
+        remap_order(first->values);
+    auto later_layers = get_other_layers_print_sequence();
+    if (!later_layers.empty()) {
+        for (auto& layer : later_layers)
+            remap_order(layer.second);
+        set_other_layers_print_sequence(later_layers);
+    }
 }
 
 void PartPlate::on_filament_added()
 {
-    if (m_config.has("filament_map")) {
-        std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
-        filament_maps.push_back(1);
-    }
+    if (auto* option = m_config.option<ConfigOptionInts>("filament_map"); option && !option->values.empty())
+        option->values.push_back(1);
 
-	if(m_config.has("filament_nozzle_map")){
-		std::vector<int>& filament_nozzle_map = m_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
-		filament_nozzle_map.push_back(0);
-	}
+    if (auto* option = m_config.option<ConfigOptionInts>("filament_nozzle_map"); option && !option->values.empty())
+        option->values.push_back(0);
 
-	if(m_config.has("filament_volume_map")){
-		std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
-		int volume_type = 0;
-		auto nozzle_volumes = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (auto* option = m_config.option<ConfigOptionInts>("filament_volume_map"); option && !option->values.empty()) {
+        int volume_type = 0;
+        auto nozzle_volumes = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
         if (nozzle_volumes && !nozzle_volumes->values.empty())
-			volume_type = nozzle_volumes->values[0];
+            volume_type = nozzle_volumes->values[0];
 
-		filament_volume_map.push_back(volume_type);
-	}
+        option->values.push_back(volume_type);
+    }
 }
 
 void PartPlate::on_filament_deleted(int filament_count, int filament_id)
 {
-    if (m_config.has("filament_map")) {
-        std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
-        filament_maps.erase(filament_maps.begin() + filament_id);
-    }
-
-	if(m_config.has("filament_nozzle_map")){
-		std::vector<int>& filament_nozzle_map = m_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
-		filament_nozzle_map.erase(filament_nozzle_map.begin() + filament_id);
-	}
-
-	if(m_config.has("filament_volume_map")){
-		std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
-		filament_volume_map.erase(filament_volume_map.begin() + filament_id);
-	}
+    for (const auto& map : plate_filament_map_defaults)
+        if (auto* option = m_config.option<ConfigOptionInts>(map.first);
+            option && filament_id >= 0 && size_t(filament_id) < option->values.size())
+            option->values.erase(option->values.begin() + filament_id);
 
     update_first_layer_print_sequence_when_delete_filament(filament_id);
 }

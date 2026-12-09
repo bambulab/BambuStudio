@@ -125,3 +125,122 @@ TEST_CASE("Clipboard history owns its newly embedded filament while the paste us
         CHECK(saved_project_filaments(live) == std::vector<std::string>{name});
     }
 }
+
+
+TEST_CASE("Clipboard undo preserves independent physical slots and mixed references through redo", "[object_clipboard][undo]")
+{
+    PresetBundle live;
+    set_original_palette(live); // A, mix
+    PresetBundle staged(live);
+    staged.insert_project_filament_slots(1, 1); // A, B, mix
+    staged.project_config.option<ConfigOptionStrings>("filament_colour")->values[1] = "#BBBBBB";
+    ClipboardPaletteChange paste(live, staged);
+    DynamicPrintConfig cache;
+    Model model;
+    paste.apply(live, cache, true);
+
+    // The sidebar appends via set_num_filaments and moves new physical slots ahead of the mixed tail.
+    live.set_num_filaments(4, "#CCCCCC");
+    live.move_appended_filament_slots(2, 3); // A, B, C, mix
+    live.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[3] = "2,3";
+    live.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values = {1, 2, 3, 4, 5, 6, 7, 8};
+    const std::vector<double> purge = {0, 12, 13, 14, 21, 0, 23, 24, 31, 32, 0, 34, 41, 42, 43, 0};
+    live.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = purge;
+    auto& process = live.prints.get_edited_preset().config;
+    process.set_key_value("support_filament", new ConfigOptionInt(3));
+    process.set_key_value("wall_filament", new ConfigOptionInt(2));
+    model.plates_custom_gcodes[0].gcodes = {{1., CustomGCode::ToolChange, 2, {}, {}},
+                                           {2., CustomGCode::ToolChange, 3, {}, {}},
+                                           {3., CustomGCode::ToolChange, 4, {}, {}}};
+    const auto ids = live.filament_slot_ids();
+    const auto events = model.plates_custom_gcodes;
+
+    paste.replay(live, cache, model.plates_custom_gcodes, false);
+    CHECK(live.filament_slot_ids() == std::vector<size_t>{ids[0], ids[2], ids[3]});
+    CHECK(live.project_config.option<ConfigOptionStrings>("filament_colour")->values ==
+          std::vector<std::string>{"#111111", "#CCCCCC", "#222222"});
+    CHECK(live.project_config.opt_string("filament_mixed_components", 2u) == "0,2");
+    CHECK(live.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values == std::vector<double>{1, 2, 5, 6, 7, 8});
+    CHECK(live.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values ==
+          std::vector<double>{0, 13, 14, 31, 0, 34, 41, 43, 0});
+    REQUIRE(model.plates_custom_gcodes[0].gcodes.size() == 2);
+    CHECK(model.plates_custom_gcodes[0].gcodes[0].extruder == 2);
+    CHECK(model.plates_custom_gcodes[0].gcodes[1].extruder == 3);
+    CHECK(process.opt_int("support_filament") == 2);
+    CHECK(cache.opt_int("support_filament") == 2);
+    CHECK(process.opt_int("wall_filament") == 0);
+
+    paste.replay(live, cache, model.plates_custom_gcodes, true);
+    CHECK(live.filament_slot_ids() == ids);
+    CHECK(live.project_config.opt_string("filament_mixed_components", 3u) == "2,3");
+    CHECK(live.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values == purge);
+    CHECK(model.plates_custom_gcodes == events);
+    CHECK(process.opt_int("support_filament") == 3);
+    CHECK(process.opt_int("wall_filament") == 2);
+}
+
+TEST_CASE("Clipboard history preserves independent deletion and equal-count replacement", "[object_clipboard][undo]")
+{
+    PresetBundle live;
+    live.filament_presets = {live.filaments.default_preset().name};
+    live.set_num_filaments(2, "#AAAAAA");
+    PresetBundle staged(live);
+    staged.insert_project_filament_slots(2, 1);
+    ClipboardPaletteChange paste(live, staged);
+    DynamicPrintConfig cache;
+    Model model;
+    paste.apply(live, cache, true);
+    const auto pasted = live.filament_slot_ids();
+
+    SECTION("A deleted original slot stays deleted across undo and redo") {
+        live.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values = {1, 2, 3, 4, 5, 6};
+        live.project_config.option<ConfigOptionInts>("filament_nozzle_map")->values = {0, 1, 2};
+        live.update_num_filaments(0);
+        paste.replay(live, cache, model.plates_custom_gcodes, false);
+        CHECK(live.filament_slot_ids() == std::vector<size_t>{pasted[1]});
+        CHECK(live.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values == std::vector<double>{3, 4});
+        CHECK(live.project_config.option<ConfigOptionInts>("filament_nozzle_map")->values == std::vector<int>{1});
+        paste.replay(live, cache, model.plates_custom_gcodes, true);
+        CHECK(live.filament_slot_ids() == std::vector<size_t>{pasted[1], pasted[2]});
+    }
+    SECTION("A deleted pasted slot replaced by an identical-looking slot stays deleted") {
+        live.update_num_filaments(2);
+        live.set_num_filaments(3);
+        const auto replacement = live.filament_slot_ids();
+        REQUIRE(replacement != pasted);
+        model.plates_custom_gcodes[0].gcodes = {{1., CustomGCode::ToolChange, 3, {}, {}}};
+        const auto events = model.plates_custom_gcodes;
+        paste.replay(live, cache, model.plates_custom_gcodes, false);
+        CHECK(live.filament_slot_ids() == replacement);
+        CHECK(model.plates_custom_gcodes == events);
+        paste.replay(live, cache, model.plates_custom_gcodes, true);
+        CHECK(live.filament_slot_ids() == replacement);
+        CHECK(model.plates_custom_gcodes == events);
+    }
+    SECTION("Redo keeps an independent addition made while the paste was undone") {
+        paste.replay(live, cache, model.plates_custom_gcodes, false);
+        live.set_num_filaments(3, "#CCCCCC");
+        const auto independent = live.filament_slot_ids().back();
+        model.plates_custom_gcodes[0].gcodes = {{2., CustomGCode::ToolChange, 3, {}, {}}};
+        paste.replay(live, cache, model.plates_custom_gcodes, true);
+        CHECK(live.filament_slot_ids() == std::vector<size_t>{pasted[0], pasted[1], pasted[2], independent});
+        CHECK(live.project_config.opt_string("filament_colour", 3u) == "#CCCCCC");
+        CHECK(model.plates_custom_gcodes[0].gcodes[0].extruder == 4);
+    }
+}
+
+TEST_CASE("Clipboard snapshot rebinds restored object, volume and layer assignments to surviving slots", "[object_clipboard][undo]")
+{
+    Model model;
+    auto* object = model.add_object();
+    auto* volume = object->add_volume(TriangleMesh(its_make_cube(5, 5, 5)));
+    object->config.set_key_value("extruder", new ConfigOptionInt(3));
+    volume->config.set_key_value("extruder", new ConfigOptionInt(2));
+    object->layer_config_ranges[{1., 2.}].set_key_value("wall_filament", new ConfigOptionInt(1));
+    const auto map = ClipboardPaletteChange::mapping({101, 102, 103}, {103, 104, 101});
+    REQUIRE(map == std::vector<int>{3, 0, 1});
+    GUI::StudioObjectClipboard::remap_snapshot_filaments(model, map, 3);
+    CHECK(object->config.opt_int("extruder") == 1);
+    CHECK_FALSE(volume->config.has("extruder"));
+    CHECK(object->layer_config_ranges.begin()->second.opt_int("wall_filament") == 3);
+}

@@ -7301,46 +7301,7 @@ size_t Sidebar::add_custom_filaments(const std::vector<std::pair<wxColour, std::
 
     // Maintain physical-first ordering: rotate the new slots from the end to insert_pos.
     if (insert_pos < total) {
-        auto& presets = wxGetApp().preset_bundle->filament_presets;
-        std::rotate(presets.begin() + insert_pos, presets.begin() + total, presets.end());
-
-        auto& project_config = wxGetApp().preset_bundle->project_config;
-        auto& ams_mc = wxGetApp().preset_bundle->ams_multi_color_filment;
-
-        auto rotate_strings = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionStrings>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-        auto rotate_ints = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionInts>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-        auto rotate_bools = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionBools>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-
-        rotate_strings("filament_colour");
-        rotate_strings("filament_multi_colour");
-        rotate_strings("filament_colour_type");
-        rotate_strings("filament_diameter_map");
-        rotate_ints("filament_map");
-        rotate_ints("filament_nozzle_map");
-        rotate_ints("filament_volume_map");
-        rotate_bools("filament_is_mixed");
-        rotate_strings("filament_mixed_components");
-        rotate_strings("filament_mixed_sublayer_ratios");
-        rotate_bools("filament_mixed_gradient");
-        rotate_strings("filament_mixed_gradient_range");
-        rotate_strings("filament_mixed_gradient_curve");
-        rotate_bools("filament_mixed_gradient_per_part");
-
-        if (ams_mc.size() > total)
-            std::rotate(ams_mc.begin() + insert_pos, ams_mc.begin() + total, ams_mc.end());
-
+        wxGetApp().preset_bundle->move_appended_filament_slots(insert_pos, total);
         wxGetApp().plater()->remap_mixed_filament_ids(insert_pos, insert_pos + k);
     }
 
@@ -24099,6 +24060,8 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
     if (m_single && !m_single->check(snapshot_modifies_project(snapshot_type) && (snapshot_name.empty() || snapshot_name.back() != '!')))
         return;
     UndoRedo::SnapshotData snapshot_data;
+    if (&this->undo_redo_stack() == &m_undo_redo_stack_main)
+        snapshot_data.filament_slot_ids = wxGetApp().preset_bundle->filament_slot_ids();
     snapshot_data.snapshot_type      = snapshot_type;
     snapshot_data.printer_technology = this->printer_technology;
     if (this->view3D->is_layers_editing_enabled())
@@ -24250,6 +24213,28 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
     // Make sure that no updating function calls take_snapshot until we are done.
     SuppressSnapshots snapshot_supressor(q);
 
+    const size_t previous_time = this->undo_redo_stack().active_snapshot_time();
+    const size_t target_time = it_snapshot->timestamp;
+    auto first_change = m_clipboard_palette_changes.upper_bound(std::min(previous_time, target_time));
+    auto end_change = m_clipboard_palette_changes.upper_bound(std::max(previous_time, target_time));
+    const bool main_stack = &this->undo_redo_stack() == &m_undo_redo_stack_main;
+    auto& bundle = *wxGetApp().preset_bundle;
+    auto final_layout = ClipboardPaletteChange::layout(bundle);
+    if (main_stack && first_change != end_change) {
+        if (target_time < previous_time) {
+            for (auto it = end_change; it != first_change;) {
+                --it;
+                final_layout = it->second.replay_layout(std::move(final_layout), false);
+            }
+        } else {
+            for (auto it = first_change; it != end_change; ++it)
+                final_layout = it->second.replay_layout(std::move(final_layout), true);
+        }
+        if (!ClipboardPaletteChange::fits(final_layout)) {
+            show_error(q, _L("The pasted filaments no longer fit in the project palette. Remove a filament before retrying."));
+            return;
+        }
+    }
     bool 				temp_snapshot_was_taken 	= this->undo_redo_stack().temp_snapshot_active();
     PrinterTechnology 	new_printer_technology 		= it_snapshot->snapshot_data.printer_technology;
     bool 				printer_technology_changed 	= this->printer_technology != new_printer_technology;
@@ -24281,6 +24266,8 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
     unsigned int new_flags = it_snapshot->snapshot_data.flags;
     UndoRedo::SnapshotData top_snapshot_data;
     top_snapshot_data.printer_technology = this->printer_technology;
+    if (main_stack)
+        top_snapshot_data.filament_slot_ids = bundle.filament_slot_ids();
     if (this->view3D->is_layers_editing_enabled())
         top_snapshot_data.flags |= UndoRedo::SnapshotData::VARIABLE_LAYER_EDITING_ACTIVE;
     if (this->sidebar->obj_list()->is_selected(itSettings)) {
@@ -24307,7 +24294,6 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
 
     // Make a copy of the snapshot, undo/redo could invalidate the iterator
     const UndoRedo::Snapshot snapshot_copy = *it_snapshot;
-    const size_t previous_time = this->undo_redo_stack().active_snapshot_time();
     // Do the jump in time.
     if (it_snapshot->timestamp < previous_time ?
         this->undo_redo_stack().undo(model, get_current_canvas3D()->get_canvas_type() == GLCanvas3D::CanvasAssembleView ? assemble_view->get_canvas3d()->get_selection() : this->view3D->get_canvas3d()->get_selection(), get_current_canvas3D()->get_canvas_type() == GLCanvas3D::CanvasAssembleView ? assemble_view->get_canvas3d()->get_gizmos_manager() : this->view3D->get_canvas3d()->get_gizmos_manager(), this->partplate_list, top_snapshot_data, it_snapshot->timestamp) :
@@ -24330,11 +24316,9 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
         }
         bool palette_changed = false;
         bool refresh_process_tab = false;
-        if (&this->undo_redo_stack() == &m_undo_redo_stack_main) {
-            auto& bundle = *wxGetApp().preset_bundle;
-            const size_t target_time = snapshot_copy.timestamp;
-            auto first = m_clipboard_palette_changes.upper_bound(std::min(previous_time, target_time));
-            auto end = m_clipboard_palette_changes.upper_bound(std::max(previous_time, target_time));
+        if (main_stack) {
+            auto first = first_change;
+            auto end = end_change;
             palette_changed = first != end;
             if (target_time < previous_time) {
                 while (end != first) {
@@ -24344,6 +24328,15 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
             } else {
                 for (; first != end; ++first)
                     refresh_process_tab = first->second.replay(bundle, *config, model.plates_custom_gcodes, true) || refresh_process_tab;
+            }
+            // Archived model and plate assignments use the palette that was live at capture time.
+            const auto& snapshot_ids = snapshot_copy.snapshot_data.filament_slot_ids;
+            if (!m_clipboard_palette_changes.empty() && !snapshot_ids.empty() && snapshot_ids != final_layout.ids) {
+                const auto map = ClipboardPaletteChange::mapping(snapshot_ids, final_layout.ids);
+                StudioObjectClipboard::remap_snapshot_filaments(model, map, final_layout.ids.size());
+                for (int i = 0; i < partplate_list.get_plate_count(); ++i)
+                    partplate_list.get_plate(i)->remap_filament_slots(map, bundle.project_config, final_layout.ids.size());
+                palette_changed = true;
             }
             if (palette_changed) {
                 q->update_filament_colors_in_full_config();

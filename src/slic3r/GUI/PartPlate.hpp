@@ -248,6 +248,7 @@ public:
     void set_bed_type(BedType bed_type);
     void reset_bed_type();
     DynamicPrintConfig* config() { return &m_config; }
+    bool has_default_settings_for_paste() const;
 
     void set_logo_box_by_bed(const BoundingBoxf3& box);
     // set print sequence per plate
@@ -611,6 +612,7 @@ public:
 
     void on_extruder_count_changed(int extruder_count);
     void set_filament_count(int filament_count);
+    void remap_filament_slots(const std::vector<int>& old_to_new, const DynamicPrintConfig& project, size_t new_count);
     void on_filament_added();
     void on_filament_deleted(int filament_count, int filament_id);
 

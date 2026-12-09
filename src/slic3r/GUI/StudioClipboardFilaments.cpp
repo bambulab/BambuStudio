@@ -512,14 +512,18 @@ void write_mixed_preset(PresetBundle &bundle, size_t index, const Filament &sour
     }
 }
 
-void apply_filament_map(Model &model, const std::vector<int> &mapping, int destination_count)
+void apply_filament_map(Model &model, const std::vector<int> &mapping, int destination_count, bool clear_deleted = false)
 {
-    auto remap_config = [&mapping](ModelConfig &config) {
-        auto remap_key = [&mapping, &config](const std::string &key) {
+    auto remap_config = [&](ModelConfig &config, bool height_range = false) {
+        auto remap_key = [&](const std::string &key) {
             if (const auto *option = config.option(key)) {
                 const int id = option->getInt();
-                if (id > 0 && size_t(id) <= mapping.size() && mapping[id - 1] > 0 && mapping[id - 1] != id)
+                if (id <= 0 || size_t(id) > mapping.size() || mapping[id - 1] == id)
+                    return;
+                if (mapping[id - 1] > 0 || (clear_deleted && height_range && key == "extruder"))
                     config.set_key_value(key, new ConfigOptionInt(mapping[id - 1]));
+                else if (clear_deleted)
+                    config.erase(key);
             }
         };
         remap_key("extruder");
@@ -533,7 +537,7 @@ void apply_filament_map(Model &model, const std::vector<int> &mapping, int desti
         if (implicit_base && mapping.front() > 1)
             object->config.set_key_value("extruder", new ConfigOptionInt(mapping.front()));
         for (auto &range : object->layer_config_ranges)
-            remap_config(range.second);
+            remap_config(range.second, true);
         for (ModelVolume *volume : object->volumes) {
             remap_config(volume->config);
             if (!volume->mmu_segmentation_facets.empty())
@@ -806,6 +810,12 @@ void remap_filaments(Model &model, const std::vector<Filament> &source, PresetBu
     }
     if (std::any_of(required_ids.begin(), required_ids.end(), [&](int id) { return mapping[id - 1] != id; }))
         apply_filament_map(model, mapping, int(bundle.filament_presets.size()));
+}
+
+void remap_snapshot_filaments(Model& model, const std::vector<int>& old_to_new, size_t new_count)
+{
+    if (!old_to_new.empty())
+        apply_filament_map(model, old_to_new, int(new_count), true);
 }
 
 void shift_existing_mixed_filament_ids(Model &model, size_t first_mixed, size_t previous_count, int delta)
