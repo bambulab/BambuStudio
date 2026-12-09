@@ -35,6 +35,7 @@ std::string Camera::get_type_as_string() const
 void Camera::set_type(EType type)
 {
     if (m_type != type && (type == EType::Ortho || type == EType::Perspective)) {
+        reset_dolly();
         m_type = type;
         if (m_update_config_on_type_change_enabled) {
             wxGetApp().app_config->set_bool("use_perspective_camera", m_type == EType::Perspective);
@@ -72,7 +73,7 @@ void Camera::set_target(const Vec3d& target)
     }
 }
 
-void Camera::set_zoom(double zoom)
+void Camera::set_zoom(double zoom, bool dolly)
 {
     // Don't allow to zoom too far outside the scene.
     const double zoom_min = min_zoom();
@@ -80,7 +81,15 @@ void Camera::set_zoom(double zoom)
         zoom = std::max(zoom, zoom_min);
 
     // Don't allow to zoom too close to the scene.
-    m_zoom = std::min(zoom, max_zoom());
+    const double new_zoom = std::min(zoom, max_zoom());
+    if (dolly && m_type == EType::Perspective && new_zoom != m_zoom) {
+        if (!m_distance_before_dolly)
+            m_distance_before_dolly = m_distance;
+
+        // Perspective FOV depends on zoom * distance. Keep that product constant.
+        set_distance(m_distance * (m_zoom / new_zoom));
+    }
+    m_zoom = new_zoom;
 }
 
 void Camera::select_view(const std::string& direction)
@@ -184,6 +193,7 @@ void Camera::set_view_projection(const Transform3d &view, const Transform3d &pro
     m_target   = target;
     m_zoom     = zoom;
     m_distance = (get_position() - m_target).norm();
+    m_distance_before_dolly.reset();
     update_zenit();
 }
 //how to use
@@ -306,7 +316,7 @@ void Camera::apply_projection(const BoundingBoxf3& box, double near_z, double fa
     m_frustrum_zs = calc_tight_frustrum_zs_around(box);
 
     if (near_z > 0.0)
-        m_frustrum_zs.first = std::max(std::min(m_frustrum_zs.first, near_z), FrustrumMinNearZ);
+        m_frustrum_zs.first = std::max(std::min(m_frustrum_zs.first, near_z), min_near_z());
 
     if (far_z > 0.0)
         m_frustrum_zs.second = std::max(m_frustrum_zs.second, far_z);
@@ -393,6 +403,7 @@ void Camera::zoom_to_box(const BoundingBoxf3& box, double margin_factor)
     // Calculate the zoom factor needed to adjust the view around the given box.
     const double zoom = calc_zoom_to_bounding_box_factor(box, margin_factor);
     if (zoom > 0.0) {
+        reset_dolly();
         m_zoom = zoom;
         // center view around box center
         set_target(box.center());
@@ -404,6 +415,7 @@ void Camera::zoom_to_volumes(const GLVolumePtrs& volumes, double margin_factor)
     Vec3d center;
     const double zoom = calc_zoom_to_volumes_factor(volumes, center, margin_factor);
     if (zoom > 0.0) {
+        reset_dolly();
         m_zoom = zoom;
         // center view around the calculated center
         set_target(center);
@@ -575,6 +587,11 @@ void Camera::set_rotation(const Transform3d &rotation, const Vec3d &pivot)
     update_zenit();
 }
 
+double Camera::min_near_z() const
+{
+    return m_distance_before_dolly ? std::clamp(0.01 * m_distance, 0.1, FrustrumMinNearZ) : FrustrumMinNearZ;
+}
+
 std::pair<double, double> Camera::calc_tight_frustrum_zs_around(const BoundingBoxf3& box)
 {
     std::pair<double, double> ret;
@@ -596,12 +613,18 @@ std::pair<double, double> Camera::calc_tight_frustrum_zs_around(const BoundingBo
         far_z = mid_z + half_size;
     }
 
-    if (near_z < FrustrumMinNearZ)
+    const double min_near = min_near_z();
+    if (near_z < min_near)
     {
-        const double delta = FrustrumMinNearZ - near_z;
-        set_distance(m_distance + delta);
-        near_z += delta;
-        far_z += delta;
+        if (m_distance_before_dolly) {
+            // Allow close views without pushing the camera out of the scene bounds.
+            far_z = std::max(far_z, min_near + FrustrumMinZRange);
+        } else {
+            const double delta = min_near - near_z;
+            set_distance(m_distance + delta);
+            far_z += delta;
+        }
+        near_z = min_near;
     }
 
     return ret;
@@ -671,6 +694,14 @@ void Camera::set_distance(double distance)
         m_distance = distance;
 
         update_target();
+    }
+}
+
+void Camera::reset_dolly()
+{
+    if (m_distance_before_dolly) {
+        set_distance(*m_distance_before_dolly);
+        m_distance_before_dolly.reset();
     }
 }
 

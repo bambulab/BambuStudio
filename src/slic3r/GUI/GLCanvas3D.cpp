@@ -5467,8 +5467,8 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
     if (!m_initialized)
         return;
 
-    // Ignore the wheel events if the middle button is pressed.
-    if (evt.MiddleIsDown())
+    // Ignore empty wheel events and scrolling while the middle button is pressed.
+    if (evt.MiddleIsDown() || evt.GetWheelRotation() == 0 || evt.GetWheelDelta() == 0)
         return;
 
 #if ENABLE_RETINA_GL
@@ -5538,7 +5538,7 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 
     double direction_factor = wxGetApp().app_config->get_bool("reverse_mouse_wheel_zoom") ? -1.0 : 1.0;
     auto delta = direction_factor * (double)evt.GetWheelRotation() / (double)evt.GetWheelDelta();
-    _update_camera_zoom(get_active_camera().calc_zoom_from_delta(delta), { evt.GetX(), evt.GetY() });
+    _update_camera_zoom(get_active_camera().calc_zoom_from_delta(delta), { evt.GetX(), evt.GetY() }, /*dolly=*/true);
 #if defined(__WXOSX__)
     // macOS: keep zoom responsive even if wxEVT_IDLE is starved by a busy
     // WKWebView tab (no-op elsewhere).
@@ -8723,36 +8723,42 @@ void GLCanvas3D::_zoom_to_box(const BoundingBoxf3& box, double margin_factor)
     m_dirty = true;
 }
 
-void GLCanvas3D::_update_camera_zoom(double target_zoom, const Point& anchor)
+void GLCanvas3D::_update_camera_zoom(double target_zoom, const Point& anchor, bool dolly)
 {
     Camera& camera = get_active_camera();
-    if (!wxGetApp().app_config->get_bool("zoom_to_mouse")) {
-        PartPlate* plate = m_canvas_type == CanvasPreview ?
-                           wxGetApp().plater()->get_partplate_list().get_curr_plate() : nullptr;
-        if (plate == nullptr) {
-            camera.set_zoom(target_zoom);
+    const bool perspective_dolly = dolly && camera.get_type() == Camera::EType::Perspective;
+    const double origin_zoom = camera.get_zoom();
+    Vec3d offset = Vec3d::Zero();
+    if (wxGetApp().app_config->get_bool("zoom_to_mouse")) {
+        if (perspective_dolly) {
+            // Use the cursor ray at the orbit target's depth.
+            const auto& viewport = camera.get_viewport();
+            const double dx = anchor.x() - 0.5 * viewport[2];
+            const double dy = 0.5 * viewport[3] - anchor.y();
+            offset = (dx * camera.get_dir_right() + dy * camera.get_dir_up()) / origin_zoom;
         } else {
-            // Zoom around the plate center: pan within the view plane so the center keeps its screen position.
+            const auto cnv_size = get_canvas_size();
+            const Vec3d center = _mouse_to_3d(camera, { cnv_size.get_width() * 0.5, cnv_size.get_height() * 0.5 });
+            offset = _mouse_to_3d(camera, anchor) - center;
+        }
+    } else if (m_canvas_type == CanvasPreview) {
+        if (PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate()) {
             Vec3d plate_center = plate->get_bounding_box().center();
             plate_center.z() = 0.0;
             const Vec3d forward = camera.get_dir_forward();
-            Vec3d offset = plate_center - camera.get_target();
-            offset -= offset.dot(forward) * forward;
-            const double origin_zoom = camera.get_zoom();
-            camera.set_zoom(target_zoom);
-            camera.translate(offset * (1.0 - origin_zoom / camera.get_zoom()));
+            offset = plate_center - camera.get_target();
+            const double depth_offset = offset.dot(forward);
+            offset -= depth_offset * forward;
+            if (perspective_dolly) {
+                // Scale the offset by the plate center's depth to keep it pinned on screen.
+                const double distance = camera.get_distance();
+                const double depth = distance + depth_offset;
+                offset *= depth > camera.get_near_z() ? distance / depth : 0.0;
+            }
         }
-    } else {
-        auto cnv_size = get_canvas_size();
-        auto screen_center_3d_pos = _mouse_to_3d(camera, { cnv_size.get_width() * 0.5, cnv_size.get_height() * 0.5 });
-        auto anchor_3d_pos = _mouse_to_3d(camera, anchor);
-        Vec3d displacement = anchor_3d_pos - screen_center_3d_pos;
-        camera.translate(displacement);
-        auto origin_zoom = camera.get_zoom();
-        camera.set_zoom(target_zoom);
-        auto new_zoom = camera.get_zoom();
-        camera.translate((-displacement) / (new_zoom / origin_zoom));
     }
+    camera.set_zoom(target_zoom, perspective_dolly);
+    camera.translate(offset * (1.0 - origin_zoom / camera.get_zoom()));
     m_dirty = true;
 }
 

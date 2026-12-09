@@ -5,6 +5,7 @@
 #include "libslic3r/Frustum.hpp"
 #include "3DScene.hpp"
 #include <array>
+#include <optional>
 
 namespace Slic3r {
 namespace GUI {
@@ -60,6 +61,7 @@ private:
     double m_zoom{ 1.0 };
     // Distance between camera position and camera target measured along the camera Z axis
     double m_distance{ DefaultDistance };
+    std::optional<double> m_distance_before_dolly;
     double m_gui_scale{ 1.0 };
 
     std::array<int, 4> m_viewport;
@@ -100,7 +102,7 @@ public:
     double get_inv_zoom() const { assert(m_zoom != 0.0); return 1.0 / m_zoom; }
     double calc_zoom_from_delta(double delta_zoom) const { return m_zoom / (1.0 - std::max(std::min(delta_zoom, 4.0), -4.0) * ZoomUnit); }
     void update_zoom(double delta_zoom) { set_zoom(calc_zoom_from_delta(delta_zoom)); }
-    void set_zoom(double zoom);
+    void set_zoom(double zoom, bool dolly = false);
 
     const BoundingBoxf3& get_scene_box() const { return m_scene_box; }
     void set_scene_box(const BoundingBoxf3& box) { m_scene_box = box; }
@@ -174,11 +176,12 @@ public:
 
 private:
     // returns tight values for nearZ and farZ plane around the given bounding box
-    // the camera MUST be outside of the bounding box in eye coordinate of the given box
     std::pair<double, double> calc_tight_frustrum_zs_around(const BoundingBoxf3& box);
+    double min_near_z() const;
     double calc_zoom_to_bounding_box_factor(const BoundingBoxf3& box, double margin_factor = DefaultZoomToBoxMarginFactor) const;
     double calc_zoom_to_volumes_factor(const GLVolumePtrs& volumes, Vec3d& center, double margin_factor = DefaultZoomToVolumesMarginFactor) const;
     void   set_distance(double distance);
+    void   reset_dolly();
 
     void set_default_orientation();
     void set_iso_orientation(ViewAngleType va_type = ViewAngleType::Iso);
