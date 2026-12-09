@@ -2728,7 +2728,7 @@ void PartPlate::set_pos_and_size(Vec3d& origin, int width, int depth, int height
 
 			//move this instance into the new plate's same position
 			Vec3d offset = instance->get_transformation().get_offset();
-			int off_x, off_y;
+			double off_x, off_y;
 
 			if (size_changed)
 			{
@@ -5404,7 +5404,7 @@ void PartPlateList::update_plates()
 /*basic plate operations*/
 //create an empty plate, and return its index
 //these model instances which are not in any plates should not be affected also
-int PartPlateList::create_plate(bool adjust_position)
+int PartPlateList::create_plate(bool adjust_position, bool locate_unassigned_instances)
 {
 	PartPlate* plate = NULL;
 	Vec3d origin;
@@ -5442,7 +5442,7 @@ int PartPlateList::create_plate(bool adjust_position)
 	{
 		BOOST_LOG_TRIVIAL(debug) << boost::format("old_cols %1% -> new_cols %2%") % old_cols % cols;
 		//update the origin of each plate
-		update_all_plates_pos_and_size(adjust_position, false);
+		update_all_plates_pos_and_size(adjust_position, !locate_unassigned_instances);
 		set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
 
 		if (m_plater) {
@@ -5455,7 +5455,7 @@ int PartPlateList::create_plate(bool adjust_position)
 		BOOST_LOG_TRIVIAL(debug) << boost::format("the same cols %1%") % old_cols;
 		Vec3d origin2 = compute_origin_for_unprintable();
 		// do_clear=false: relocating must not wipe inst_set used by reload_all_objects.
-		unprintable_plate.set_pos_and_size(origin2, m_plate_width, m_plate_depth, m_plate_height, false, false);
+		unprintable_plate.set_pos_and_size(origin2, m_plate_width, m_plate_depth, m_plate_height, !locate_unassigned_instances, false);
 
 		//update bounding_boxes
 		calc_bounding_boxes();
@@ -5470,7 +5470,7 @@ int PartPlateList::create_plate(bool adjust_position)
 	unprintable_plate.set_index(new_index+1);
 
 	//reload all objects here
-	if (adjust_position)
+	if (adjust_position && locate_unassigned_instances)
 		construct_objects_list_for_new_plate(new_index);
 
 	if (m_plater) {
@@ -5480,6 +5480,16 @@ int PartPlateList::create_plate(bool adjust_position)
 
 	BOOST_LOG_TRIVIAL(debug) << boost::format("created a new plate %1%") % new_index;
 	return new_index;
+}
+
+std::unique_ptr<PartPlate> PartPlateList::make_empty_plate_for_paste()
+{
+    auto plate = std::make_unique<PartPlate>(this, Vec3d::Zero(), m_plate_width, m_plate_depth, m_plate_height,
+                                            nullptr, nullptr, true, printer_technology);
+    plate->m_plate_index = 0;
+    plate->reset_default_filament_map_mode(&wxGetApp().preset_bundle->printers.get_edited_preset().config);
+    plate->set_shape(m_shape, m_exclude_areas, m_extruder_areas, m_extruder_heights, Vec2d::Zero(), m_height_to_lid, m_height_to_rod);
+    return plate;
 }
 
 //destroy print's objects and results
@@ -6012,7 +6022,7 @@ int PartPlateList::find_instance_belongs(int obj_id, int instance_id)
 
 //notify instance's update, need to refresh the instance in plates
 //newly added or modified
-int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_new, bool update_spiral_vase_settings)
+int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_new, bool update_spiral_vase_settings, int destination_plate)
 {
 	int ret = 0, index;
 	PartPlate* plate = NULL;
@@ -6099,13 +6109,15 @@ int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_n
 		}
 	}
 
-	//try to find a new plate
-	for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
+	// A validated paste has an explicit destination, otherwise find an intersecting plate.
+	const unsigned int first = destination_plate < 0 ? 0 : destination_plate;
+	const unsigned int end = destination_plate < 0 ? m_plate_list.size() : std::min<size_t>(m_plate_list.size(), size_t(destination_plate) + 1);
+	for (unsigned int i = first; i < end; ++i)
 	{
 		PartPlate* plate = m_plate_list[i];
 		assert(plate != NULL);
 
-		if (plate->intersect_instance(obj_id, instance_id, &boundingbox))
+		if (destination_plate >= 0 || plate->intersect_instance(obj_id, instance_id, &boundingbox))
 		{
 			//found a new plate, add it to plate
 			plate->add_instance(obj_id, instance_id, false, &boundingbox);
@@ -6134,6 +6146,9 @@ int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_n
 			return 0;
 		}
 	}
+
+	if (destination_plate >= 0)
+		return -1;
 
 	if (unprintable_plate.intersect_instance(obj_id, instance_id, &boundingbox))
 	{

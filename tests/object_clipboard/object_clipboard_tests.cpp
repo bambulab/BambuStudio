@@ -5,6 +5,8 @@
 #include "slic3r/GUI/StudioClipboardFilaments.hpp"
 #include "slic3r/GUI/StudioObjectClipboard.hpp"
 
+#include <string_view>
+
 using namespace Slic3r;
 namespace Clipboard = Slic3r::GUI::StudioObjectClipboard;
 
@@ -65,7 +67,10 @@ TEST_CASE("Object clipboard preserves an editable multipart selection", "[object
 
     Model decoded;
     std::vector<Clipboard::Filament> palette;
-    REQUIRE(Clipboard::decode(bytes, decoded, palette, error));
+    Clipboard::PlateLayout legacy_layout{{{"Previous plate"}}, {}};
+    REQUIRE(Clipboard::decode(bytes, decoded, palette, error, &legacy_layout));
+    CHECK(legacy_layout.plates.empty());
+    CHECK(legacy_layout.instance_plates.empty());
     REQUIRE(decoded.objects.size() == 2);
     const auto& first = *decoded.objects[0];
     CHECK(first.name == single->name);
@@ -110,6 +115,114 @@ TEST_CASE("Object clipboard preserves an editable multipart selection", "[object
     CHECK(palette[1].material == filaments[1].material);
 }
 
+TEST_CASE("Build plate clipboard preserves names, membership, and plate-local placement", "[object_clipboard]")
+{
+    Model source;
+    auto* shared = source.add_object("Shared", "", TriangleMesh(its_make_cube(5, 6, 7)));
+    auto* right = shared->add_instance();
+    right->set_offset(Vec3d(480.123456789, -170.987654321, 12.123456789));
+    auto* left = shared->add_instance();
+    left->set_offset(Vec3d(225.987654321, 90.123456789, 8.123456789));
+    left->set_rotation(Vec3d(0.2, 0.1, 0.3));
+    auto* other = source.add_object("Other", "", TriangleMesh(its_make_cube(2, 3, 4)));
+    other->add_instance()->set_offset(Vec3d(310., -210., 2.));
+
+    const Clipboard::PlateLayout layout{
+        {{"Left", {50., -30.}}, {"Empty", {650., -250.}}, {"Right", {300., -250.}}},
+        {{2, 0}, {2}}
+    };
+    std::vector<unsigned char> bytes;
+    std::string error;
+    REQUIRE(Clipboard::encode(source, {}, bytes, error, {}, &layout));
+    CHECK(right->get_offset().isApprox(Vec3d(480.123456789, -170.987654321, 12.123456789)));
+
+    Model decoded;
+    std::vector<Clipboard::Filament> filaments;
+    CHECK_FALSE(Clipboard::decode(bytes, decoded, filaments, error));
+    CHECK(decoded.objects.empty());
+
+    Clipboard::PlateLayout decoded_layout;
+    REQUIRE(Clipboard::decode(bytes, decoded, filaments, error, &decoded_layout));
+    REQUIRE(decoded_layout.plates.size() == 3);
+    CHECK(decoded_layout.plates[0].name == "Left");
+    CHECK(decoded_layout.plates[1].name == "Empty");
+    CHECK(decoded_layout.plates[2].name == "Right");
+    CHECK(decoded_layout.instance_plates == layout.instance_plates);
+
+    REQUIRE(decoded.objects.size() == 2);
+    const auto& instances = decoded.objects[0]->instances;
+    REQUIRE(instances.size() == 2);
+    Transform3d expected = right->get_matrix();
+    expected.translation() -= Vec3d(300., -250., 0.);
+    CHECK(instances[0]->get_matrix().matrix().isApprox(expected.matrix()));
+    expected = left->get_matrix();
+    expected.translation() -= Vec3d(50., -30., 0.);
+    CHECK(instances[1]->get_matrix().matrix().isApprox(expected.matrix()));
+    REQUIRE(decoded.objects[1]->instances.size() == 1);
+    CHECK(decoded.objects[1]->instances[0]->get_offset().isApprox(Vec3d(10., 40., 2.)));
+}
+
+TEST_CASE("Build plate clipboard transfers explicitly selected empty plates", "[object_clipboard]")
+{
+    Model source;
+    Clipboard::PlateLayout layout{{{"Named empty", {300., -250.}}, {"", {650., -250.}}}, {}};
+    std::vector<unsigned char> bytes;
+    std::string error;
+    CHECK_FALSE(Clipboard::encode(source, {}, bytes, error));
+    REQUIRE(Clipboard::encode(source, {}, bytes, error, {}, &layout));
+
+    Model decoded;
+    std::vector<Clipboard::Filament> filaments;
+    Clipboard::PlateLayout decoded_layout;
+    REQUIRE(Clipboard::decode(bytes, decoded, filaments, error, &decoded_layout));
+    CHECK(decoded.objects.empty());
+    CHECK(decoded_layout.instance_plates.empty());
+    REQUIRE(decoded_layout.plates.size() == 2);
+    CHECK(decoded_layout.plates[0].name == "Named empty");
+    CHECK(decoded_layout.plates[1].name.empty());
+
+    // A plate-only archive cannot list membership for an absent object.
+    constexpr std::string_view invalid_metadata = R"({"version":2,"filaments":[],"objects":[],"plates":["Empty"],"instance_plates":[[0]]})";
+    mz_zip_archive input{};
+    REQUIRE(mz_zip_reader_init_mem(&input, bytes.data(), bytes.size(), 0));
+    const auto content_types = mz_zip_reader_locate_file(&input, "[Content_Types].xml", nullptr, 0);
+    REQUIRE(content_types >= 0);
+    mz_zip_archive output{};
+    REQUIRE(mz_zip_writer_init_heap(&output, 0, 0));
+    REQUIRE(mz_zip_writer_add_from_zip_reader(&output, &input, content_types));
+    mz_zip_reader_end(&input);
+    REQUIRE(mz_zip_writer_add_mem(&output, "Metadata/clipboard.json", invalid_metadata.data(), invalid_metadata.size(), MZ_DEFAULT_COMPRESSION));
+    void* archive_data = nullptr;
+    std::size_t archive_size = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&output, &archive_data, &archive_size));
+    mz_zip_writer_end(&output);
+    const auto* first = static_cast<const unsigned char*>(archive_data);
+    const std::vector<unsigned char> invalid_bytes(first, first + archive_size);
+    mz_free(archive_data);
+
+    const auto* original = decoded.add_object();
+    CHECK_FALSE(Clipboard::decode(invalid_bytes, decoded, filaments, error, &decoded_layout));
+    REQUIRE(decoded.objects.size() == 1);
+    CHECK(decoded.objects[0] == original);
+    REQUIRE(decoded_layout.plates.size() == 2);
+    CHECK(decoded_layout.plates[0].name == "Named empty");
+}
+
+TEST_CASE("Build plate clipboard rejects invalid source membership", "[object_clipboard]")
+{
+    Model source;
+    source.add_object("Cube", "", TriangleMesh(its_make_cube(10, 10, 10)))->add_instance();
+    Clipboard::PlateLayout layout{{{"Plate"}}, {{1}}};
+    std::vector<unsigned char> bytes{1, 2, 3};
+    const auto original = bytes;
+    std::string error;
+    CHECK_FALSE(Clipboard::encode(source, {}, bytes, error, {}, &layout));
+    CHECK(bytes == original);
+    layout.instance_plates.clear();
+    CHECK_FALSE(Clipboard::encode(source, {}, bytes, error, {}, &layout));
+    CHECK(bytes == original);
+}
+
 TEST_CASE("Rejected clipboard data does not replace detached outputs", "[object_clipboard]")
 {
     Model source;
@@ -122,10 +235,15 @@ TEST_CASE("Rejected clipboard data does not replace detached outputs", "[object_
     Model existing;
     auto* original = existing.add_object("Existing", "", TriangleMesh(its_make_cube(1, 1, 1)));
     std::vector<Clipboard::Filament> filaments{{1, "PLA", "#FF0000"}};
-    CHECK_FALSE(Clipboard::decode(bytes, existing, filaments, error));
+    Clipboard::PlateLayout layout{{{"Existing plate"}}, {{0}}};
+    CHECK_FALSE(Clipboard::decode(bytes, existing, filaments, error, &layout));
     CHECK_FALSE(error.empty());
     REQUIRE(existing.objects.size() == 1);
     CHECK(existing.objects.front() == original);
     REQUIRE(filaments.size() == 1);
     CHECK(filaments.front().material == "PLA");
+    REQUIRE(layout.plates.size() == 1);
+    CHECK(layout.plates[0].name == "Existing plate");
+    REQUIRE(layout.instance_plates.size() == 1);
+    CHECK(layout.instance_plates[0] == std::vector<std::size_t>{0});
 }

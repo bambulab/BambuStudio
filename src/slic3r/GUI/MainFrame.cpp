@@ -2143,12 +2143,14 @@ bool MainFrame::can_clone() const {
 
 bool MainFrame::can_select() const
 {
-    return (m_plater != nullptr) && (m_tabpanel->GetSelection() == TabPosition::tp3DEditor) && !m_plater->model().objects.empty();
+    return (m_plater != nullptr) && (m_tabpanel->GetSelection() == TabPosition::tp3DEditor) &&
+           (!m_plater->model().objects.empty() || m_plater->get_partplate_list().get_plate_count() > 1);
 }
 
 bool MainFrame::can_deselect() const
 {
-    return (m_plater != nullptr) && (m_tabpanel->GetSelection() == TabPosition::tp3DEditor) && !m_plater->is_selection_empty();
+    return (m_plater != nullptr) && (m_tabpanel->GetSelection() == TabPosition::tp3DEditor) &&
+           (!m_plater->is_selection_empty() || m_plater->get_view3D_canvas3D()->get_selection().is_explicit_select_all());
 }
 
 bool MainFrame::can_delete() const
@@ -3393,7 +3395,7 @@ void MainFrame::init_menubar_as_editor()
         // BBS Cut TODO
         append_menu_item(editMenu, wxID_ANY, _L("Cut") + "\t" + ctrl + "X",
             _L("Cut selection to clipboard"), [this](wxCommandEvent&) {m_plater->cut_selection_to_clipboard(); },
-            "menu_cut", nullptr, [this]() {return m_plater->can_copy_to_clipboard(); }, this);
+            "menu_cut", nullptr, [this]() {return m_plater->can_cut_to_clipboard() && m_plater->can_copy_to_clipboard(); }, this);
         // BBS Copy
         append_menu_item(editMenu, wxID_ANY, _L("Copy") + "\t" + ctrl + "C",
             _L("Copy selection to clipboard"), [this](wxCommandEvent&) { m_plater->copy_selection_to_clipboard(); },
@@ -3455,7 +3457,7 @@ void MainFrame::init_menubar_as_editor()
                     return;
                 }
                 m_plater->cut_selection_to_clipboard(); },
-            "", nullptr, [this]() {return m_plater->can_copy_to_clipboard(); }, this);
+            "", nullptr, [this]() {return m_plater->can_cut_to_clipboard() && m_plater->can_copy_to_clipboard(); }, this);
         // BBS Copy
         append_menu_item(editMenu, wxID_ANY, _L("Copy") + "\t" + ctrl + "C",
             _L("Copy selection to clipboard"), [this, handle_key_event](wxCommandEvent&) {

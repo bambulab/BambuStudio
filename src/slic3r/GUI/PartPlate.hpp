@@ -878,7 +878,8 @@ public:
     void update_plates();
     /*basic plate operations*/
     //create an empty plate and return its index
-    int create_plate(bool adjust_position = true);
+    int create_plate(bool adjust_position = true, bool locate_unassigned_instances = true);
+    std::unique_ptr<PartPlate> make_empty_plate_for_paste();
 
     //destroy print which has the index of print_index
     int destroy_print(int print_index);
@@ -977,7 +978,8 @@ public:
     int find_instance_belongs(int obj_id, int instance_id);
 
     //notify instance's update, need to refresh the instance in plates
-    int notify_instance_update(int obj_id, int instance_id, bool is_new = false, bool update_spiral_vase_settings = true);
+    int notify_instance_update(int obj_id, int instance_id, bool is_new = false, bool update_spiral_vase_settings = true,
+                               int destination_plate = -1);
 
     //notify instance is removed
     int notify_instance_removed(int obj_id, int instance_id);

@@ -10,6 +10,7 @@
 #include "StudioObjectClipboard.hpp"
 #include "StudioClipboardFilaments.hpp"
 #include "I18N.hpp"
+#include "PartPlate.hpp"
 
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
@@ -30,9 +31,12 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <locale>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
@@ -55,6 +59,9 @@ constexpr int max_vertices = 1500000;
 constexpr int max_triangles = 2000000;
 constexpr std::size_t max_paint_per_facet = 4096;
 constexpr std::size_t max_paint_nibbles = 4000000;
+constexpr std::size_t max_plate_name_bytes = 1024;
+constexpr int object_payload_version = 1;
+constexpr int plate_payload_version = 2;
 constexpr auto model_file = "3D/3dmodel.model"sv;
 constexpr auto settings_file = "Metadata/model_settings.config"sv;
 constexpr auto brim_points_file = "Metadata/brim_ear_points.txt"sv;
@@ -133,7 +140,7 @@ struct ZipWriter
 
 struct ScratchModel
 {
-    explicit ScratchModel(const Workspace& workspace) { model.set_backup_path(workspace.path()); }
+    explicit ScratchModel(const Workspace* workspace) { if (workspace) model.set_backup_path(workspace->path()); }
     ~ScratchModel() { model.set_backup_path("detach"); }
     Model model;
 };
@@ -493,32 +500,48 @@ bool validate_archive(const Bytes& bytes, Json& metadata)
             return false;
         }
     }
+    if (!seen.count(std::string(content_types_file)) || !seen.count(std::string(clipboard_metadata_file)) ||
+        !metadata.is_object())
+        return false;
+
+    const auto& version = metadata.at("version");
+    if (!version.is_number_integer() || (version != object_payload_version && version != plate_payload_version) ||
+        (version == object_payload_version && (metadata.contains("plates") || metadata.contains("instance_plates"))))
+        return false;
+    const auto& objects = metadata.at("objects");
+    if (!objects.is_array() || objects.size() > max_objects)
+        return false;
+    if (objects.empty())
+        return version == plate_payload_version && seen.size() == 2;
     return seen.count(std::string(model_file)) && seen.count(std::string(settings_file)) &&
-        seen.count(std::string(relationships_file)) && seen.count(std::string(content_types_file)) &&
-        seen.count(std::string(clipboard_metadata_file));
+        seen.count(std::string(relationships_file));
 }
 
 bool make_clipboard_archive(const fs::path& file, const std::string& metadata, Bytes& bytes)
 {
-    if (fs::file_size(file) > max_clipboard_bytes || metadata.size() > max_metadata_bytes)
+    if ((!file.empty() && fs::file_size(file) > max_clipboard_bytes) || metadata.size() > max_metadata_bytes)
         return false;
 
     ZipReader input;
     ZipWriter output;
-    if (!open_zip_reader(&input.archive, file.string()) || !mz_zip_writer_init_heap(&output.archive, 0, 0))
+    if (!mz_zip_writer_init_heap(&output.archive, 0, 0))
         return false;
 
-    for (mz_uint index = 0; index < mz_zip_reader_get_num_files(&input.archive); ++index) {
-        mz_zip_archive_file_stat entry{};
-        if (!valid_entry(input.archive, index, entry))
+    if (!file.empty()) {
+        if (!open_zip_reader(&input.archive, file.string()))
             return false;
-        if (is_native_object_entry(entry.m_filename) &&
-            !mz_zip_writer_add_from_zip_reader(&output.archive, &input.archive, index))
-            return false;
+        for (mz_uint index = 0; index < mz_zip_reader_get_num_files(&input.archive); ++index) {
+            mz_zip_archive_file_stat entry{};
+            if (!valid_entry(input.archive, index, entry))
+                return false;
+            if (is_native_object_entry(entry.m_filename) &&
+                !mz_zip_writer_add_from_zip_reader(&output.archive, &input.archive, index))
+                return false;
+        }
     }
 
     if (!mz_zip_writer_add_mem(&output.archive, content_types_file.data(), content_types.data(), content_types.size(), MZ_DEFAULT_COMPRESSION) ||
-        !mz_zip_writer_add_mem(&output.archive, relationships_file.data(), relationships.data(), relationships.size(), MZ_DEFAULT_COMPRESSION) ||
+        (!file.empty() && !mz_zip_writer_add_mem(&output.archive, relationships_file.data(), relationships.data(), relationships.size(), MZ_DEFAULT_COMPRESSION)) ||
         !mz_zip_writer_add_mem(&output.archive, clipboard_metadata_file.data(), metadata.data(), metadata.size(), MZ_DEFAULT_COMPRESSION))
         return false;
 
@@ -599,15 +622,74 @@ bool usable_model(const Model& model)
     return !model.objects.empty();
 }
 
+bool valid_plate_name(std::string_view name)
+{
+    return name.size() <= max_plate_name_bytes && name.find('\0') == std::string_view::npos;
+}
+
+bool valid_source_layout(const PlateLayout& layout, const Model& model)
+{
+    if (layout.plates.empty() || layout.plates.size() > PartPlateList::MAX_PLATES_COUNT ||
+        layout.instance_plates.size() != model.objects.size())
+        return false;
+
+    for (const auto& plate : layout.plates)
+        if (!valid_plate_name(plate.name) || !std::isfinite(plate.origin[0]) || !std::isfinite(plate.origin[1]))
+            return false;
+
+    for (std::size_t i = 0; i < layout.instance_plates.size(); ++i) {
+        const auto& row = layout.instance_plates[i];
+        if (row.size() != model.objects[i]->instances.size() ||
+            std::any_of(row.begin(), row.end(), [&](std::size_t plate) { return plate >= layout.plates.size(); }))
+            return false;
+    }
+    return true;
+}
+
+bool read_layout(const Json& metadata, PlateLayout& layout)
+{
+    const auto& names = metadata.at("plates");
+    const auto& rows = metadata.at("instance_plates");
+    const auto& objects = metadata.at("objects");
+    if (!names.is_array() || names.empty() || names.size() > PartPlateList::MAX_PLATES_COUNT ||
+        !rows.is_array() || rows.size() != objects.size())
+        return false;
+
+    for (const auto& name : names) {
+        if (!name.is_string() || !valid_plate_name(name.get_ref<const std::string&>()))
+            return false;
+        layout.plates.push_back({name.get<std::string>()});
+    }
+
+    std::size_t instance_count = 0;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto& row = rows[i];
+        const auto& object = objects[i];
+        if (!object.is_array() || object.size() != 4 || !object[2].is_array() || !row.is_array() ||
+            row.empty() || row.size() != object[2].size() || row.size() > max_instances - instance_count)
+            return false;
+        instance_count += row.size();
+        auto& membership = layout.instance_plates.emplace_back();
+        membership.reserve(row.size());
+        for (const auto& value : row) {
+            if (!value.is_number_unsigned() || value.get<std::uint64_t>() >= layout.plates.size())
+                return false;
+            membership.push_back(value.get<std::size_t>());
+        }
+    }
+    return true;
+}
+
 bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_plate_origin,
-                     Json& metadata, std::string& error)
+                     const PlateLayout* layout, Json& metadata, std::string& error)
 {
     auto& objects = metadata["objects"];
     objects = Json::array();
     auto& origins = metadata["origin_translations"];
     origins = Json::array();
     unsigned int svg_index = 0;
-    for (const ModelObject* object : selection.objects) {
+    for (std::size_t object_index = 0; object_index < selection.objects.size(); ++object_index) {
+        const auto* object = selection.objects[object_index];
         if (!object->sla_support_points.empty() || !object->sla_drain_holes.empty())
             return fail(error, _u8L("Objects with SLA support points or drain holes can only be pasted in this window."));
 
@@ -642,8 +724,17 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
         }
 
         Json transforms = Json::array();
-        for (ModelInstance* instance : copy->instances) {
-            instance->set_offset(instance->get_offset() - source_plate_origin);
+        for (std::size_t i = 0; i < copy->instances.size(); ++i) {
+            ModelInstance* instance = copy->instances[i];
+            Vec3d origin = source_plate_origin;
+            if (layout) {
+                const auto& plate = layout->plates[layout->instance_plates[object_index][i]];
+                origin = Vec3d(plate.origin[0], plate.origin[1], 0.);
+            }
+            const Vec3d offset = instance->get_offset() - origin;
+            if (!offset.allFinite())
+                return fail(error, _u8L("An object has an invalid position and could not be copied."));
+            instance->set_offset(offset);
             const auto& matrix = instance->get_matrix().matrix();
             Json transform = Json::array();
             for (int column = 0; column < 4; ++column)
@@ -659,17 +750,29 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
             return fail(error, _u8L("An object has an invalid layer height profile and could not be copied."));
         copy->layer_height_profile.clear();
         objects.push_back(Json::array({extruder(object->config), std::move(parts), std::move(transforms), profile}));
-        const auto& origin = object->origin_translation;
-        origins.push_back(Json::array({origin.x(), origin.y(), origin.z()}));
+        const auto& object_origin = object->origin_translation;
+        origins.push_back(Json::array({object_origin.x(), object_origin.y(), object_origin.z()}));
     }
+    return true;
+}
+
+bool restore_build_offset(const Vec3d& saved, Vec3d& rounded)
+{
+    // Match the native build writer's precision before measuring an imported volume's folded offset.
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out.precision(std::numeric_limits<float>::max_digits10);
+    out << saved.x() << ' ' << saved.y() << ' ' << saved.z();
+    const auto text = out.str();
+    std::string_view fields = text;
+    for (int axis = 0; axis < 3; ++axis)
+        if (!number(take_field(fields, ' '), rounded(axis)))
+            return false;
     return true;
 }
 
 bool apply_metadata(const Json& metadata, Model& model, const std::string& path, std::vector<Filament>& filaments)
 {
-    if (!metadata.is_object() || metadata.at("version") != 1)
-        return false;
-
     const auto& palette = metadata.at("filaments");
     if (!palette.is_array() || palette.size() > MAX_FILAMENT_COUNT)
         return false;
@@ -751,7 +854,10 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
             if (!matrix.matrix().allFinite() || !matrix.linear().isApprox(imported.linear(), 1e-7))
                 return false;
             if (single_volume) {
-                const Vec3d shift = imported.translation() - matrix.translation();
+                Vec3d rounded;
+                if (!restore_build_offset(matrix.translation(), rounded))
+                    return false;
+                const Vec3d shift = imported.translation() - rounded;
                 if (instance == 0)
                     local_shift = imported.linear().inverse() * shift;
                 if (!local_shift.allFinite() ||
@@ -772,32 +878,50 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
 } // namespace
 
 bool encode(const Model& model, const std::vector<Filament>& filaments, Bytes& bytes,
-            std::string& error, const std::array<double, 2>& source_plate_origin)
+            std::string& error, const std::array<double, 2>& source_plate_origin, const PlateLayout* layout)
 {
     error.clear();
     try {
+        const bool has_objects = !model.objects.empty();
         const Vec3d origin(source_plate_origin[0], source_plate_origin[1], 0.);
-        if (!origin.allFinite() || !usable_model(model) || !valid_filaments(filaments))
+        if (!origin.allFinite() || (has_objects ? !usable_model(model) : !layout) || !valid_filaments(filaments))
             return fail(error, _u8L("This selection cannot be copied. Try selecting fewer complete objects."));
+        if (layout && !valid_source_layout(*layout, model))
+            return fail(error, _u8L("The selected build plates contain invalid clipboard data."));
 
-        Workspace workspace;
-        ScratchModel staged(workspace);
-        Json metadata = {{"version", 1}, {"filaments", Json::array()}};
+        Json metadata = {{"version", layout ? plate_payload_version : object_payload_version},
+                         {"filaments", Json::array()}, {"objects", Json::array()}};
         for (const auto& filament : filaments)
             metadata["filaments"].push_back({filament.id, filament.material, filament.color, filament.is_mixed});
-        if (!stage_selection(model, staged.model, origin, metadata, error))
-            return false;
+        if (layout) {
+            auto& names = metadata["plates"] = Json::array();
+            for (const auto& plate : layout->plates)
+                names.push_back(plate.name);
+            metadata["instance_plates"] = layout->instance_plates;
+        }
 
-        const auto path = workspace.file().string();
-        DynamicPrintConfig config;
-        StoreParams params;
-        params.path = path.c_str();
-        params.model = &staged.model;
-        params.config = &config;
-        params.strategy = SaveStrategy::Silence | SaveStrategy::SkipStatic | SaveStrategy::SkipAuxiliary;
+        std::optional<Workspace> workspace;
+        fs::path native_file;
+        if (has_objects) {
+            workspace.emplace();
+            ScratchModel staged(&*workspace);
+            if (!stage_selection(model, staged.model, origin, layout, metadata, error))
+                return false;
+
+            native_file = workspace->file();
+            const auto path = native_file.string();
+            DynamicPrintConfig config;
+            StoreParams params;
+            params.path = path.c_str();
+            params.model = &staged.model;
+            params.config = &config;
+            params.strategy = SaveStrategy::Silence | SaveStrategy::SkipStatic | SaveStrategy::SkipAuxiliary;
+            if (!store_bbs_3mf(params))
+                return fail(error, _u8L("The selected objects could not be packaged for copying. Try copying fewer objects."));
+        }
 
         Bytes encoded;
-        if (!store_bbs_3mf(params) || !make_clipboard_archive(workspace.file(), metadata.dump(), encoded))
+        if (!make_clipboard_archive(native_file, metadata.dump(), encoded))
             return fail(error, _u8L("The selected objects could not be packaged for copying. Try copying fewer objects."));
         Json verified;
         if (!validate_archive(encoded, verified))
@@ -810,36 +934,52 @@ bool encode(const Model& model, const std::vector<Filament>& filaments, Bytes& b
     }
 }
 
-bool decode(const Bytes& bytes, Model& model, std::vector<Filament>& filaments, std::string& error)
+bool decode(const Bytes& bytes, Model& model, std::vector<Filament>& filaments, std::string& error, PlateLayout* layout)
 {
     error.clear();
     try {
         Json metadata;
-        if (!validate_archive(bytes, metadata) || !metadata.is_object() || metadata.at("version") != 1)
+        if (!validate_archive(bytes, metadata))
             return fail(error, _u8L("The clipboard contains invalid, unsupported, or oversized Bambu Studio object data."));
 
-        Workspace workspace;
-        {
-            fs::ofstream file(workspace.file(), std::ios::binary);
+        PlateLayout decoded_layout;
+        if (metadata.at("version") == plate_payload_version) {
+            if (!layout)
+                return fail(error, _u8L("The clipboard contains build plates that cannot be pasted here."));
+            if (!read_layout(metadata, decoded_layout))
+                return fail(error, _u8L("The clipboard contains invalid build plate data."));
+        }
+
+        const bool has_objects = !metadata.at("objects").empty();
+        std::optional<Workspace> workspace;
+        if (has_objects)
+            workspace.emplace();
+        ScratchModel scratch(workspace ? &*workspace : nullptr);
+        auto& decoded = scratch.model;
+        std::string path;
+        if (workspace) {
+            const auto native_file = workspace->file();
+            fs::ofstream file(native_file, std::ios::binary);
             file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
             file.close();
             if (!file)
                 return fail(error, _u8L("The clipboard objects could not be written to temporary storage."));
+
+            path = native_file.string();
+            DynamicPrintConfig config;
+            ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+            PlateDataPtrs plates;
+            std::vector<Preset*> presets;
+            bool is_bambu_3mf = false;
+            Semver version;
+            if (!load_bbs_3mf(path.c_str(), &config, &substitutions, &decoded, &plates, &presets,
+                              &is_bambu_3mf, &version, nullptr, LoadStrategy::LoadModel) ||
+                !is_bambu_3mf || !usable_model(decoded))
+                return fail(error, _u8L("The clipboard objects could not be loaded. Copy them again from the source window."));
         }
-        ScratchModel scratch(workspace);
-        auto& decoded = scratch.model;
-        const auto path = workspace.file().string();
-        DynamicPrintConfig config;
-        ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
-        PlateDataPtrs plates;
-        std::vector<Preset*> presets;
-        bool is_bambu_3mf = false;
-        Semver version;
 
         std::vector<Filament> decoded_filaments;
-        if (!load_bbs_3mf(path.c_str(), &config, &substitutions, &decoded, &plates, &presets,
-                          &is_bambu_3mf, &version, nullptr, LoadStrategy::LoadModel) ||
-            !is_bambu_3mf || !usable_model(decoded) || !apply_metadata(metadata, decoded, path, decoded_filaments))
+        if (!apply_metadata(metadata, decoded, path, decoded_filaments))
             return fail(error, _u8L("The clipboard objects could not be loaded. Copy them again from the source window."));
 
         decoded.set_backup_path("detach");
@@ -848,6 +988,8 @@ bool decode(const Bytes& bytes, Model& model, std::vector<Filament>& filaments, 
         decoded.design_info.reset();
         model = std::move(decoded);
         filaments = std::move(decoded_filaments);
+        if (layout)
+            *layout = std::move(decoded_layout);
         return true;
     } catch (const std::exception&) {
         return fail(error, _u8L("The clipboard contains invalid or unsupported Bambu Studio object data."));
@@ -855,21 +997,21 @@ bool decode(const Bytes& bytes, Model& model, std::vector<Filament>& filaments, 
 }
 
 bool publish(const Model& model, const std::vector<Filament>& filaments,
-             const std::array<double, 2>& source_plate_origin, std::string& error)
+             const std::array<double, 2>& source_plate_origin, std::string& error, const PlateLayout* layout)
 {
     try {
         Bytes bytes;
-        return encode(model, filaments, bytes, error, source_plate_origin) && write_bytes(bytes, error);
+        return encode(model, filaments, bytes, error, source_plate_origin, layout) && write_bytes(bytes, error);
     } catch (const std::exception&) {
         return fail(error, _u8L("The selected objects could not be copied to the clipboard."));
     }
 }
 
-bool read(Model& model, std::vector<Filament>& filaments, std::string& error)
+bool read(Model& model, std::vector<Filament>& filaments, std::string& error, PlateLayout* layout)
 {
     try {
         Bytes bytes;
-        return read_bytes(bytes, error) && decode(bytes, model, filaments, error);
+        return read_bytes(bytes, error) && decode(bytes, model, filaments, error, layout);
     } catch (const std::exception&) {
         return fail(error, _u8L("The clipboard objects could not be read. Try pasting again."));
     }

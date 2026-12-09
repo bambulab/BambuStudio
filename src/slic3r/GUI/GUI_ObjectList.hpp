@@ -309,6 +309,7 @@ public:
     bool                cut_to_clipboard();
     bool                copy_to_clipboard();
     bool                paste_from_clipboard();
+    void                clear_clipboard() { m_clipboard.reset(); }
     void                undo();
     void                redo();
     void                increase_instances();

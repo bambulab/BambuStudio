@@ -29,6 +29,9 @@ using ModelObjectPtrs = std::vector<ModelObject*>;
 
 
 namespace GUI {
+class PartPlate;
+namespace StudioObjectClipboard { struct PlateLayout; }
+
 enum ECoordinatesType : unsigned char {
     World = 0,
     Instance,
@@ -248,6 +251,8 @@ private:
 
     bool m_enabled;
     bool m_valid;
+    // Explicit Select All includes empty plates in cross-window copy.
+    bool m_explicit_select_all = false;
     EMode m_mode;
     EType m_type;
     // set of indices to m_volumes
@@ -354,6 +359,7 @@ public:
     void clear();
 
     bool is_empty() const { return m_type == Empty; }
+    bool is_explicit_select_all() const { return m_explicit_select_all; }
     bool is_wipe_tower() const { return m_type == WipeTower; }
     bool is_any_modifier() const { return is_single_modifier() || is_multiple_modifier(); }
     bool is_single_modifier() const { return m_type == SingleModifier; }
@@ -480,10 +486,12 @@ public:
     void copy_to_clipboard();
     void paste_from_clipboard();
     const Model* copied_object_model(std::string& error) const;
-    Vec2d copy_plate_origin() const;
     std::optional<Vec2d> object_model_paste_shift(const Model& model, std::string& error) const;
+    std::optional<std::vector<int>> object_model_paste_plates(const Model& model, const StudioObjectClipboard::PlateLayout& layout,
+                                                             std::string& error) const;
     // Use immediately after planning the paste, while the active plate and model are unchanged.
     void paste_object_model(const Model& model, const Vec2d& shift);
+    void paste_object_model(const Model& model, const StudioObjectClipboard::PlateLayout& layout, const std::vector<int>& destination_plates);
     //BBS get selected object instance lists
     std::set<std::pair<int, int>> get_selected_object_instances();
 
@@ -503,6 +511,10 @@ public:
     std::vector<unsigned int> get_unselected_volume_idxs_from(const std::vector<unsigned int>& volume_idxs) const;
 
 private:
+    using PasteObjects = std::vector<std::pair<const ModelObject*, std::vector<const ModelInstance*>>>;
+    std::optional<Vec2d> object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate, std::string& error) const;
+    void paste_object_model(const Model& model, const Vec2d& shift, const StudioObjectClipboard::PlateLayout* layout,
+                            const std::vector<int>& destination_plates);
     void update_valid();
     void update_type();
     void set_caches();

@@ -31187,25 +31187,65 @@ void Plater::cut_selection_to_clipboard()
     }
 }
 
+static StudioObjectClipboard::PlateLayout clipboard_plate_layout(const Selection& selection, PartPlateList& plates)
+{
+    StudioObjectClipboard::PlateLayout layout;
+    const int plate_count = plates.get_plate_count();
+    std::vector<bool> included(plate_count, selection.is_explicit_select_all());
+    // Selection::copy_to_clipboard copies objects and instances in this same iteration order.
+    for (const auto& [object_index, instances] : selection.get_content()) {
+        auto& instance_plates = layout.instance_plates.emplace_back();
+        for (int instance_index : instances) {
+            int plate_index = plates.find_instance(object_index, instance_index);
+            if (plate_index < 0)
+                plate_index = plates.get_curr_plate_index();
+            instance_plates.push_back(plate_index);
+            included[plate_index] = true;
+        }
+    }
+
+    std::vector<size_t> layout_indices(plate_count);
+    for (int plate_index = 0; plate_index < plate_count; ++plate_index) {
+        if (!included[plate_index])
+            continue;
+        const PartPlate& plate = *plates.get_plate(plate_index);
+        const Vec3d origin = plate.get_origin();
+        layout_indices[plate_index] = layout.plates.size();
+        layout.plates.push_back({plate.get_plate_name(), {origin.x(), origin.y()}});
+    }
+    for (auto& instance_plates : layout.instance_plates)
+        for (size_t& plate_index : instance_plates)
+            plate_index = layout_indices[plate_index];
+    return layout;
+}
+
 void Plater::copy_selection_to_clipboard()
 {
-    // At first try to copy selected values to the ObjectList's clipboard
-    // to check if Settings or Layers are selected in the list
-    // and then copy to 3DCanvas's clipboard if not
     if (!can_copy_to_clipboard())
         return;
     p->local_copy_sequence = StudioObjectClipboard::sequence();
-    if (p->sidebar->obj_list()->copy_to_clipboard())
-        return;
     Selection& selection = p->view3D->get_canvas3d()->get_selection();
+    const bool copy_all_plates = selection.is_explicit_select_all() && p->partplate_list.get_plate_count() > 1;
+    if (copy_all_plates)
+        p->sidebar->obj_list()->clear_clipboard();
+    else if (p->sidebar->obj_list()->copy_to_clipboard())
+        return;
     selection.copy_to_clipboard();
     std::string error;
-    if (const Model* copied = selection.copied_object_model(error)) {
+    const bool copied_empty_plates = copy_all_plates && p->model.objects.empty();
+    if (const Model* copied = copied_empty_plates ? &p->model : selection.copied_object_model(error)) {
         try {
-            const Vec2d origin = selection.copy_plate_origin();
+            const auto layout = clipboard_plate_layout(selection, p->partplate_list);
             const auto filaments = StudioObjectClipboard::describe_used_filaments(*copied, *wxGetApp().preset_bundle);
-            if (StudioObjectClipboard::publish(*copied, filaments, {origin.x(), origin.y()}, error)) {
-                p->local_copy_sequence = StudioObjectClipboard::sequence();
+            const bool published = layout.plates.size() > 1
+                ? StudioObjectClipboard::publish(*copied, filaments, {}, error, &layout)
+                : StudioObjectClipboard::publish(*copied, filaments, layout.plates.front().origin, error);
+            if (published) {
+                // A plate-only layout has no process-local object copy to paste.
+                if (copied_empty_plates)
+                    p->local_copy_sequence.reset();
+                else
+                    p->local_copy_sequence = StudioObjectClipboard::sequence();
                 return;
             }
         } catch (const std::exception& e) {
@@ -31226,14 +31266,25 @@ void Plater::paste_from_clipboard()
     if (p->has_external_object_copy()) {
         Model imported;
         std::vector<StudioObjectClipboard::Filament> filaments;
+        StudioObjectClipboard::PlateLayout layout;
         std::string error;
         try {
-            if (!StudioObjectClipboard::read(imported, filaments, error)) {
+            if (!StudioObjectClipboard::read(imported, filaments, error, &layout)) {
                 show_error(this, _L("Could not read objects from the system clipboard.") + "\n" + from_u8(error));
                 return;
             }
             if (!StudioObjectClipboard::remap_filaments(imported, filaments, *wxGetApp().preset_bundle, this))
                 return;
+            if (!layout.plates.empty()) {
+                const auto destination_plates = selection.object_model_paste_plates(imported, layout, error);
+                if (!destination_plates) {
+                    show_error(this, error.empty() ? _L("The copied plates cannot be pasted into this project.") : from_u8(error));
+                    return;
+                }
+                Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
+                selection.paste_object_model(imported, layout, *destination_plates);
+                return;
+            }
             const auto shift = selection.object_model_paste_shift(imported, error);
             if (!shift) {
                 show_error(this, error.empty() ? _L("The copied objects cannot be placed together on the active plate.") : from_u8(error));
@@ -32829,10 +32880,10 @@ bool Plater::can_copy_to_clipboard() const
     if (!IsShown() || !p->is_view3D_shown())
         return false;
 
-    if (is_selection_empty())
-        return false;
-
     const Selection& selection = p->view3D->get_canvas3d()->get_selection();
+    if (is_selection_empty())
+        return p->model.objects.empty() && p->partplate_list.get_plate_count() > 1 && selection.is_explicit_select_all();
+
     if ((wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA) && !selection.is_sla_compliant())
         return false;
 
