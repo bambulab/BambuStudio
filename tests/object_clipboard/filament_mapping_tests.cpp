@@ -113,6 +113,87 @@ TEST_CASE("Clipboard appends and reuses an exact custom material without a print
     CHECK(bundle.filament_presets.size() == 2);
 }
 
+TEST_CASE("Clipboard preserves distinct portable settings on same-color filaments", "[object_clipboard]")
+{
+    PresetBundle bundle;
+    const std::string existing_name = "Custom PLA";
+    DynamicPrintConfig existing = bundle.filaments.default_preset().config;
+    existing.option<ConfigOptionIntsNullable>("nozzle_temperature")->values = {205};
+    const std::string material = existing.opt_string("filament_type", 0u);
+    bundle.filaments.load_preset({}, existing_name, existing, false);
+    bundle.filament_presets = {existing_name};
+    bundle.project_config.set_key_value("filament_colour", new ConfigOptionStrings{"#FF0000"});
+
+    Clipboard::Filament hot{1, material, "#FF0000"}, hotter{2, material, "#FF0000"};
+    hot.preset_name = existing_name;
+    hotter.preset_name = "Custom PLA hotter";
+    hot.preset_parameters = {{"nozzle_temperature", 220}};
+    hotter.preset_parameters = {{"nozzle_temperature", 235}};
+
+    for (int paste = 0; paste < 2; ++paste) {
+        Model imported;
+        auto *object = imported.add_object();
+        object->config.set_key_value("extruder", new ConfigOptionInt(1));
+        auto *volume = object->add_volume(TriangleMesh(its_make_cube(5, 5, 5)));
+        volume->config.set_key_value("extruder", new ConfigOptionInt(2));
+        object->add_instance();
+
+        REQUIRE_NOTHROW(Clipboard::remap_filaments(imported, {hot, hotter}, bundle));
+        REQUIRE(bundle.filament_presets.size() == 3);
+        CHECK(object->config.extruder() == 2);
+        CHECK(volume->config.extruder() == 3);
+    }
+    CHECK(bundle.filament_presets.front() == existing_name);
+    const std::vector<int> temperatures{205, 220, 235};
+    for (size_t index = 0; index < temperatures.size(); ++index) {
+        const Preset *preset = bundle.filaments.find_preset(bundle.filament_presets[index], false);
+        REQUIRE(preset != nullptr);
+        CHECK(preset->config.option<ConfigOptionIntsNullable>("nozzle_temperature")->values.front() == temperatures[index]);
+    }
+}
+
+TEST_CASE("Clipboard only reuses destination-compatible filament slots and presets", "[object_clipboard]")
+{
+    PresetBundle bundle;
+    const std::string printer_name = "Destination printer";
+    const DynamicPrintConfig printer = bundle.printers.default_preset().config;
+    bundle.printers.load_preset({}, printer_name, printer, true);
+
+    DynamicPrintConfig filament = bundle.filaments.default_preset().config;
+    const std::string material = filament.opt_string("filament_type", 0u);
+    const std::string incompatible_name = "Generic " + material + " for another printer";
+    filament.option<ConfigOptionStrings>("compatible_printers", true)->values = {"Source printer"};
+    filament.option<ConfigOptionIntsNullable>("nozzle_temperature")->values = {245};
+    bundle.filaments.load_preset({}, incompatible_name, filament, false);
+    bundle.filament_presets = {incompatible_name};
+    bundle.project_config.set_key_value("filament_colour", new ConfigOptionStrings{"#FF0000"});
+
+    const std::string compatible_name = "Local " + material;
+    filament.option<ConfigOptionStrings>("compatible_printers")->values = {printer_name};
+    filament.option<ConfigOptionIntsNullable>("nozzle_temperature")->values = {215};
+    bundle.filaments.load_preset({}, compatible_name, filament, false);
+
+    Clipboard::Filament copied{1, material, "#FF0000"};
+    copied.preset_name = incompatible_name;
+    copied.preset_parameters = {{"nozzle_temperature", 245}};
+
+    Model imported;
+    auto *object = imported.add_object();
+    object->config.set_key_value("extruder", new ConfigOptionInt(1));
+    object->add_volume(TriangleMesh(its_make_cube(5, 5, 5)));
+    object->add_instance();
+
+    REQUIRE_NOTHROW(Clipboard::remap_filaments(imported, {copied}, bundle));
+    REQUIRE(bundle.filament_presets.size() == 2);
+    CHECK(bundle.filament_presets.front() == incompatible_name);
+    CHECK(object->config.extruder() == 2);
+    const Preset *added = bundle.filaments.find_preset(bundle.filament_presets.back(), false);
+    REQUIRE(added != nullptr);
+    CHECK(added->is_project_embedded);
+    CHECK(added->inherits() == compatible_name);
+    CHECK(added->config.option<ConfigOptionIntsNullable>("nozzle_temperature")->values.front() == 245);
+}
+
 TEST_CASE("Clipboard inserts physical slots ahead of existing mixes and remaps mix dependencies", "[object_clipboard]")
 {
     PresetBundle source_bundle;

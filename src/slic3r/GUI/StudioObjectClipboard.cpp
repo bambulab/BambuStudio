@@ -276,10 +276,13 @@ std::string_view attribute(const XML_Char** attributes, std::string_view key)
 // The clipboard encoder writes one model part containing meshes, one level of
 // component references, and build items. Check counts and references before
 // handing those bytes to the full project importer.
+enum class XmlKind { Model, Metadata, LayerRanges };
+
 class ModelXml
 {
 public:
-    explicit ModelXml(XML_Parser parser, bool geometry) : m_parser(parser), m_geometry(geometry) {}
+    explicit ModelXml(XML_Parser parser, XmlKind kind)
+        : m_parser(parser), m_geometry(kind == XmlKind::Model), m_layer_ranges(kind == XmlKind::LayerRanges) {}
 
     static void XMLCALL start(void* user, const XML_Char* tag, const XML_Char** attributes)
     {
@@ -330,6 +333,11 @@ private:
         const std::string_view parent = m_depth > 0 ? std::string_view(m_tags[m_depth - 1]) : std::string_view{};
         m_tags[m_depth++] = tag;
         if (!m_geometry) {
+            if (m_layer_ranges && parent == "object"sv && tag == "range"sv) {
+                double low, high;
+                return number(attribute(attributes, "min_z"), low) && number(attribute(attributes, "max_z"), high) &&
+                    low >= 0. && high > low;
+            }
             if (tag == "BambuStudioShape"sv || tag == "slic3rpe:shape"sv) {
                 const auto svg = attribute(attributes, "filepath3mf");
                 return attribute(attributes, "filepath").empty() && (svg.empty() || is_svg(svg));
@@ -432,6 +440,7 @@ private:
 
     XML_Parser m_parser;
     bool m_geometry;
+    bool m_layer_ranges;
     int m_depth = 0;
     int m_object = 0;
     int m_items = 0;
@@ -442,14 +451,14 @@ private:
     std::map<int, Resource> m_resources;
 };
 
-bool valid_xml(std::string_view data, bool geometry)
+bool valid_xml(std::string_view data, XmlKind kind)
 {
     std::unique_ptr<std::remove_pointer_t<XML_Parser>, decltype(&XML_ParserFree)>
         parser(XML_ParserCreate(nullptr), &XML_ParserFree);
     if (!parser)
         return false;
 
-    ModelXml checker(parser.get(), geometry);
+    ModelXml checker(parser.get(), kind);
     XML_SetUserData(parser.get(), &checker);
     XML_SetElementHandler(parser.get(), ModelXml::start, ModelXml::end);
     XML_SetStartDoctypeDeclHandler(parser.get(), ModelXml::doctype);
@@ -498,7 +507,9 @@ bool validate_archive(const Bytes& bytes, Json& metadata)
             });
         } else if (name == model_file || name == settings_file ||
                    name == "Metadata/layer_config_ranges.xml"sv || name == "Metadata/cut_information.xml"sv) {
-            if (!valid_xml(data, name == model_file))
+            const auto kind = name == model_file ? XmlKind::Model :
+                name == "Metadata/layer_config_ranges.xml"sv ? XmlKind::LayerRanges : XmlKind::Metadata;
+            if (!valid_xml(data, kind))
                 return false;
         } else if (name == brim_points_file && !valid_brim_points(data)) {
             return false;
@@ -718,6 +729,13 @@ bool usable_model(const Model& model)
         instances += object->instances.size();
         if (resources > max_objects || instances > max_instances)
             return false;
+
+        for (const auto& [range, config] : object->layer_config_ranges) {
+            const auto* height = dynamic_cast<const ConfigOptionFloat*>(config.option("layer_height"));
+            if (!std::isfinite(range.first) || !std::isfinite(range.second) || range.first < 0. ||
+                range.second <= range.first || !height || !std::isfinite(height->value) || height->value <= 0.)
+                return false;
+        }
 
         for (const ModelInstance* instance : object->instances)
             if (!instance || !instance->get_matrix().matrix().allFinite())
@@ -1114,7 +1132,8 @@ bool encode(const Model& model, const std::vector<Filament>& filaments, Bytes& b
     }
 }
 
-bool decode(const Bytes& bytes, Model& model, std::vector<Filament>& filaments, std::string& error, PlateLayout* layout)
+bool decode(const Bytes& bytes, Model& model, std::vector<Filament>& filaments, std::string& error, PlateLayout* layout,
+            const Model* destination_model)
 {
     error.clear();
     try {
@@ -1162,6 +1181,26 @@ bool decode(const Bytes& bytes, Model& model, std::vector<Filament>& filaments, 
         if (!apply_metadata(metadata, decoded, path, decoded_filaments))
             return fail(error, _u8L("The clipboard objects could not be loaded. Copy them again from the source window."));
 
+        if (destination_model) {
+            // The names in the clipboard archive are local to that copy. Reserve names
+            // against the destination before the pasted shapes can be saved together.
+            std::set<std::string> used_paths;
+            for (const auto* object : destination_model->objects)
+                for (const auto* volume : object->volumes)
+                    if (volume->emboss_shape && volume->emboss_shape->svg_file)
+                        used_paths.insert(volume->emboss_shape->svg_file->path_in_3mf);
+            size_t index = 0;
+            for (auto* object : decoded.objects)
+                for (auto* volume : object->volumes)
+                    if (volume->emboss_shape && volume->emboss_shape->svg_file) {
+                        std::string name;
+                        do {
+                            name = "3D/clipboard-" + std::to_string(index++) + ".svg";
+                        } while (!used_paths.insert(name).second);
+                        volume->emboss_shape->svg_file->path_in_3mf = std::move(name);
+                    }
+        }
+
         decoded.set_backup_path("detach");
         decoded.model_info.reset();
         decoded.profile_info.reset();
@@ -1187,11 +1226,12 @@ bool publish(const Model& model, const std::vector<Filament>& filaments,
     }
 }
 
-bool read(Model& model, std::vector<Filament>& filaments, std::string& error, PlateLayout* layout)
+bool read(Model& model, std::vector<Filament>& filaments, std::string& error, PlateLayout* layout,
+          const Model* destination_model)
 {
     try {
         Bytes bytes;
-        return read_bytes(bytes, error) && decode(bytes, model, filaments, error, layout);
+        return read_bytes(bytes, error) && decode(bytes, model, filaments, error, layout, destination_model);
     } catch (const std::exception&) {
         return fail(error, _u8L("The clipboard objects could not be read. Try pasting again."));
     }

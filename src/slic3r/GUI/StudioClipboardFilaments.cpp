@@ -189,39 +189,59 @@ bool same_material(const Filament &source, const Filament &target)
            (source.preset_parameters.count("filament_is_support") == 0 || support(source) == support(target));
 }
 
+bool matches_portable_settings(const Filament &source, const Preset &target)
+{
+    // Older payloads can omit settings. Every supplied value must agree with the destination preset.
+    return std::all_of(source.preset_parameters.begin(), source.preset_parameters.end(), [&](const auto &setting) {
+        return portable_parameter(target.config.option(setting.first)) == setting.second;
+    });
+}
+
+bool compatible_with_destination_printer(const PresetBundle &bundle, const Preset &preset,
+                                         const std::vector<std::string> &extra_compatible_printers)
+{
+    const auto printer = bundle.printers.get_edited_preset_with_vendor_profile();
+    const auto filament = bundle.filaments.get_preset_with_vendor_profile(preset);
+    return is_compatible_with_printer(filament, printer) ||
+           ((filament.vendor == nullptr || filament.vendor == printer.vendor) &&
+            is_compatible_with_printer_names(filament, extra_compatible_printers));
+}
+
 bool valid_color(std::string_view color)
 {
     unsigned char rgba[4];
     return parse_filament_color_rgba(std::string(color), rgba);
 }
 
-const Preset *material_template(const PresetBundle &bundle, const std::string &material)
+std::string resolve_filament_preset(PresetBundle &bundle, const Filament &source,
+                                    const std::vector<std::string> &extra_compatible_printers)
 {
-    const Preset *first_match = nullptr;
-    const std::string generic_name = "Generic " + material;
-    for (const Preset &preset : bundle.filaments.get_presets()) {
-        if (filament_material(preset) != material)
+    const Preset *base = nullptr;
+    const Preset *matching = nullptr;
+    const std::string generic_name = "Generic " + source.material;
+    const auto prefer = [&](const Preset &preset, const Preset *previous) {
+        return previous == nullptr || (previous->is_default && !preset.is_default) ||
+               (boost::starts_with(preset.name, generic_name) && !boost::starts_with(previous->name, generic_name));
+    };
+
+    for (size_t i = 0; i < bundle.filaments.get_presets().size(); ++i) {
+        const Preset &preset = bundle.filaments.preset(i);
+        if (filament_material(preset) != source.material ||
+            !compatible_with_destination_printer(bundle, preset, extra_compatible_printers))
             continue;
-        if (boost::starts_with(preset.name, generic_name))
-            return &preset;
-        if (first_match == nullptr)
-            first_match = &preset;
+        if (matches_portable_settings(source, preset)) {
+            if (preset.name == source.preset_name)
+                return preset.name;
+            if (prefer(preset, matching))
+                matching = &preset;
+        }
+        if (!preset.is_project_embedded && prefer(preset, base))
+            base = &preset;
     }
-    return first_match;
-}
-
-std::string resolve_filament_preset(PresetBundle &bundle, const Filament &source)
-{
-    if (const Preset *existing = bundle.filaments.find_preset(source.preset_name, false);
-        existing != nullptr && filament_material(*existing) == source.material)
-        return existing->name;
-
-    const Preset *base = material_template(bundle, source.material);
-    if (source.preset_parameters.empty()) {
-        if (base != nullptr)
-            return base->name;
+    if (matching != nullptr)
+        return matching->name;
+    if (source.preset_parameters.empty())
         throw std::runtime_error(_u8L("The copied filament has no matching material preset or portable settings."));
-    }
     if (base == nullptr)
         base = &bundle.filaments.default_preset();
     DynamicPrintConfig config = base->config;
@@ -440,6 +460,7 @@ void remap_filaments(Model &model, const std::vector<Filament> &source, PresetBu
             throw std::runtime_error(_u8L("The destination project has an invalid mixed filament order."));
     }
 
+    const auto extra_compatible_printers = bundle.get_extra_compatible_printers_by_full_stat();
     std::vector<int> mapping(MAX_FILAMENT_COUNT, 0);
     std::vector<const Filament *> new_physical;
     for (const auto &[id, filament] : descriptors) {
@@ -447,23 +468,28 @@ void remap_filaments(Model &model, const std::vector<Filament> &source, PresetBu
             continue;
         const auto &distinct = distinct_components[id];
         const auto can_use = [&](const Filament &target, int target_id) {
-            return same_material(*filament, target) && same_filament_color(*filament, target) &&
+            return filament->material == target.material && same_filament_color(*filament, target) &&
                    std::none_of(distinct.begin(), distinct.end(), [&](int other) { return mapping[other - 1] == target_id; });
         };
         int match = 0;
         for (size_t index = 0; index < physical_count; ++index) {
-            if (!can_use(destination[index], int(index + 1)))
+            const Filament &target = destination[index];
+            if (!can_use(target, int(index + 1)))
+                continue;
+            const Preset *preset = bundle.filaments.find_preset(target.preset_name, false);
+            if (preset == nullptr || !matches_portable_settings(*filament, *preset) ||
+                !compatible_with_destination_printer(bundle, *preset, extra_compatible_printers))
                 continue;
             if (match == 0)
                 match = int(index + 1);
-            if (filament->preset_name == destination[index].preset_name) {
+            if (filament->preset_name == target.preset_name) {
                 match = int(index + 1);
                 break;
             }
         }
         if (match == 0) {
             const auto pending = std::find_if(new_physical.begin(), new_physical.end(), [&](const Filament *target) {
-                return can_use(*target, mapping[target->id - 1]);
+                return filament->preset_parameters == target->preset_parameters && can_use(*target, mapping[target->id - 1]);
             });
             if (pending != new_physical.end())
                 match = mapping[(*pending)->id - 1];
@@ -509,7 +535,7 @@ void remap_filaments(Model &model, const std::vector<Filament> &source, PresetBu
 
     std::vector<std::string> new_presets;
     for (const Filament *filament : new_physical)
-        new_presets.push_back(resolve_filament_preset(bundle, *filament));
+        new_presets.push_back(resolve_filament_preset(bundle, *filament, extra_compatible_printers));
     bundle.insert_project_filament_slots(physical_count, new_physical.size());
     for (size_t index = 0; index < new_physical.size(); ++index) {
         bundle.filament_presets[physical_count + index] = std::move(new_presets[index]);

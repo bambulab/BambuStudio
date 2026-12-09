@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include "libslic3r.h"
@@ -258,7 +259,8 @@ bool custom_layer_heights_within_limits(
         return true;
     }
     return std::all_of(layer_config_ranges.begin(), layer_config_ranges.end(), [&within_limits](const auto &range) {
-        return within_limits(range.second.option("layer_height")->getFloat());
+        const auto* height = dynamic_cast<const ConfigOptionFloat*>(range.second.option("layer_height"));
+        return height && std::isfinite(height->value) && height->value > 0. && within_limits(height->value);
     });
 }
 
@@ -277,10 +279,12 @@ std::vector<coordf_t> layer_height_profile_from_ranges(
             slicing_params.first_object_layer_height));
     // The height ranges are sorted lexicographically by low / high layer boundaries.
     for (t_layer_config_ranges::const_iterator it_range = layer_config_ranges.begin(); it_range != layer_config_ranges.end(); ++it_range) {
+        const auto* layer_height = dynamic_cast<const ConfigOptionFloat*>(it_range->second.option("layer_height"));
+        if (!layer_height || !std::isfinite(layer_height->value) || layer_height->value <= 0.)
+            continue;
         coordf_t lo = it_range->first.first;
         coordf_t hi = std::min(it_range->first.second, slicing_params.object_print_z_height());
-        coordf_t height = slicing_params.to_base_layer_height(
-            it_range->second.option("layer_height")->getFloat());
+        coordf_t height = slicing_params.to_base_layer_height(layer_height->value);
         if (!ranges_non_overlapping.empty())
             // Trim current low with the last high.
             lo = std::max(lo, ranges_non_overlapping.back().first.second);

@@ -274,6 +274,58 @@ TEST_CASE("Build plate clipboard rejects invalid source membership", "[object_cl
     CHECK(bytes == original);
 }
 
+TEST_CASE("Pasting separate SVG objects reserves distinct project archive paths", "[object_clipboard]")
+{
+    Model source;
+    auto* object = source.add_object("Embossed", "", TriangleMesh(its_make_cube(1, 1, 1)));
+    object->add_instance();
+    auto& svg = object->volumes.front()->emboss_shape.emplace().svg_file.emplace();
+    const std::string first_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>";
+    const std::string second_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"1\"/>";
+    svg.file_data = std::make_shared<std::string>(first_svg);
+
+    std::vector<unsigned char> bytes;
+    std::vector<Clipboard::Filament> filaments;
+    std::string error;
+    Model destination;
+    REQUIRE(Clipboard::encode(source, {}, bytes, error));
+    REQUIRE(Clipboard::decode(bytes, destination, filaments, error));
+
+    svg.file_data = std::make_shared<std::string>(second_svg);
+    REQUIRE(Clipboard::encode(source, {}, bytes, error));
+    Model incoming;
+    REQUIRE(Clipboard::decode(bytes, incoming, filaments, error, nullptr, &destination));
+
+    const auto& original = destination.objects.front()->volumes.front()->emboss_shape->svg_file;
+    const auto& pasted = incoming.objects.front()->volumes.front()->emboss_shape->svg_file;
+    REQUIRE(original);
+    REQUIRE(pasted);
+    CHECK(original->path_in_3mf != pasted->path_in_3mf);
+    REQUIRE(original->file_data);
+    REQUIRE(pasted->file_data);
+    CHECK(*original->file_data == first_svg);
+    CHECK(*pasted->file_data == second_svg);
+}
+
+TEST_CASE("Copy rejects an invalid editable layer range", "[object_clipboard]")
+{
+    Model source;
+    auto* object = source.add_object("Cube", "", TriangleMesh(its_make_cube(10, 10, 10)));
+    object->add_instance();
+    auto& layer = object->layer_config_ranges[{0.2, 1.0}];
+    layer.set_key_value("wall_loops", new ConfigOptionInt(3));
+
+    std::vector<unsigned char> bytes;
+    std::string error;
+    CHECK_FALSE(Clipboard::encode(source, {}, bytes, error));
+
+    layer.set_key_value("layer_height", new ConfigOptionFloat(0.0));
+    CHECK_FALSE(Clipboard::encode(source, {}, bytes, error));
+
+    layer.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    CHECK(Clipboard::encode(source, {}, bytes, error));
+}
+
 TEST_CASE("Rejected clipboard data does not replace detached outputs", "[object_clipboard]")
 {
     Model source;

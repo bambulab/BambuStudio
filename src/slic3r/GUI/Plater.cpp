@@ -122,6 +122,7 @@
 #include "PlatePrintConfig.hpp"
 #include "StudioObjectClipboard.hpp"
 #include "StudioClipboardFilaments.hpp"
+#include "StudioClipboardPalette.hpp"
 #include "GLToolbar.hpp"
 #include "GUI_Preview.hpp"
 #include "3DBed.hpp"
@@ -10459,69 +10460,6 @@ public:
 };
 
 // Plater / private
-// The model and plate configs are already captured by UndoRedo. Keep the project
-// palette in step with them when a paste adds slots or moves existing mixed IDs.
-struct ClipboardPaletteChange {
-    struct State {
-        std::vector<std::string> presets;
-        std::vector<std::vector<std::string>> color_packs;
-        DynamicPrintConfig project_values;
-        DynamicPrintConfig process_values;
-    };
-
-    t_config_option_keys project_keys;
-    t_config_option_keys process_keys;
-    State before;
-    State after;
-
-    ClipboardPaletteChange(const PresetBundle& current, const PresetBundle& staged)
-        : project_keys(changed_keys(current.project_config, staged.project_config))
-        , process_keys(changed_keys(current.prints.get_edited_preset().config, staged.prints.get_edited_preset().config))
-        , before(capture(current))
-        , after(capture(staged))
-    {}
-
-    void apply(PresetBundle& bundle, DynamicPrintConfig& process_cache, const State& state) const
-    {
-        bundle.filament_presets = state.presets;
-        bundle.ams_multi_color_filment = state.color_packs;
-        restore(bundle.project_config, state.project_values, project_keys);
-        restore(bundle.prints.get_edited_preset().config, state.process_values, process_keys);
-        restore(process_cache, state.process_values, process_keys);
-    }
-
-private:
-    static t_config_option_keys changed_keys(const DynamicPrintConfig& before, const DynamicPrintConfig& after)
-    {
-        auto keys = before.diff(after);
-        for (const auto& key : before.keys())
-            if (!after.has(key))
-                keys.push_back(key);
-        for (const auto& key : after.keys())
-            if (!before.has(key))
-                keys.push_back(key);
-        return keys;
-    }
-
-    static void restore(DynamicPrintConfig& target, const DynamicPrintConfig& values, const t_config_option_keys& keys)
-    {
-        for (const auto& key : keys) {
-            if (const auto* option = values.option(key))
-                target.set_key_value(key, option->clone());
-            else
-                target.erase(key);
-        }
-    }
-
-    State capture(const PresetBundle& bundle) const
-    {
-        State state{bundle.filament_presets, bundle.ams_multi_color_filment, {}, {}};
-        restore(state.project_values, bundle.project_config, project_keys);
-        restore(state.process_values, bundle.prints.get_edited_preset().config, process_keys);
-        return state;
-    }
-};
-
 struct Plater::priv
 {
 private:
@@ -24391,6 +24329,7 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
             wxGetApp().load_current_presets();
         }
         bool palette_changed = false;
+        bool refresh_process_tab = false;
         if (&this->undo_redo_stack() == &m_undo_redo_stack_main) {
             auto& bundle = *wxGetApp().preset_bundle;
             const size_t target_time = snapshot_copy.timestamp;
@@ -24400,11 +24339,11 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
             if (target_time < previous_time) {
                 while (end != first) {
                     --end;
-                    end->second.apply(bundle, *config, end->second.before);
+                    refresh_process_tab = end->second.replay(bundle, *config, false) || refresh_process_tab;
                 }
             } else {
                 for (; first != end; ++first)
-                    first->second.apply(bundle, *config, first->second.after);
+                    refresh_process_tab = first->second.replay(bundle, *config, true) || refresh_process_tab;
             }
             if (palette_changed) {
                 q->update_filament_colors_in_full_config();
@@ -24464,6 +24403,11 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
         this->update_after_undo_redo(snapshot_copy, temp_snapshot_was_taken);
         if (palette_changed)
             q->on_filament_count_change(wxGetApp().preset_bundle->filament_presets.size(), false);
+        if (refresh_process_tab)
+            if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+                print_tab->update_dirty();
+                print_tab->reload_config();
+            }
         // Enable layer editing after the Undo / Redo jump.
         if (!view3D->is_layers_editing_enabled() && this->layers_height_allowed() && new_variable_layer_editing_active)
             view3D->get_canvas3d()->force_main_toolbar_left_action(view3D->get_canvas3d()->get_main_toolbar_item_id("layersediting"));
@@ -28612,10 +28556,7 @@ void publish(Model &model, SaveStrategy strategy)
     SvgFiles svgfiles;
     for (ModelObject *object : model.objects) {
         for (ModelVolume *volume : object->volumes) {
-            if (!volume->emboss_shape.has_value()) continue;
-
-            assert(volume->emboss_shape->svg_file.has_value());
-            if (!volume->emboss_shape->svg_file.has_value()) continue;
+            if (!volume->emboss_shape || !volume->emboss_shape->svg_file) continue;
 
             SvgFile *svg = &(*volume->emboss_shape->svg_file);
             if (svg->path_in_3mf.empty()) exist_new = true;
@@ -31426,7 +31367,7 @@ void Plater::paste_from_clipboard()
         StudioObjectClipboard::PlateLayout layout;
         std::string error;
         try {
-            if (!StudioObjectClipboard::read(imported, filaments, error, &layout)) {
+            if (!StudioObjectClipboard::read(imported, filaments, error, &layout, &p->model)) {
                 show_error(this, _L("Could not read objects from the system clipboard.") + "\n" + from_u8(error));
                 return;
             }
@@ -31447,16 +31388,14 @@ void Plater::paste_from_clipboard()
             const size_t new_count = staged ? staged->filament_presets.size() : old_count;
             const size_t added_physical = staged ? staged->physical_filament_count() - old_physical : 0;
             const bool shift_mixed = added_physical > 0 && old_count > old_physical;
+            std::optional<ClipboardPaletteChange> palette;
             if (shift_mixed) {
                 staged_model.reset(Model::new_copy(p->model));
                 StudioObjectClipboard::shift_existing_mixed_filament_ids(*staged_model, old_physical, old_count, int(added_physical));
-                auto& process = staged->prints.get_edited_preset().config;
-                for (const char* key : {"support_filament", "support_interface_filament"})
-                    if (auto* option = process.option<ConfigOptionInt>(key);
-                        option && option->value > int(old_physical) && option->value <= int(old_count))
-                        option->value += int(added_physical);
             }
             if (staged) {
+                palette.emplace(bundle, *staged);
+                palette->remap_process_filaments(staged->prints.get_edited_preset().config, true);
                 for (int index = 0; index < p->partplate_list.get_plate_count(); ++index) {
                     PartPlate* plate = p->partplate_list.get_plate(index);
                     plate_configs.emplace_back(plate, clipboard_paste_plate_config(*plate, old_count, new_count,
@@ -31488,9 +31427,7 @@ void Plater::paste_from_clipboard()
 
             const auto previous_time = p->undo_redo_stack_main().active_snapshot_time();
             Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
-            std::optional<ClipboardPaletteChange> palette;
             if (staged) {
-                palette.emplace(bundle, *staged);
                 // Embedded presets are registered once and retained for Redo.
                 for (const std::string& name : staged->filament_presets) {
                     if (bundle.filaments.find_preset(name))
@@ -31506,20 +31443,23 @@ void Plater::paste_from_clipboard()
             }
             bool shifted = false;
             bool plates_swapped = false;
+            bool palette_applied = false;
+            bool refresh_process_tab = false;
             ScopeGuard rollback([&] {
                 if (shifted)
                     StudioObjectClipboard::shift_existing_mixed_filament_ids(p->model, old_physical + added_physical,
                                                                              old_count + added_physical, -int(added_physical));
                 if (plates_swapped)
                     swap_plate_configs();
-                if (palette) {
-                    palette->apply(bundle, *p->config, palette->before);
+                if (palette_applied) {
+                    palette->apply(bundle, *p->config, false);
                     p->partplate_list.set_filament_count(int(old_count));
                     update_filament_colors_in_full_config();
                 }
             });
             if (palette) {
-                palette->apply(bundle, *p->config, palette->after);
+                refresh_process_tab = palette->apply(bundle, *p->config, true);
+                palette_applied = true;
                 if (shift_mixed) {
                     StudioObjectClipboard::shift_existing_mixed_filament_ids(p->model, old_physical, old_count, int(added_physical));
                     shifted = true;
@@ -31536,7 +31476,6 @@ void Plater::paste_from_clipboard()
             rollback.reset();
 
             if (palette) {
-                const bool refresh_process_tab = !palette->process_keys.empty();
                 const size_t snapshot_time = p->undo_redo_stack_main().active_snapshot_time();
                 if (snapshot_time != previous_time)
                     p->m_clipboard_palette_changes.emplace(snapshot_time, std::move(*palette));
@@ -31544,8 +31483,11 @@ void Plater::paste_from_clipboard()
                 if (shift_mixed)
                     p->sidebar->obj_list()->update_layer_range_filament_values();
                 if (refresh_process_tab)
-                    if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+                    if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+                        print_tab->update_dirty();
+                        print_tab->reload_config();
                         print_tab->update();
+                    }
             }
         } catch (const std::exception& e) {
             show_error(this, e.what());
