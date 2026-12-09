@@ -31187,7 +31187,7 @@ void Plater::cut_selection_to_clipboard()
     }
 }
 
-static StudioObjectClipboard::PlateLayout clipboard_plate_layout(const Selection& selection, PartPlateList& plates)
+static StudioObjectClipboard::PlateLayout clipboard_plate_layout(const Selection& selection, const Model& model, PartPlateList& plates)
 {
     StudioObjectClipboard::PlateLayout layout;
     const int plate_count = plates.get_plate_count();
@@ -31198,6 +31198,16 @@ static StudioObjectClipboard::PlateLayout clipboard_plate_layout(const Selection
         auto& instance_plates = layout.instance_plates.emplace_back();
         for (int instance_index : instances) {
             int plate_index = plates.find_instance(object_index, instance_index);
+            if (plate_index < 0) {
+                // A newly loaded project's plate membership can lag behind the visible instance transforms.
+                const auto bounds = model.objects[object_index]->instance_convex_hull_bounding_box(instance_index);
+                for (int i = 0; i < plate_count; ++i) {
+                    if (plates.get_plate(i)->contains(bounds)) {
+                        plate_index = i;
+                        break;
+                    }
+                }
+            }
             if (plate_index < 0) {
                 has_unassigned_instance = true;
                 plate_index = plates.get_curr_plate_index();
@@ -31244,7 +31254,7 @@ void Plater::copy_selection_to_clipboard()
     const bool copied_empty_plates = copy_all_plates && p->model.objects.empty();
     if (const Model* copied = copied_empty_plates ? &p->model : selection.copied_object_model(error)) {
         try {
-            const auto layout = clipboard_plate_layout(selection, p->partplate_list);
+            const auto layout = clipboard_plate_layout(selection, p->model, p->partplate_list);
             const auto filaments = StudioObjectClipboard::describe_used_filaments(*copied, *wxGetApp().preset_bundle);
             const bool published = layout.plates.size() > 1
                 ? StudioObjectClipboard::publish(*copied, filaments, {}, error, &layout)
