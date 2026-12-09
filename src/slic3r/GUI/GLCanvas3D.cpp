@@ -8726,7 +8726,7 @@ void GLCanvas3D::_zoom_to_box(const BoundingBoxf3& box, double margin_factor)
 void GLCanvas3D::_update_camera_zoom(double target_zoom, const Point& anchor, bool dolly)
 {
     Camera& camera = get_active_camera();
-    const bool perspective_dolly = dolly && camera.get_type() == Camera::EType::Perspective;
+    const bool perspective_dolly = camera.get_type() == Camera::EType::Perspective && (dolly || camera.has_fixed_focal_length());
     const double origin_zoom = camera.get_zoom();
     Vec3d offset = Vec3d::Zero();
     if (wxGetApp().app_config->get_bool("zoom_to_mouse")) {
@@ -10731,6 +10731,10 @@ void GLCanvas3D::_render_fit_camera_toolbar()
     int  button_count = is_assembly ? 5 : 1;
     float window_width  = button_icon_size.x * button_count + imgui.scaled(2.0f) * button_count;
     float window_height = button_icon_size.y + imgui.scaled(2.0f);
+    const auto lens_label = _L("Lens");
+    const auto& style = ImGui::GetStyle();
+    if (!is_assembly)
+        window_width += ImGui::CalcTextSize(into_u8(lens_label).c_str()).x + 2.0f * style.FramePadding.x + style.ItemSpacing.x;
 
     Size cnv_size              = get_canvas_size();
     m_fit_camrea_button_pos[1] = cnv_size.get_height() - button_icon_size[1] - 20 * m_sc;
@@ -10808,6 +10812,36 @@ void GLCanvas3D::_render_fit_camera_toolbar()
     }
 
     ImGui::PopStyleVar(2);
+
+    ImGui::SameLine();
+    if (imgui.button(lens_label))
+        ImGui::OpenPopup("ViewportLens");
+    if (ImGui::BeginPopup("ViewportLens")) {
+        Camera& camera = get_active_camera();
+        const bool perspective = camera.get_type() == Camera::EType::Perspective;
+        if (ImGui::RadioButton(_utf8("Perspective").c_str(), perspective) && !perspective) {
+            camera.set_type(Camera::EType::Perspective);
+            request_extra_frame();
+        }
+        ImGui::SameLine();
+        if (ImGui::RadioButton(_utf8("Orthographic").c_str(), !perspective) && perspective) {
+            camera.set_type(Camera::EType::Ortho);
+            request_extra_frame();
+        }
+
+        if (camera.get_type() == Camera::EType::Perspective) {
+            ImGui::TextUnformatted(_utf8("Focal length (35 mm equivalent)").c_str());
+            ImGui::SetNextItemWidth(12.0f * font_size);
+            float focal_length = float(camera.get_focal_length_mm());
+            if (ImGui::SliderFloat("##FocalLength", &focal_length, Camera::MinFocalLengthMm, Camera::MaxFocalLengthMm,
+                                  "%.1f mm", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {
+                camera.set_focal_length_mm(focal_length);
+                wxGetApp().app_config->set("viewport_focal_length_mm", float_to_string_decimal_point(camera.get_focal_length_mm()));
+                request_extra_frame();
+            }
+        }
+        ImGui::EndPopup();
+    }
 
     imgui.end();
 }

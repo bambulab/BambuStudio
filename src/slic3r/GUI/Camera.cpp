@@ -21,6 +21,9 @@ double Camera::FrustrumZMargin = 10.0;
 double Camera::MaxFovDeg = 60.0;
 double Camera::ZoomUnit = 0.1;
 
+// Use the width of a 35 mm full-frame sensor for the viewport's equivalent focal length.
+static constexpr double ViewportSensorWidthMm = 36.0;
+
 std::string Camera::get_type_as_string() const
 {
     switch (m_type)
@@ -37,6 +40,8 @@ void Camera::set_type(EType type)
     if (m_type != type && (type == EType::Ortho || type == EType::Perspective)) {
         reset_dolly();
         m_type = type;
+        if (m_type == EType::Perspective && m_focal_length_mm && m_viewport[2] > 0)
+            set_distance(focal_length_in_pixels() / m_zoom);
         if (m_update_config_on_type_change_enabled) {
             wxGetApp().app_config->set_bool("use_perspective_camera", m_type == EType::Perspective);
             wxGetApp().app_config->save();
@@ -75,14 +80,17 @@ void Camera::set_target(const Vec3d& target)
 
 void Camera::set_zoom(double zoom, bool dolly)
 {
+    const bool fixed_lens = m_type == EType::Perspective && m_focal_length_mm.has_value();
     // Don't allow to zoom too far outside the scene.
-    const double zoom_min = min_zoom();
+    // A lens change can already have taken the view past a dolly limit.
+    const double zoom_min = fixed_lens ? std::min(min_zoom(), m_zoom) : min_zoom();
     if (zoom_min > 0.0)
         zoom = std::max(zoom, zoom_min);
 
     // Don't allow to zoom too close to the scene.
-    const double new_zoom = std::min(zoom, max_zoom());
-    if (dolly && m_type == EType::Perspective && new_zoom != m_zoom) {
+    const double zoom_max = fixed_lens ? std::max(max_zoom(), m_zoom) : max_zoom();
+    const double new_zoom = std::min(zoom, zoom_max);
+    if ((dolly || fixed_lens) && m_type == EType::Perspective && new_zoom != m_zoom) {
         if (!m_distance_before_dolly)
             m_distance_before_dolly = m_distance;
 
@@ -299,6 +307,22 @@ double Camera::get_fov() const
     };
 }
 
+double Camera::get_focal_length_mm() const
+{
+    return m_focal_length_mm.value_or(ViewportSensorWidthMm * m_zoom * m_distance / std::max(1, m_viewport[2]));
+}
+
+void Camera::set_focal_length_mm(double focal_length)
+{
+    if (std::isfinite(focal_length) && focal_length > 0.0)
+        m_focal_length_mm = std::clamp(focal_length, double(MinFocalLengthMm), double(MaxFocalLengthMm));
+}
+
+double Camera::focal_length_in_pixels() const
+{
+    return get_focal_length_mm() * m_viewport[2] / ViewportSensorWidthMm;
+}
+
 void Camera::apply_viewport(int x, int y, unsigned int w, unsigned int h)
 {
     glsafe(::glViewport(x, y, w, h));
@@ -323,6 +347,10 @@ void Camera::apply_projection(const BoundingBoxf3& box, double near_z, double fa
 
     w = 0.5 * (double)m_viewport[2];
     h = 0.5 * (double)m_viewport[3];
+
+    // Derive the scale at the target from the lens without moving the camera.
+    if (m_type == EType::Perspective && m_focal_length_mm && m_viewport[2] > 0)
+        m_zoom = focal_length_in_pixels() / m_distance;
 
     const double inv_zoom = get_inv_zoom();
     w *= inv_zoom;
@@ -402,23 +430,30 @@ void Camera::zoom_to_box(const BoundingBoxf3& box, double margin_factor)
 {
     // Calculate the zoom factor needed to adjust the view around the given box.
     const double zoom = calc_zoom_to_bounding_box_factor(box, margin_factor);
-    if (zoom > 0.0) {
-        reset_dolly();
-        m_zoom = zoom;
-        // center view around box center
-        set_target(box.center());
-    }
+    if (zoom > 0.0)
+        frame_at_zoom(box.center(), zoom, box);
 }
 
 void Camera::zoom_to_volumes(const GLVolumePtrs& volumes, double margin_factor)
 {
     Vec3d center;
-    const double zoom = calc_zoom_to_volumes_factor(volumes, center, margin_factor);
-    if (zoom > 0.0) {
-        reset_dolly();
-        m_zoom = zoom;
-        // center view around the calculated center
-        set_target(center);
+    BoundingBoxf3 box;
+    const double zoom = calc_zoom_to_volumes_factor(volumes, center, box, margin_factor);
+    if (zoom > 0.0)
+        frame_at_zoom(center, zoom, box);
+}
+
+void Camera::frame_at_zoom(const Vec3d& target, double zoom, const BoundingBoxf3& box)
+{
+    reset_dolly();
+    m_zoom = zoom;
+    set_target(target);
+    if (m_type == EType::Perspective && m_focal_length_mm && m_viewport[2] > 0) {
+        // Size the frustum at the front of the bounds so even a wide lens fits deep models.
+        const double front_extent = m_distance + box.transformed(m_view_matrix).max.z();
+        const double focal_pixels = focal_length_in_pixels();
+        set_distance(focal_pixels / zoom + std::max(0.0, front_extent));
+        m_zoom = focal_pixels / m_distance;
     }
 }
 
@@ -587,9 +622,14 @@ void Camera::set_rotation(const Transform3d &rotation, const Vec3d &pivot)
     update_zenit();
 }
 
+bool Camera::allows_close_view() const
+{
+    return m_type == EType::Perspective && (m_distance_before_dolly || m_focal_length_mm);
+}
+
 double Camera::min_near_z() const
 {
-    return m_distance_before_dolly ? std::clamp(0.01 * m_distance, 0.1, FrustrumMinNearZ) : FrustrumMinNearZ;
+    return allows_close_view() ? std::clamp(0.01 * m_distance, 0.1, FrustrumMinNearZ) : FrustrumMinNearZ;
 }
 
 std::pair<double, double> Camera::calc_tight_frustrum_zs_around(const BoundingBoxf3& box)
@@ -616,7 +656,7 @@ std::pair<double, double> Camera::calc_tight_frustrum_zs_around(const BoundingBo
     const double min_near = min_near_z();
     if (near_z < min_near)
     {
-        if (m_distance_before_dolly) {
+        if (allows_close_view()) {
             // Allow close views without pushing the camera out of the scene bounds.
             far_z = std::max(far_z, min_near + FrustrumMinZRange);
         } else {
@@ -705,7 +745,7 @@ void Camera::reset_dolly()
     }
 }
 
-double Camera::calc_zoom_to_volumes_factor(const GLVolumePtrs& volumes, Vec3d& center, double margin_factor) const
+double Camera::calc_zoom_to_volumes_factor(const GLVolumePtrs& volumes, Vec3d& center, BoundingBoxf3& box, double margin_factor) const
 {
     if (volumes.empty())
         return -1.0;
@@ -717,7 +757,6 @@ double Camera::calc_zoom_to_volumes_factor(const GLVolumePtrs& volumes, Vec3d& c
     const Vec3d up = get_dir_up();
     const Vec3d forward = get_dir_forward();
 
-    BoundingBoxf3 box;
     for (const GLVolume* volume : volumes) {
         box.merge(volume->transformed_bounding_box());
     }

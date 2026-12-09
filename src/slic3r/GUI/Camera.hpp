@@ -25,6 +25,8 @@ struct Camera
     static double FrustrumZMargin;
     static double MaxFovDeg;
     static double ZoomUnit;
+    static constexpr float MinFocalLengthMm = 14.0f;
+    static constexpr float MaxFocalLengthMm = 150.0f;
 
     enum class EType : unsigned char
     {
@@ -62,9 +64,10 @@ private:
     // Distance between camera position and camera target measured along the camera Z axis
     double m_distance{ DefaultDistance };
     std::optional<double> m_distance_before_dolly;
+    std::optional<double> m_focal_length_mm;
     double m_gui_scale{ 1.0 };
 
-    std::array<int, 4> m_viewport;
+    std::array<int, 4> m_viewport{};
     Transform3d m_view_matrix{ Transform3d::Identity() };
     // We are calculating the rotation part of the m_view_matrix from m_view_rotation.
     Eigen::Quaterniond m_view_rotation{ 1.0, 0.0, 0.0, 0.0 };
@@ -132,6 +135,9 @@ public:
     const std::pair<double, double>& get_z_range() const { return m_frustrum_zs; }
 
     double get_fov() const;
+    double get_focal_length_mm() const;
+    void set_focal_length_mm(double focal_length);
+    bool has_fixed_focal_length() const { return m_focal_length_mm.has_value(); }
 
     void apply_viewport(int x, int y, unsigned int w, unsigned int h);
     // Calculates and applies the projection matrix tighting the frustrum z range around the given box.
@@ -177,9 +183,12 @@ public:
 private:
     // returns tight values for nearZ and farZ plane around the given bounding box
     std::pair<double, double> calc_tight_frustrum_zs_around(const BoundingBoxf3& box);
+    bool allows_close_view() const;
     double min_near_z() const;
+    double focal_length_in_pixels() const;
+    void frame_at_zoom(const Vec3d& target, double zoom, const BoundingBoxf3& box);
     double calc_zoom_to_bounding_box_factor(const BoundingBoxf3& box, double margin_factor = DefaultZoomToBoxMarginFactor) const;
-    double calc_zoom_to_volumes_factor(const GLVolumePtrs& volumes, Vec3d& center, double margin_factor = DefaultZoomToVolumesMarginFactor) const;
+    double calc_zoom_to_volumes_factor(const GLVolumePtrs& volumes, Vec3d& center, BoundingBoxf3& box, double margin_factor) const;
     void   set_distance(double distance);
     void   reset_dolly();
 
