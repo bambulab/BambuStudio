@@ -5747,10 +5747,7 @@ void GLCanvas3D::on_gesture(wxGestureEvent &evt)
             last_rotate = 0;
         auto rotate = static_cast<wxRotateGestureEvent&>(evt).GetRotationAngle() - last_rotate;
         last_rotate += rotate;
-        if (const std::optional<Vec3d> orbit_target = _get_camera_orbit_target())
-            camera.rotate_on_sphere_with_target(-rotate, 0, rotate_limit, *orbit_target);
-        else
-            camera.rotate_on_sphere(-rotate, 0, rotate_limit);
+        camera.rotate_on_sphere_with_target(-rotate, 0, rotate_limit, _get_camera_orbit_target().value_or(camera.get_target()));
     }
     m_dirty = true;
 }
@@ -6219,10 +6216,11 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 }
                 else {
 #ifdef SUPPORT_FEEE_CAMERA
-                    if (wxGetApp().app_config->get("use_free_camera") == "1")
+                    if (wxGetApp().app_config->get("use_free_camera") == "1") {
                         // Virtual track ball (similar to the 3DConnexion mouse).
-                        get_active_camera().rotate_local_around_target(Vec3d(rot.y(), rot.x(), 0.));
-                    else {
+                        Camera& camera = get_active_camera();
+                        camera.rotate_local_with_target(Vec3d(rot.y(), rot.x(), 0.), _get_camera_orbit_target().value_or(camera.get_target()));
+                    } else {
 #endif
                         // Forces camera right vector to be parallel to XY plane in case it has been misaligned using the 3D mouse free rotation.
                         // It is cheaper to call this function right away instead of testing wxGetApp().plater()->get_mouse3d_controller().connected(),
@@ -6243,10 +6241,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                                 m_rotation_center(2) = 0.f;
                             }
                             camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, m_rotation_center);
-                        } else if (const std::optional<Vec3d> orbit_target = _get_camera_orbit_target()) {
-                            camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, *orbit_target);
                         } else {
-                            camera.rotate_on_sphere(rot.x(), rot.y(), rotate_limit);
+                            camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, _get_camera_orbit_target().value_or(camera.get_target()));
                         }
 #ifdef SUPPORT_FEEE_CAMERA
                     }
@@ -7925,10 +7921,7 @@ void GLCanvas3D::_render_3d_navigator()
         }
         // Rotate back
         m = m * (coord_mapping_transform.inverse());
-        if (const std::optional<Vec3d> pivot = _get_camera_orbit_target())
-            camera.set_rotation(m, *pivot);
-        else
-            camera.set_rotation(m);
+        camera.set_rotation(m, _get_camera_orbit_target().value_or(camera.get_target()));
 
         request_extra_frame();
     }
@@ -8761,24 +8754,20 @@ void GLCanvas3D::_update_camera_zoom(double target_zoom, const Point& anchor, bo
 
 std::optional<Vec3d> GLCanvas3D::_get_camera_orbit_target() const
 {
-    if (!m_selection.is_empty())
-        return m_selection.get_bounding_box().center();
-
-    // Assembly view (and paint gizmo) orbit around the current step's parts, or
-    // the whole model when no step is active, instead of the build plate.
+    // Assembly and painting use the selection, current step, or model as their pivot.
     if (m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.is_paint_gizmo()) {
+        if (!m_selection.is_empty())
+            return m_selection.get_bounding_box().center();
         const BoundingBoxf3 step_box = assembly_current_step_bounding_box();
         if (step_box.defined)
             return step_box.center();
         return volumes_bounding_box(is_volumes_limit_to_expand_plate()).center();
     }
 
-    if (wxGetApp().plater() == nullptr)
-        return std::nullopt;
-
-    PartPlate *plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
-    if (plate)
-        return plate->get_bounding_box().center();
+    if (wxGetApp().app_config->get_bool("viewport_orbit_around_plate") && wxGetApp().plater() != nullptr) {
+        if (PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate())
+            return plate->get_bounding_box().center();
+    }
 
     return std::nullopt;
 }
@@ -10835,12 +10824,20 @@ void GLCanvas3D::_render_fit_camera_toolbar()
         const auto perspective_label = _utf8("Perspective");
         const auto orthographic_label = _utf8("Orthographic");
         const auto focal_label = _utf8("Focal length (35 mm equivalent)");
+        const auto camera_target_label = _utf8("Camera target");
+        const auto plate_center_label = _utf8("Plate center");
+        const bool show_orbit_controls = !is_assembly && !m_gizmos.is_paint_gizmo();
         const auto& style = ImGui::GetStyle();
-        const float projection_width = ImGui::CalcTextSize(perspective_label.c_str()).x +
-            ImGui::CalcTextSize(orthographic_label.c_str()).x +
+        const float radio_pair_spacing =
             2.0f * (ImGui::GetFrameHeight() + style.ItemInnerSpacing.x) + style.ItemSpacing.x;
+        const float projection_width = ImGui::CalcTextSize(perspective_label.c_str()).x +
+            ImGui::CalcTextSize(orthographic_label.c_str()).x + radio_pair_spacing;
+        const float orbit_width = ImGui::CalcTextSize(camera_target_label.c_str()).x +
+            ImGui::CalcTextSize(plate_center_label.c_str()).x + radio_pair_spacing;
         const float gap = 0.5f * font_size;
-        const float desired_width = std::ceil(std::max(projection_width, ImGui::CalcTextSize(focal_label.c_str()).x) + 2.0f * style.WindowPadding.x);
+        const float content_width = std::max({projection_width, ImGui::CalcTextSize(focal_label.c_str()).x,
+                                              show_orbit_controls ? orbit_width : 0.0f});
+        const float desired_width = std::ceil(content_width + 2.0f * style.WindowPadding.x);
         const float viewport_width = ImGui::GetIO().DisplaySize.x;
         const float popup_width = std::min(desired_width, std::max(1.0f, viewport_width - 2.0f * gap));
         const float popup_x = std::clamp(camera_button_pos.x, gap, std::max(gap, viewport_width - popup_width - gap));
@@ -10871,6 +10868,23 @@ void GLCanvas3D::_render_fit_camera_toolbar()
                                       "%.1f mm", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {
                     camera.set_focal_length_mm(focal_length);
                     wxGetApp().app_config->set("viewport_focal_length_mm", float_to_string_decimal_point(camera.get_focal_length_mm()));
+                    request_extra_frame();
+                }
+            }
+            if (show_orbit_controls) {
+                ImGui::Separator();
+                ImGui::TextWrapped("%s", _utf8("Orbit around").c_str());
+                auto& config = *wxGetApp().app_config;
+                const bool orbit_around_plate = config.get_bool("viewport_orbit_around_plate");
+                const bool orbit_single_row = ImGui::GetContentRegionAvail().x >= orbit_width;
+                if (ImGui::RadioButton(camera_target_label.c_str(), !orbit_around_plate) && orbit_around_plate) {
+                    config.set_bool("viewport_orbit_around_plate", false);
+                    request_extra_frame();
+                }
+                if (orbit_single_row)
+                    ImGui::SameLine();
+                if (ImGui::RadioButton(plate_center_label.c_str(), orbit_around_plate) && !orbit_around_plate) {
+                    config.set_bool("viewport_orbit_around_plate", true);
                     request_extra_frame();
                 }
             }
