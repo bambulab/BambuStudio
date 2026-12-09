@@ -5456,6 +5456,14 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
     }
 }
 
+static void pan_camera(Camera& camera, const Vec2d& delta_pixels)
+{
+    // get_inv_zoom() is world units per pixel at the orbit target. Using the
+    // near plane for this conversion makes the pan slow down as it gets closer.
+    camera.translate(camera.get_inv_zoom() *
+        (delta_pixels.y() * camera.get_dir_up() - delta_pixels.x() * camera.get_dir_right()));
+}
+
 void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 {
 #ifdef WIN32
@@ -5522,15 +5530,8 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 #ifdef __WXMSW__
     if (evt.ShiftDown()) {
         const bool is_horizontal = (evt.GetWheelAxis() == wxMOUSE_WHEEL_HORIZONTAL);
-        Camera& camera = get_active_camera();
-        const Size cnv_size = get_canvas_size();
         const double pixels = (double)evt.GetWheelRotation() / (double)evt.GetWheelDelta() * 20.0;
-        double dx = is_horizontal ? pixels : 0.0;
-        double dy = is_horizontal ? 0.0 : -pixels;
-        float z = 0.0f;
-        const Vec3d p1 = _mouse_to_3d(camera, {cnv_size.get_width() * 0.5,        cnv_size.get_height() * 0.5}, &z);
-        const Vec3d p2 = _mouse_to_3d(camera, {cnv_size.get_width() * 0.5 - dx,   cnv_size.get_height() * 0.5 - dy}, &z);
-        camera.set_target(camera.get_target() + p1 - p2);
+        pan_camera(get_active_camera(), is_horizontal ? Vec2d(-pixels, 0.0) : Vec2d(0.0, pixels));
         m_dirty = true;
         return;
     }
@@ -5719,12 +5720,12 @@ void GLCanvas3D::on_gesture(wxGestureEvent &evt)
 
     auto & camera = get_active_camera();
     if (evt.GetEventType() == wxEVT_GESTURE_PAN) {
-        auto p = evt.GetPosition();
-        auto d = static_cast<wxPanGestureEvent&>(evt).GetDelta();
-        float z = 0;
-        const Vec3d &p2 = _mouse_to_3d(camera, {p.x, p.y}, &z);
-        const Vec3d &p1 = _mouse_to_3d(camera, {p.x - d.x, p.y - d.y}, &z);
-        camera.set_target(camera.get_target() + p1 - p2);
+        const auto delta = static_cast<wxPanGestureEvent&>(evt).GetDelta();
+        Vec2d delta_pixels(delta.x, delta.y);
+#if ENABLE_RETINA_GL
+        delta_pixels *= m_retina_helper->get_scale_factor();
+#endif
+        pan_camera(camera, delta_pixels);
     } else if (evt.GetEventType() == wxEVT_GESTURE_ZOOM) {
         static float zoom_start = 1;
         if (evt.IsGestureStart())
@@ -6263,11 +6264,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         else if (evt.MiddleIsDown() || evt.RightIsDown()) {
             // If dragging over blank area with right button, pan.
             if (m_mouse.is_start_position_2D_defined()) {
-                // get point in model space at Z = 0
-                float z = 0.0f;
                 Camera& camera = get_active_camera();
-                const Vec3d& cur_pos = _mouse_to_3d(camera, pos, &z);
-                Vec3d orig = _mouse_to_3d(camera, m_mouse.drag.start_position_2D, &z);
 #ifdef SUPPORT_FREE_CAMERA
                 if (this->m_canvas_type != ECanvasType::CanvasAssembleView) {
                     if (wxGetApp().app_config->get("use_free_camera") != "1")
@@ -6279,7 +6276,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 }
 #endif
 
-                camera.set_target(camera.get_target() + orig - cur_pos);
+                pan_camera(camera, (pos - m_mouse.drag.start_position_2D).cast<double>());
                 m_dirty = true;
                 m_mouse.ignore_right_up = true;
             }
@@ -10728,13 +10725,9 @@ void GLCanvas3D::_render_fit_camera_toolbar()
     ImGuiWrapper &imgui         = *wxGetApp().imgui();
 
     bool is_assembly = (m_canvas_type == ECanvasType::CanvasAssembleView);
-    int  button_count = is_assembly ? 5 : 1;
+    int  button_count = is_assembly ? 5 : 2;
     float window_width  = button_icon_size.x * button_count + imgui.scaled(2.0f) * button_count;
     float window_height = button_icon_size.y + imgui.scaled(2.0f);
-    const auto lens_label = _L("Lens");
-    const auto& style = ImGui::GetStyle();
-    if (!is_assembly)
-        window_width += ImGui::CalcTextSize(into_u8(lens_label).c_str()).x + 2.0f * style.FramePadding.x + style.ItemSpacing.x;
 
     Size cnv_size              = get_canvas_size();
     m_fit_camrea_button_pos[1] = cnv_size.get_height() - button_icon_size[1] - 20 * m_sc;
@@ -10746,7 +10739,7 @@ void GLCanvas3D::_render_fit_camera_toolbar()
     imgui.begin(_L("Fit camera"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                                            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);//
 
-    // Window holds the fit-camera button plus (in assembly) the camera lock icon.
+    // The toolbar holds Fit Camera, the assembly camera lock, and the lens controls.
     if (is_assembly_fit) {
         const ImVec2 wp = ImGui::GetWindowPos();
         const ImVec2 ws = ImGui::GetWindowSize();
@@ -10813,34 +10806,76 @@ void GLCanvas3D::_render_fit_camera_toolbar()
 
     ImGui::PopStyleVar(2);
 
-    ImGui::SameLine();
-    if (imgui.button(lens_label))
-        ImGui::OpenPopup("ViewportLens");
-    if (ImGui::BeginPopup("ViewportLens")) {
-        Camera& camera = get_active_camera();
-        const bool perspective = camera.get_type() == Camera::EType::Perspective;
-        if (ImGui::RadioButton(_utf8("Perspective").c_str(), perspective) && !perspective) {
-            camera.set_type(Camera::EType::Perspective);
-            request_extra_frame();
-        }
-        ImGui::SameLine();
-        if (ImGui::RadioButton(_utf8("Orthographic").c_str(), !perspective) && perspective) {
-            camera.set_type(Camera::EType::Ortho);
-            request_extra_frame();
-        }
+    static ImTextureID camera_icon = (ImTextureID)0;
+    if (camera_icon == (ImTextureID)0)
+        IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/viewport_camera.svg", 64, 64, camera_icon);
 
-        if (camera.get_type() == Camera::EType::Perspective) {
-            ImGui::TextUnformatted(_utf8("Focal length (35 mm equivalent)").c_str());
-            ImGui::SetNextItemWidth(12.0f * font_size);
-            float focal_length = float(camera.get_focal_length_mm());
-            if (ImGui::SliderFloat("##FocalLength", &focal_length, Camera::MinFocalLengthMm, Camera::MaxFocalLengthMm,
-                                  "%.1f mm", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {
-                camera.set_focal_length_mm(focal_length);
-                wxGetApp().app_config->set("viewport_focal_length_mm", float_to_string_decimal_point(camera.get_focal_length_mm()));
+    ImGui::SameLine();
+    if (ImGui::InvisibleButton("ViewportCamera", button_icon_size))
+        ImGui::OpenPopup("ViewportLens");
+    const ImVec2 camera_button_pos = ImGui::GetItemRectMin();
+    const bool lens_open = ImGui::IsPopupOpen("ViewportLens");
+    const bool camera_hovered = ImGui::IsItemHovered();
+    const float radius = 0.5f * button_icon_size.x;
+    const ImVec2 center(camera_button_pos.x + radius, camera_button_pos.y + radius);
+    const ImU32 background = m_is_dark ? IM_COL32(52, 52, 52, 230) : IM_COL32(255, 255, 255, 220);
+    const ImU32 camera_tint = lens_open || camera_hovered ? IM_COL32(0, 174, 66, 255) :
+        m_is_dark ? IM_COL32(224, 224, 224, 255) : IM_COL32(107, 107, 107, 255);
+    const float icon_radius = 0.55f * radius;
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    draw_list->AddCircleFilled(center, radius, background);
+    draw_list->AddImage(camera_icon, ImVec2(center.x - icon_radius, center.y - icon_radius),
+        ImVec2(center.x + icon_radius, center.y + icon_radius), ImVec2(0, 0), ImVec2(1, 1), camera_tint);
+    if (camera_hovered && !lens_open) {
+        const auto tip = _L("Viewport camera");
+        imgui.tooltip(tip, ImGui::CalcTextSize(into_u8(tip).c_str()).x + imgui.scaled(2.0f));
+    }
+
+    if (lens_open) {
+        const auto perspective_label = _utf8("Perspective");
+        const auto orthographic_label = _utf8("Orthographic");
+        const auto focal_label = _utf8("Focal length (35 mm equivalent)");
+        const auto& style = ImGui::GetStyle();
+        const float projection_width = ImGui::CalcTextSize(perspective_label.c_str()).x +
+            ImGui::CalcTextSize(orthographic_label.c_str()).x +
+            2.0f * (ImGui::GetFrameHeight() + style.ItemInnerSpacing.x) + style.ItemSpacing.x;
+        const float gap = 0.5f * font_size;
+        const float desired_width = std::ceil(std::max(projection_width, ImGui::CalcTextSize(focal_label.c_str()).x) + 2.0f * style.WindowPadding.x);
+        const float viewport_width = ImGui::GetIO().DisplaySize.x;
+        const float popup_width = std::min(desired_width, std::max(1.0f, viewport_width - 2.0f * gap));
+        const float popup_x = std::clamp(camera_button_pos.x, gap, std::max(gap, viewport_width - popup_width - gap));
+        const float popup_bottom = camera_button_pos.y - gap;
+        ImGui::SetNextWindowSize(ImVec2(popup_width, 0), ImGuiCond_Always);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(popup_width, std::max(1.0f, popup_bottom - gap)));
+        ImGui::SetNextWindowPos(ImVec2(popup_x, popup_bottom), ImGuiCond_Always, ImVec2(0, 1));
+        if (ImGui::BeginPopup("ViewportLens", ImGuiWindowFlags_NoMove)) {
+            Camera& camera = get_active_camera();
+            const bool perspective = camera.get_type() == Camera::EType::Perspective;
+            const bool single_row = ImGui::GetContentRegionAvail().x >= projection_width;
+            if (ImGui::RadioButton(perspective_label.c_str(), perspective) && !perspective) {
+                camera.set_type(Camera::EType::Perspective);
                 request_extra_frame();
             }
+            if (single_row)
+                ImGui::SameLine();
+            if (ImGui::RadioButton(orthographic_label.c_str(), !perspective) && perspective) {
+                camera.set_type(Camera::EType::Ortho);
+                request_extra_frame();
+            }
+
+            if (camera.get_type() == Camera::EType::Perspective) {
+                ImGui::TextWrapped("%s", focal_label.c_str());
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                float focal_length = float(camera.get_focal_length_mm());
+                if (ImGui::SliderFloat("##FocalLength", &focal_length, Camera::MinFocalLengthMm, Camera::MaxFocalLengthMm,
+                                      "%.1f mm", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {
+                    camera.set_focal_length_mm(focal_length);
+                    wxGetApp().app_config->set("viewport_focal_length_mm", float_to_string_decimal_point(camera.get_focal_length_mm()));
+                    request_extra_frame();
+                }
+            }
+            ImGui::EndPopup();
         }
-        ImGui::EndPopup();
     }
 
     imgui.end();
