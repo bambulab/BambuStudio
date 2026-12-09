@@ -2,10 +2,24 @@
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/Selection.hpp"
 
 #include <algorithm>
 
 using namespace Slic3r;
+
+static DynamicPrintConfig placement_config()
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_filaments(2);
+    config.set_key_value("filament_colour", new ConfigOptionStrings({"#E8DBB7", "#FF0000"}));
+    config.set_key_value("filament_type", new ConfigOptionStrings({"PLA", "PLA"}));
+    config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75}));
+    config.set_key_value("filament_map", new ConfigOptionInts({1, 1}));
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+    return config;
+}
 
 TEST_CASE("Appending a clipboard object observes sequential print height limits", "[object_clipboard][placement]")
 {
@@ -54,13 +68,7 @@ TEST_CASE("Spiral vase paste validation detects multiple regions with the same f
 
 TEST_CASE("Sliced clipboard nozzle footprints follow the configured filament regions", "[object_clipboard][placement]")
 {
-    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_num_filaments(2);
-    config.set_key_value("filament_colour", new ConfigOptionStrings({"#E8DBB7", "#FF0000"}));
-    config.set_key_value("filament_type", new ConfigOptionStrings({"PLA", "PLA"}));
-    config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75}));
-    config.set_key_value("filament_map", new ConfigOptionInts({1, 1}));
-    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+    DynamicPrintConfig config = placement_config();
     Model model;
     auto* object = model.add_object("Two filament regions", "", TriangleMesh(its_make_cube(20, 10, 2)));
     object->add_instance()->set_offset(Vec3d(40, 20, 0));
@@ -83,4 +91,179 @@ TEST_CASE("Sliced clipboard nozzle footprints follow the configured filament reg
     REQUIRE(second != footprints.end());
     CHECK(first->hull.bounding_box().min.x() < second->hull.bounding_box().min.x());
     CHECK(first->hull.bounding_box().max.x() < second->hull.bounding_box().max.x());
+}
+
+TEST_CASE("Clipboard nozzle reach uses emitted features on an unpainted part", "[object_clipboard][placement]")
+{
+    DynamicPrintConfig config = placement_config();
+    Model model;
+    auto* object = model.add_object("Unpainted", "", TriangleMesh(its_make_cube(20, 20, 3)));
+    object->add_instance()->set_offset(Vec3d(40, 40, 0));
+    object->ensure_on_bed();
+    object->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+    object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+
+    SECTION("Zero density emits no paths for the sparse infill filament") {
+        Print print;
+        print.apply(model, config);
+        const auto paths = print.filament_footprints();
+        REQUIRE(paths.size() == 1);
+        CHECK(paths.front().filament == 1);
+    }
+    SECTION("Solid fill covers less of the bed than the outside walls") {
+        object->config.set_key_value("solid_infill_filament", new ConfigOptionInt(2));
+        Print print;
+        print.apply(model, config);
+        const auto paths = print.filament_footprints();
+        REQUIRE(paths.size() == 2);
+        CHECK(paths[0].filament == 1);
+        CHECK(paths[1].filament == 2);
+        CHECK(paths[1].hull.bounding_box().size().x() < paths[0].hull.bounding_box().size().x());
+    }
+    SECTION("A separate raft filament extends outside the part at a lower height") {
+        object->config.set_key_value("raft_layers", new ConfigOptionInt(3));
+        object->config.set_key_value("raft_expansion", new ConfigOptionFloat(5));
+        object->config.set_key_value("support_filament", new ConfigOptionInt(2));
+        object->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+        Print print;
+        print.apply(model, config);
+        const auto paths = print.filament_footprints();
+        REQUIRE(paths.size() == 2);
+        CHECK(paths[1].hull.bounding_box().size().x() > paths[0].hull.bounding_box().size().x());
+        CHECK(paths[1].max_z < paths[0].max_z);
+    }
+}
+
+TEST_CASE("A clipboard plate preview sizes a newly materialized tower using the staged palette", "[object_clipboard][placement]")
+{
+    DynamicPrintConfig config = placement_config();
+    config.set_key_value("prime_tower_rib_wall", new ConfigOptionBool(true));
+    config.set_key_value("prime_tower_brim_width", new ConfigOptionFloat(3));
+    config.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    config.set_key_value("enable_wrapping_detection", new ConfigOptionBool(false));
+    Model empty, staged;
+    GUI::PartPlate plate(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &empty);
+    plate.set_index(0);
+    auto* first = staged.add_object("First", "", TriangleMesh(its_make_cube(10, 10, 5)));
+    first->add_instance()->set_offset(Vec3d(30, 30, 0));
+    first->ensure_on_bed();
+    first->config.set_key_value("extruder", new ConfigOptionInt(1));
+    auto* second = staged.add_object("Second", "", TriangleMesh(its_make_cube(10, 10, 45)));
+    second->add_instance()->set_offset(Vec3d(150, 150, 0));
+    second->ensure_on_bed();
+    second->config.set_key_value("extruder", new ConfigOptionInt(2));
+
+    auto preview = plate.make_tower_preview(staged);
+    const auto slots = preview->get_extruders_under_cli(true, config);
+    REQUIRE(slots == std::vector<int>{1, 2});
+    Vec3d pos, size;
+    const auto shape = preview->estimate_wipe_tower_polygon(config, -1, pos, size, 1, 2, false, false, &slots);
+    CHECK(size.x() > 0.);
+    CHECK(size.z() == Approx(45.));
+    CHECK(unscaled(shape.poly.contour.bounding_box().size().x()) == Approx(size.x() + 6.).margin(0.001));
+}
+
+TEST_CASE("Sequential clearance follows rotated hulls inside overlapping bounding boxes", "[object_clipboard][placement]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"print_sequence", "by object"}, {"nozzle_height", 10}});
+    Model model;
+    for (const Vec2d& offset : {Vec2d(70, 70), Vec2d(85, 55)}) {
+        auto* bar = model.add_object("Bar", "", TriangleMesh(its_make_cube(80, 2, 2)));
+        auto* instance = bar->add_instance();
+        instance->set_rotation(Vec3d(0., 0., PI / 4));
+        instance->set_offset(to_3d(offset, 0.));
+        bar->ensure_on_bed();
+    }
+    const auto& first = *model.objects[0];
+    const auto& second = *model.objects[1];
+    REQUIRE(first.convex_hull_2d(first.instances.front()->get_matrix()).bounding_box().overlap(
+        second.convex_hull_2d(second.instances.front()->get_matrix()).bounding_box()));
+    Print print;
+    print.apply(model, config);
+    CHECK(print.sequential_clearance_offset() > 0.f);
+    CHECK(Print::sequential_print_clearance_valid(print).string.empty());
+}
+
+TEST_CASE("Sequential clipboard retries can place an object outside the rod collision band", "[object_clipboard][placement]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"print_sequence", "by object"}, {"extruder_clearance_height_to_rod", 25},
+        {"extruder_clearance_height_to_lid", 100}, {"extruder_clearance_dist_to_rod", 40}
+    });
+    Model model;
+    auto* fixed = model.add_object("Already on plate", "", TriangleMesh(its_make_cube(10, 10, 50)));
+    fixed->add_instance()->set_offset(Vec3d(20, 50, 0));
+    fixed->ensure_on_bed();
+    auto* incoming = model.add_object("Clipboard", "", TriangleMesh(its_make_cube(10, 10, 5)));
+    auto* instance = incoming->add_instance();
+    incoming->ensure_on_bed();
+    const ExPolygons room{ExPolygon(Polygon::new_scale({Vec2d(150, 20), Vec2d(180, 20), Vec2d(180, 200), Vec2d(150, 200)}))};
+    const Vec2d preferred(150, 50);
+    const auto safe = [&](const Vec2d& position) {
+        instance->set_offset(to_3d(position, instance->get_offset().z()));
+        incoming->invalidate_bounding_box();
+        Print print;
+        print.apply(model, config);
+        return Print::sequential_print_clearance_valid(print).string.empty();
+    };
+    REQUIRE_FALSE(safe(preferred));
+    const auto alternatives = GUI::StudioObjectClipboard::alternate_paste_shifts(room, preferred);
+    CHECK(alternatives.size() <= 64);
+    CHECK(std::any_of(alternatives.begin(), alternatives.end(), safe));
+}
+
+TEST_CASE("Clipboard placement validates the required tower on the combined plate", "[object_clipboard][placement]")
+{
+    DynamicPrintConfig config = placement_config();
+    config.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
+    config.set_key_value("prime_tower_rib_wall", new ConfigOptionBool(false));
+    config.set_key_value("prime_tower_width", new ConfigOptionFloat(20));
+    config.set_key_value("prime_tower_brim_width", new ConfigOptionFloat(0));
+    config.set_key_value("filament_prime_volume", new ConfigOptionFloats({40, 40}));
+    config.set_key_value("wipe_tower_x", new ConfigOptionFloats({100}));
+    config.set_key_value("wipe_tower_y", new ConfigOptionFloats({100}));
+    config.set_key_value("wipe_tower_no_sparse_layers", new ConfigOptionBool(false));
+    config.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    config.set_key_value("enable_wrapping_detection", new ConfigOptionBool(false));
+    config.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByLayer));
+    config.set_key_value("extruder_clearance_max_radius", new ConfigOptionFloat(65));
+    config.set_key_value("nozzle_height", new ConfigOptionFloat(4));
+    config.set_key_value("extruder_clearance_height_to_lid", new ConfigOptionFloat(100));
+    config.set_key_value("extruder_clearance_height_to_rod", new ConfigOptionFloat(100));
+
+    Model model;
+    const auto add_part = [&](int filament, const Vec3d& offset) {
+        auto* object = model.add_object("Part", "", TriangleMesh(its_make_cube(8, 8, 20)));
+        object->config.set_key_value("extruder", new ConfigOptionInt(filament));
+        object->volumes.front()->config.set_key_value("extruder", new ConfigOptionInt(filament));
+        object->add_instance()->set_offset(offset);
+        return object;
+    };
+    add_part(1, Vec3d(20, 20, 0));
+    Print print;
+    print.set_plate_origin(Vec3d::Zero());
+    print.set_status_silent();
+    print.apply(model, config);
+    REQUIRE_FALSE(print.has_wipe_tower());
+    CHECK(print.validate_projected_wipe_tower().string.empty());
+
+    auto* pasted = add_part(2, Vec3d(105, 101, 0));
+    print.apply(model, config);
+    REQUIRE(print.has_wipe_tower());
+    CHECK_FALSE(print.validate_projected_wipe_tower().string.empty());
+
+    pasted->instances.front()->set_offset(Vec3d(145, 101, 0));
+    pasted->invalidate_bounding_box();
+    print.apply(model, config);
+    REQUIRE(print.validate_projected_wipe_tower().string.empty());
+    config.set_key_value("wipe_tower_no_sparse_layers", new ConfigOptionBool(true));
+    print.apply(model, config);
+    CHECK_FALSE(print.validate_projected_wipe_tower().string.empty());
+
+    pasted->instances.front()->set_offset(Vec3d(220, 101, 0));
+    pasted->invalidate_bounding_box();
+    print.apply(model, config);
+    CHECK(print.validate_projected_wipe_tower().string.empty());
 }

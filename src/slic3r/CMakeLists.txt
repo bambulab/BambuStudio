@@ -984,8 +984,9 @@ endif()
 # link these libraries.
 if (UNIX AND NOT APPLE)
     find_package(GTK${SLIC3R_GTK} REQUIRED)
-    target_include_directories(libslic3r_gui PRIVATE ${GTK${SLIC3R_GTK}_INCLUDE_DIRS})
-    target_link_libraries(libslic3r_gui ${GTK${SLIC3R_GTK}_LIBRARIES})
+    find_package(X11 REQUIRED)
+    target_include_directories(libslic3r_gui PRIVATE ${GTK${SLIC3R_GTK}_INCLUDE_DIRS} ${X11_X11_INCLUDE_PATH})
+    target_link_libraries(libslic3r_gui ${GTK${SLIC3R_GTK}_LIBRARIES} ${X11_X11_LIB})
 
     pkg_check_modules(WEBKIT2GTK_4_1 QUIET webkit2gtk-4.1)
     if (WEBKIT2GTK_4_1_FOUND)

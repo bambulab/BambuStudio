@@ -326,6 +326,31 @@ TEST_CASE("Copy rejects an invalid editable layer range", "[object_clipboard]")
     CHECK(Clipboard::encode(source, {}, bytes, error));
 }
 
+TEST_CASE("Copy requires a structurally valid variable layer profile", "[object_clipboard]")
+{
+    Model source;
+    auto* object = source.add_object("Cube", "", TriangleMesh(its_make_cube(10, 10, 10)));
+    object->add_instance();
+
+    std::vector<unsigned char> bytes;
+    std::string error;
+    object->layer_height_profile.set({0.5, 0.2, 10., 0.2});
+    CHECK_FALSE(Clipboard::encode(source, {}, bytes, error));
+    object->layer_height_profile.set({0., 0.2, 6., 0.2, 4., 0.15, 10., 0.15});
+    CHECK_FALSE(Clipboard::encode(source, {}, bytes, error));
+    object->layer_height_profile.set({0., 0.2, 10., 0.});
+    CHECK_FALSE(Clipboard::encode(source, {}, bytes, error));
+
+    // Duplicate Z coordinates express a deliberate change in layer thickness.
+    object->layer_height_profile.set({0., 0.2, 4., 0.2, 4., 0.15, 10., 0.15});
+    REQUIRE(Clipboard::encode(source, {}, bytes, error));
+    Model decoded;
+    std::vector<Clipboard::Filament> filaments;
+    REQUIRE(Clipboard::decode(bytes, decoded, filaments, error));
+    REQUIRE(decoded.objects.size() == 1);
+    CHECK(decoded.objects.front()->layer_height_profile.get() == object->layer_height_profile.get());
+}
+
 TEST_CASE("Rejected clipboard data does not replace detached outputs", "[object_clipboard]")
 {
     Model source;

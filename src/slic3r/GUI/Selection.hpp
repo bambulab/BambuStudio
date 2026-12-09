@@ -31,7 +31,10 @@ using ModelObjectPtrs = std::vector<ModelObject*>;
 
 namespace GUI {
 class PartPlate;
-namespace StudioObjectClipboard { struct PlateLayout; }
+namespace StudioObjectClipboard {
+struct PlateLayout;
+std::vector<Vec2d> alternate_paste_shifts(const ExPolygons& room, const Vec2d& preferred);
+}
 
 enum ECoordinatesType : unsigned char {
     World = 0,
@@ -488,14 +491,22 @@ public:
     void paste_from_clipboard();
     const Model* copied_object_model(std::string& error) const;
     // A staged destination can supply a palette and existing objects with updated filament assignments.
-    std::optional<Vec2d> object_model_paste_shift(const Model& model, std::string& error, PresetBundle* staged_bundle = nullptr,
+    struct PastePlacement {
+        Vec2d shift;
+        std::optional<Vec2d> new_wipe_tower_position;
+    };
+    struct PastePlate {
+        int index;
+        std::optional<Vec2d> new_wipe_tower_position;
+    };
+    std::optional<PastePlacement> object_model_paste_shift(const Model& model, std::string& error, PresetBundle* staged_bundle = nullptr,
                                                  const Model* staged_existing_model = nullptr) const;
-    std::optional<std::vector<int>> object_model_paste_plates(const Model& model, const StudioObjectClipboard::PlateLayout& layout,
+    std::optional<std::vector<PastePlate>> object_model_paste_plates(const Model& model, const StudioObjectClipboard::PlateLayout& layout,
                                                              std::string& error, PresetBundle* staged_bundle = nullptr,
                                                              const Model* staged_existing_model = nullptr) const;
     // Use immediately after planning the paste, while the active plate and model are unchanged.
-    void paste_object_model(const Model& model, const Vec2d& shift);
-    void paste_object_model(const Model& model, const StudioObjectClipboard::PlateLayout& layout, const std::vector<int>& destination_plates);
+    void paste_object_model(const Model& model, const PastePlacement& placement);
+    void paste_object_model(const Model& model, const StudioObjectClipboard::PlateLayout& layout, const std::vector<PastePlate>& destination_plates);
     //BBS get selected object instance lists
     std::set<std::pair<int, int>> get_selected_object_instances();
 
@@ -516,10 +527,10 @@ public:
 
 private:
     using PasteObjects = std::vector<std::pair<const ModelObject*, std::vector<const ModelInstance*>>>;
-    std::optional<Vec2d> object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate, std::string& error,
-                                                 PresetBundle& bundle, const Model& existing_model) const;
-    void paste_object_model(const Model& model, const Vec2d& shift, const StudioObjectClipboard::PlateLayout* layout,
-                            const std::vector<int>& destination_plates);
+    std::optional<PastePlacement> object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate, std::string& error,
+                                                 PresetBundle& bundle, const Model& existing_model, bool source_position_only = false) const;
+    void paste_object_model(const Model& model, const PastePlacement& placement, const StudioObjectClipboard::PlateLayout* layout,
+                            const std::vector<PastePlate>& destination_plates);
     void update_valid();
     void update_type();
     void set_caches();

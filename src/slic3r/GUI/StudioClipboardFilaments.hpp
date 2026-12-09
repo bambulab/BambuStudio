@@ -41,9 +41,13 @@ struct Filament
     std::string preset_name;
     std::map<std::string, double> preset_parameters;
     std::optional<MixedFilament> mixed;
+    // Keys are preset extruder/flow variant names, independent of the source row order.
+    std::map<std::string, std::map<std::string, double>> variant_parameters;
 };
 
 bool is_portable_filament_parameter(std::string_view key);
+bool is_portable_filament_variant_parameter(const std::string& key);
+bool is_portable_filament_variant(std::string_view name);
 std::vector<Filament> describe_used_filaments(const Model& model, const PresetBundle& bundle);
 // May mutate the staged bundle on failure. The model is remapped only after every assignment resolves.
 void remap_filaments(Model& model, const std::vector<Filament>& source, PresetBundle& staged_bundle);

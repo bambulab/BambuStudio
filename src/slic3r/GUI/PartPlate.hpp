@@ -358,17 +358,20 @@ public:
     // Non-legacy callers must pass a full config (print + printer + filament presets).
     // hotend_as_extruder_override: <0 read handle_hotend_as_extruder from config,
     // 0 force off, >0 force on. CLI downward_check forces it on for a multi-head target.
-    Vec3d estimate_wipe_tower_size(const DynamicPrintConfig & config, const double w, const double wipe_volume, int extruder_count = 1, int plate_extruder_size = 0, bool use_global_objects = false, bool enable_wrapping_detection = false, bool legacy_behavior = false, int hotend_as_extruder_override = -1) const;
-    arrangement::ArrangePolygon estimate_wipe_tower_polygon(const DynamicPrintConfig & config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int extruder_count = 1, int plate_extruder_size = 0, bool use_global_objects = false, bool legacy_behavior = false) const;
+    Vec3d estimate_wipe_tower_size(const DynamicPrintConfig & config, const double w, const double wipe_volume, int extruder_count = 1, int plate_extruder_size = 0, bool use_global_objects = false, bool enable_wrapping_detection = false, bool legacy_behavior = false, int hotend_as_extruder_override = -1, const std::vector<int>* staged_filaments = nullptr) const;
+    arrangement::ArrangePolygon estimate_wipe_tower_polygon(const DynamicPrintConfig & config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int extruder_count = 1, int plate_extruder_size = 0, bool use_global_objects = false, bool legacy_behavior = false, const std::vector<int>* staged_filaments = nullptr) const;
 
     // "Optimal" first position for this plate's wipe tower: hugs the parts' inflated hull
     // toward the printer's native default direction, then clears forbidden regions. Only
     // the tower moves. out_pos is plate-local. Returns false if no usable position is found.
+    std::unique_ptr<PartPlate> make_tower_preview(Model& staged_model) const;
+    Vec2d initial_wipe_tower_position(const DynamicPrintConfig& config, const Vec3d& size, const Vec2d& avoided) const;
+    Vec2d pull_back_wipe_tower_position(const DynamicPrintConfig& config, const Vec3d& size, const Vec2d& local) const;
     bool compute_optimal_wipe_tower_pos(const DynamicPrintConfig &config, const Vec3d &wt_size, Vec2d &out_pos) const;
     bool check_objects_empty_and_gcode3mf(std::vector<int> &result) const;
     // get used filaments from config, 1 based idx
     std::vector<int> get_extruders(bool conside_custom_gcode = false) const;
-    std::vector<int> get_extruders_under_cli(bool conside_custom_gcode, DynamicPrintConfig& full_config) const;
+    std::vector<int> get_extruders_under_cli(bool conside_custom_gcode, const DynamicPrintConfig& full_config) const;
     std::vector<int> get_extruders_without_support(bool conside_custom_gcode = false) const;
     // get used filaments from gcode result, 1 based idx
     std::vector<int> get_used_filaments();

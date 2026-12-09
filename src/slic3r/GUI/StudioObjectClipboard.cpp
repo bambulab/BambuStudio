@@ -15,6 +15,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Semver.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "libslic3r/miniz_extension.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
@@ -62,6 +63,7 @@ constexpr std::size_t max_paint_per_facet = 4096;
 constexpr std::size_t max_paint_nibbles = 4000000;
 constexpr std::size_t max_filament_colors = 64;
 constexpr std::size_t max_preset_parameters = 32;
+constexpr std::size_t max_filament_variants = (etMaxExtruderType + 1) * (nvtCount - 1);
 constexpr std::size_t max_recipe_text = 16 * 1024;
 constexpr std::size_t max_plate_name_bytes = 1024;
 constexpr int object_payload_version = 1;
@@ -641,6 +643,16 @@ bool valid_filaments(const std::vector<Filament>& filaments)
         for (const auto& [key, value] : filament.preset_parameters)
             if (!is_portable_filament_parameter(key) || !std::isfinite(value))
                 return false;
+        if (filament.variant_parameters.size() > max_filament_variants ||
+            (filament.is_mixed && !filament.variant_parameters.empty()))
+            return false;
+        for (const auto& [variant, settings] : filament.variant_parameters) {
+            if (!is_portable_filament_variant(variant) || settings.empty() || settings.size() > max_preset_parameters)
+                return false;
+            for (const auto& [key, value] : settings)
+                if (!is_portable_filament_variant_parameter(key) || !std::isfinite(value))
+                    return false;
+        }
         if (!filament.is_mixed)
             physical_ids.insert(filament.id);
         if (const auto& details = filament.color_details; details &&
@@ -666,7 +678,7 @@ bool valid_filaments(const std::vector<Filament>& filaments)
 
 bool read_filament_preset(const Json& row, Filament& filament)
 {
-    if (!row.is_array() || row.size() != 3 || !row[0].is_string() || !row[1].is_object() ||
+    if (!row.is_array() || (row.size() != 3 && row.size() != 4) || !row[0].is_string() || !row[1].is_object() ||
         row[1].size() > max_preset_parameters)
         return false;
     filament.preset_name = row[0].get<std::string>();
@@ -674,6 +686,21 @@ bool read_filament_preset(const Json& row, Filament& filament)
         if (!it.value().is_number())
             return false;
         filament.preset_parameters.emplace(it.key(), it.value().get<double>());
+    }
+    if (row.size() == 4) {
+        const auto& variants = row[3];
+        if (!variants.is_object() || variants.size() > max_filament_variants)
+            return false;
+        for (auto variant = variants.begin(); variant != variants.end(); ++variant) {
+            if (!variant.value().is_object() || variant.value().size() > max_preset_parameters)
+                return false;
+            auto& settings = filament.variant_parameters[variant.key()];
+            for (auto setting = variant.value().begin(); setting != variant.value().end(); ++setting) {
+                if (!setting.value().is_number())
+                    return false;
+                settings.emplace(setting.key(), setting.value().get<double>());
+            }
+        }
     }
     const auto& mix = row[2];
     if (mix.is_null())
@@ -897,7 +924,7 @@ bool stage_selection(const Model& selection, Model& staged, const Vec3d& source_
         // The native layer profile file rounds to six decimal places and the
         // importer drops profiles with exactly two height pairs.
         const auto profile = object->layer_height_profile.get();
-        if (profile.size() % 2 != 0 || !std::all_of(profile.begin(), profile.end(), [](double value) { return std::isfinite(value); }))
+        if (!valid_layer_height_profile(profile))
             return fail(error, _u8L("An object has an invalid layer height profile and could not be copied."));
         copy->layer_height_profile.clear();
         objects.push_back(Json::array({extruder(object->config), std::move(parts), std::move(transforms), profile}));
@@ -976,11 +1003,11 @@ bool apply_metadata(const Json& metadata, Model& model, const std::string& path,
         if (!entry.is_array() || entry.size() != 4 || !restore_extruder(object.config, entry[0]) ||
             !entry[1].is_array() || entry[1].size() != object.volumes.size() ||
             !entry[2].is_array() || entry[2].size() != object.instances.size() ||
-            !entry[3].is_array() || entry[3].size() % 2 != 0)
+            !entry[3].is_array())
             return false;
 
         auto profile = entry[3].get<std::vector<coordf_t>>();
-        if (!std::all_of(profile.begin(), profile.end(), [](double value) { return std::isfinite(value); }))
+        if (!valid_layer_height_profile(profile))
             return false;
         object.layer_height_profile.set(std::move(profile));
 
@@ -1090,6 +1117,8 @@ bool encode(const Model& model, const std::vector<Filament>& filaments, Bytes& b
                 recipe = Json::array({mix->components, mix->ratios, mix->gradient, mix->gradient_range,
                                       mix->gradient_curve, mix->per_part_gradient});
             presets.push_back(Json::array({filament.preset_name, filament.preset_parameters, std::move(recipe)}));
+            if (!filament.variant_parameters.empty())
+                presets.back().push_back(filament.variant_parameters);
         }
         if (layout) {
             auto& names = metadata["plates"] = Json::array();

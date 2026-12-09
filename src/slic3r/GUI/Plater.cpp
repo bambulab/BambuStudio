@@ -24339,11 +24339,11 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
             if (target_time < previous_time) {
                 while (end != first) {
                     --end;
-                    refresh_process_tab = end->second.replay(bundle, *config, false) || refresh_process_tab;
+                    refresh_process_tab = end->second.replay(bundle, *config, model.plates_custom_gcodes, false) || refresh_process_tab;
                 }
             } else {
                 for (; first != end; ++first)
-                    refresh_process_tab = first->second.replay(bundle, *config, true) || refresh_process_tab;
+                    refresh_process_tab = first->second.replay(bundle, *config, model.plates_custom_gcodes, true) || refresh_process_tab;
             }
             if (palette_changed) {
                 q->update_filament_colors_in_full_config();
@@ -31318,7 +31318,8 @@ void Plater::copy_selection_to_clipboard()
         show_error(this, from_u8(error));
 }
 
-static DynamicPrintConfig clipboard_paste_plate_config(PartPlate& plate, size_t old_count, size_t new_count,
+static DynamicPrintConfig clipboard_paste_plate_config(PartPlate& plate, const DynamicPrintConfig& staged_project,
+                                                       size_t old_count, size_t new_count,
                                                        size_t old_physical, size_t added_physical)
 {
     DynamicPrintConfig config = *plate.config();
@@ -31326,9 +31327,14 @@ static DynamicPrintConfig clipboard_paste_plate_config(PartPlate& plate, size_t 
                                      std::pair{"filament_volume_map", int(NozzleVolumeType::nvtStandard)}}) {
         if (auto* option = config.option<ConfigOptionInts>(key)) {
             auto& entries = option->values;
-            entries.resize(old_count, value);
-            entries.insert(entries.begin() + old_physical, added_physical, value);
+            if (entries.empty())
+                continue; // An empty plate mapping inherits the project mapping.
+            const auto& staged = staged_project.option<ConfigOptionInts>(key)->values;
+            auto existing = std::move(entries);
+            entries = staged;
             entries.resize(new_count, value);
+            for (size_t i = 0; i < std::min(old_count, existing.size()); ++i)
+                entries[i < old_physical ? i : i + added_physical] = existing[i];
         }
     }
 
@@ -31362,6 +31368,8 @@ void Plater::paste_from_clipboard()
 
     Selection& selection = p->view3D->get_canvas3d()->get_selection();
     if (p->has_external_object_copy()) {
+        if (p->m_undo_redo_stack_active != &p->m_undo_redo_stack_main)
+            return;
         Model imported;
         std::vector<StudioObjectClipboard::Filament> filaments;
         StudioObjectClipboard::PlateLayout layout;
@@ -31398,7 +31406,7 @@ void Plater::paste_from_clipboard()
                 palette->remap_process_filaments(staged->prints.get_edited_preset().config, true);
                 for (int index = 0; index < p->partplate_list.get_plate_count(); ++index) {
                     PartPlate* plate = p->partplate_list.get_plate(index);
-                    plate_configs.emplace_back(plate, clipboard_paste_plate_config(*plate, old_count, new_count,
+                    plate_configs.emplace_back(plate, clipboard_paste_plate_config(*plate, staged->project_config, old_count, new_count,
                                                                                  old_physical, added_physical));
                 }
             }
@@ -31407,17 +31415,17 @@ void Plater::paste_from_clipboard()
                     std::swap(*plate->config(), config);
             };
 
-            std::optional<Vec2d> shift;
-            std::optional<std::vector<int>> destination_plates;
+            std::optional<Selection::PastePlacement> placement;
+            std::optional<std::vector<Selection::PastePlate>> destination_plates;
             {
                 swap_plate_configs();
                 const ScopeGuard restore_plate_configs(swap_plate_configs);
                 if (layout.plates.empty())
-                    shift = selection.object_model_paste_shift(imported, error, staged.get(), staged_model.get());
+                    placement = selection.object_model_paste_shift(imported, error, staged.get(), staged_model.get());
                 else
                     destination_plates = selection.object_model_paste_plates(imported, layout, error, staged.get(), staged_model.get());
             }
-            if (!shift && !destination_plates) {
+            if (!placement && !destination_plates) {
                 const wxString fallback = layout.plates.empty()
                     ? _L("The copied objects cannot be placed together on the active plate.")
                     : _L("The copied plates cannot be pasted into this project.");
@@ -31427,20 +31435,11 @@ void Plater::paste_from_clipboard()
 
             const auto previous_time = p->undo_redo_stack_main().active_snapshot_time();
             Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
-            if (staged) {
-                // Embedded presets are registered once and retained for Redo.
-                for (const std::string& name : staged->filament_presets) {
-                    if (bundle.filaments.find_preset(name))
-                        continue;
-                    const Preset* source = staged->filaments.find_preset(name);
-                    Slic3r::Preset& preset = bundle.filaments.load_preset("", name, source->config, false, source->version);
-                    preset.is_project_embedded = source->is_project_embedded;
-                    preset.name_from_3mf = source->name_from_3mf;
-                    preset.filament_id = source->filament_id;
-                    preset.is_visible = source->is_visible;
-                    preset.is_compatible = source->is_compatible;
-                }
-            }
+            const size_t snapshot_time = p->undo_redo_stack_main().active_snapshot_time();
+            if (snapshot_time == previous_time)
+                return;
+            ClipboardPaletteChange* change = palette
+                ? &p->m_clipboard_palette_changes.emplace(snapshot_time, std::move(*palette)).first->second : nullptr;
             bool shifted = false;
             bool plates_swapped = false;
             bool palette_applied = false;
@@ -31452,14 +31451,16 @@ void Plater::paste_from_clipboard()
                 if (plates_swapped)
                     swap_plate_configs();
                 if (palette_applied) {
-                    palette->apply(bundle, *p->config, false);
+                    change->apply(bundle, *p->config, false);
                     p->partplate_list.set_filament_count(int(old_count));
                     update_filament_colors_in_full_config();
                 }
+                if (change)
+                    p->m_clipboard_palette_changes.erase(snapshot_time);
             });
-            if (palette) {
-                refresh_process_tab = palette->apply(bundle, *p->config, true);
+            if (change) {
                 palette_applied = true;
+                refresh_process_tab = change->apply(bundle, *p->config, true);
                 if (shift_mixed) {
                     StudioObjectClipboard::shift_existing_mixed_filament_ids(p->model, old_physical, old_count, int(added_physical));
                     shifted = true;
@@ -31472,13 +31473,10 @@ void Plater::paste_from_clipboard()
             if (destination_plates)
                 selection.paste_object_model(imported, layout, *destination_plates);
             else
-                selection.paste_object_model(imported, *shift);
+                selection.paste_object_model(imported, *placement);
             rollback.reset();
 
-            if (palette) {
-                const size_t snapshot_time = p->undo_redo_stack_main().active_snapshot_time();
-                if (snapshot_time != previous_time)
-                    p->m_clipboard_palette_changes.emplace(snapshot_time, std::move(*palette));
+            if (change) {
                 on_filament_count_change(new_count, false);
                 if (shift_mixed)
                     p->sidebar->obj_list()->update_layer_range_filament_values();
@@ -33045,7 +33043,8 @@ bool Plater::can_paste_from_clipboard() const
 
     const Selection& selection = p->view3D->get_canvas3d()->get_selection();
     if (p->has_external_object_copy())
-        return selection.is_empty() || selection.get_mode() == Selection::Instance;
+        return p->m_undo_redo_stack_active == &p->m_undo_redo_stack_main &&
+               (selection.is_empty() || selection.get_mode() == Selection::Instance);
     const Selection::Clipboard& clipboard = selection.get_clipboard();
 
     if (clipboard.is_empty() && p->sidebar->obj_list()->clipboard_is_empty())

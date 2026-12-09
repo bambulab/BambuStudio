@@ -1309,7 +1309,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode) const
 	return plate_extruders;
 }
 
-std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, DynamicPrintConfig& full_config) const
+std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, const DynamicPrintConfig& full_config) const
 {
     std::vector<int> plate_extruders;
 
@@ -2374,7 +2374,7 @@ bool PartPlate::check_single_extruder_mixed_filament_risk(const DynamicPrintConf
     return wipe_tower_size;
 }*/
 
-Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, const double w, const double wipe_volume, int extruder_count, int plate_extruder_size, bool use_global_objects, bool enable_wrapping_detection, bool legacy_behavior, int hotend_as_extruder_override) const
+Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, const double w, const double wipe_volume, int extruder_count, int plate_extruder_size, bool use_global_objects, bool enable_wrapping_detection, bool legacy_behavior, int hotend_as_extruder_override, const std::vector<int>* staged_filaments) const
 {
     Vec3d wipe_tower_size = Vec3d::Zero();
     // empty plate
@@ -2388,8 +2388,8 @@ Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, con
 
     // Nozzles of the filaments already on this plate. CLI has no preset bundle, so it reads the
     // plate through get_extruders_under_cli; the argument is only read.
-    const std::vector<int> nozzle_filaments = legacy_behavior ?
-                                                   get_extruders_under_cli(true, const_cast<DynamicPrintConfig &>(config)) :
+    const std::vector<int> nozzle_filaments = staged_filaments ? *staged_filaments : legacy_behavior ?
+                                                   get_extruders_under_cli(true, config) :
                                                    get_extruders(true);
 
     double max_height = 0.;
@@ -2491,7 +2491,7 @@ Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, con
     return wipe_tower_size;
 }
 
-arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int extruder_count, int plate_extruder_size, bool use_global_objects, bool legacy_behavior) const
+arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int extruder_count, int plate_extruder_size, bool use_global_objects, bool legacy_behavior, const std::vector<int>* staged_filaments) const
 {
 	const ConfigOptionFloats* wtx_opt = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_x"));
 	const ConfigOptionFloats* wty_opt = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_y"));
@@ -2519,7 +2519,7 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 	}
     const ConfigOptionBool * wrapping_opt = dynamic_cast<const ConfigOptionBool *>(config.option("enable_wrapping_detection"));
 	bool enable_wrapping = (wrapping_opt != nullptr) && wrapping_opt->value;
-	wt_size = estimate_wipe_tower_size(config, w, get_max_element(v), extruder_count, plate_extruder_size, use_global_objects, enable_wrapping, legacy_behavior);
+	wt_size = estimate_wipe_tower_size(config, w, get_max_element(v), extruder_count, plate_extruder_size, use_global_objects, enable_wrapping, legacy_behavior, -1, staged_filaments);
 	if (!legacy_behavior)
 		w = (float) wt_size(0); // rib-wall towers are square (width == depth), not prime_tower_width
 	int plate_width=m_width, plate_depth=m_depth;
@@ -2531,6 +2531,9 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
         if (wp_brim_width < 0) wp_brim_width = WipeTower::get_auto_brim_by_height((float) wt_size.z());
 		BOOST_LOG_TRIVIAL(info) << boost::format("arrange wipe_tower: wp_brim_width %1%") % wp_brim_width;
 	}
+
+    if (staged_filaments && (w + 2 * margin > plate_width || depth + 2 * margin > plate_depth))
+        return {}; // No legal corner for this proposed palette on the destination plate.
 
 	if (legacy_behavior) {
 		// Legal range pre-subtracts the brim width.
@@ -2584,6 +2587,52 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 	wipe_tower_ap.is_wipe_tower = true;
 
 	return wipe_tower_ap;
+}
+
+// A detached plate shares the destination geometry and indexes only the instances in
+// the prospective model. Sizing and first-time seating can then follow normal preview.
+std::unique_ptr<PartPlate> PartPlate::make_tower_preview(Model& model) const
+{
+    auto preview = std::make_unique<PartPlate>(m_partplate_list, m_origin, m_width, m_depth, m_height, nullptr, &model, true, printer_technology);
+    preview->m_plate_index = m_plate_index;
+    preview->m_raw_shape = m_raw_shape;
+    preview->m_shape = m_shape;
+    preview->m_bounding_box = m_bounding_box;
+    preview->m_exclude_bounding_box = m_exclude_bounding_box;
+    preview->m_extruder_areas = m_extruder_areas;
+    for (size_t i = 0; i < model.objects.size(); ++i)
+        for (size_t j = 0; j < model.objects[i]->instances.size(); ++j)
+            preview->obj_to_instance_set.emplace(int(i), int(j));
+    return preview;
+}
+
+Vec2d PartPlate::initial_wipe_tower_position(const DynamicPrintConfig& config, const Vec3d& size, const Vec2d& avoided) const
+{
+    if (wipe_tower_optimal_pos_enabled()) {
+        Vec2d optimal;
+        return compute_optimal_wipe_tower_pos(config, size, optimal) ? optimal : avoided;
+    }
+    return pull_back_wipe_tower_position(config, size, m_partplate_list->get_machine_default_wipe_tower_pos());
+}
+
+Vec2d PartPlate::pull_back_wipe_tower_position(const DynamicPrintConfig& config, const Vec3d& size, const Vec2d& local) const
+{
+    float x = float(local.x() + m_origin.x());
+    float y = float(local.y() + m_origin.y());
+    std::vector<ForbiddenRect2d> forbidden;
+    for (const BoundingBoxf3& b : get_exclude_areas())
+        forbidden.push_back({b.min.x(), b.min.y(), b.max.x(), b.max.y()});
+    if (config.opt_bool("enable_wrapping_detection") && m_partplate_list) {
+        const Pointfs wrap = m_partplate_list->get_wrapping_exclude_area();
+        if (!wrap.empty()) {
+            const BoundingBoxf b(wrap);
+            forbidden.push_back({b.min.x() + m_origin.x(), b.min.y() + m_origin.y(),
+                                 b.max.x() + m_origin.x(), b.max.y() + m_origin.y()});
+        }
+    }
+    wipe_tower_pullback_then_avoid(x, y, to_2d(size), get_build_volume(true), wipe_tower_brim_width(config, size.z()),
+                                  wipe_tower_line_width(config), forbidden);
+    return Vec2d(x - m_origin.x(), y - m_origin.y());
 }
 
 bool PartPlate::compute_optimal_wipe_tower_pos(const DynamicPrintConfig &config, const Vec3d &wt_size, Vec2d &out_pos) const
@@ -2643,30 +2692,7 @@ bool PartPlate::compute_optimal_wipe_tower_pos(const DynamicPrintConfig &config,
 
     // 3. Tower-only post-pass: pull back into the reachable area then clear forbidden regions.
     //    Overlapping a part is fine here, overlapping a forbidden region is not.
-    float x = (float) optimal_min_world.x();
-    float y = (float) optimal_min_world.y();
-
-    const ConfigOptionBool *wrapping_opt = dynamic_cast<const ConfigOptionBool *>(config.option("enable_wrapping_detection"));
-    const bool enable_wrapping = (wrapping_opt != nullptr) && wrapping_opt->value;
-
-    std::vector<ForbiddenRect2d> forbidden;
-    for (const BoundingBoxf3 &b : get_exclude_areas())
-        forbidden.push_back({b.min.x(), b.min.y(), b.max.x(), b.max.y()});
-    if (enable_wrapping && m_partplate_list) {
-        const Pointfs wrap_pts = m_partplate_list->get_wrapping_exclude_area();
-        if (!wrap_pts.empty()) {
-            BoundingBoxf wrap_bb(wrap_pts);
-            forbidden.push_back({wrap_bb.min.x() + m_origin(0), wrap_bb.min.y() + m_origin(1),
-                                 wrap_bb.max.x() + m_origin(0), wrap_bb.max.y() + m_origin(1)});
-        }
-    }
-
-    const double brim = wipe_tower_brim_width(config, wt_size.z());
-    wipe_tower_pullback_then_avoid(x, y, tower_size, get_build_volume(true), brim,
-                                   wipe_tower_line_width(config), forbidden);
-
-    // First-time seating: commit the pulled hug even if still overlapping forbidden.
-    out_pos = Vec2d(x - m_origin(0), y - m_origin(1));
+    out_pos = pull_back_wipe_tower_position(config, wt_size, optimal_min_world - to_2d(m_origin));
     return true;
 }
 

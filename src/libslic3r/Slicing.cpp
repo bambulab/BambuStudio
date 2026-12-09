@@ -242,6 +242,24 @@ SlicingParameters SlicingParameters::create_from_config(
     return params;
 }
 
+bool valid_layer_height_profile(const std::vector<coordf_t>& profile)
+{
+    if (profile.empty())
+        return true;
+    if (profile.size() < 4 || profile.size() % 2 != 0 || profile.front() != 0. ||
+        profile[profile.size() - 2] <= 0.)
+        return false;
+
+    coordf_t previous_z = 0.;
+    for (size_t i = 0; i < profile.size(); i += 2) {
+        const coordf_t z = profile[i], height = profile[i + 1];
+        if (!std::isfinite(z) || z < previous_z || !std::isfinite(height) || height <= 0.)
+            return false;
+        previous_z = z;
+    }
+    return true;
+}
+
 bool custom_layer_heights_within_limits(
     const SlicingParameters     &slicing_params,
     const std::vector<coordf_t> &layer_height_profile,
@@ -253,6 +271,8 @@ bool custom_layer_heights_within_limits(
     };
     // A profile overrides the heights of the ranges, which are laid only without one.
     if (! layer_height_profile.empty()) {
+        if (!valid_layer_height_profile(layer_height_profile))
+            return false;
         for (size_t i = 1; i < layer_height_profile.size(); i += 2)
             if (! within_limits(layer_height_profile[i]))
                 return false;
@@ -554,6 +574,9 @@ void adjust_layer_height_profile(
     coordf_t 					 band_width,
     LayerHeightEditActionType    action)
 {
+    if (layer_height_profile.empty() || !valid_layer_height_profile(layer_height_profile))
+        return;
+
      // Constrain the profile variability by the 1st layer height.
     std::pair<coordf_t, coordf_t> z_span_variable = 
         std::pair<coordf_t, coordf_t>(
@@ -617,7 +640,7 @@ void adjust_layer_height_profile(
     size_t idx = 0;
     while (idx < layer_height_profile.size() && layer_height_profile[idx] < lo)
         idx += 2;
-    idx -= 2;
+    idx = idx >= 2 ? idx - 2 : 0;
 
     std::vector<double> profile_new;
     profile_new.reserve(layer_height_profile.size());
@@ -633,7 +656,7 @@ void adjust_layer_height_profile(
         if (next < layer_height_profile.size()) {
             coordf_t z2 = layer_height_profile[next];
             coordf_t h2 = layer_height_profile[next + 1];
-            height = lerp(h1, h2, (zz - z1) / (z2 - z1));
+            height = z2 > z1 ? lerp(h1, h2, (zz - z1) / (z2 - z1)) : h2;
         }
         // Adjust height by layer_thickness_delta.
         coordf_t weight = std::abs(zz - z) < 0.5 * band_width ? (0.5 + 0.5 * cos(2. * M_PI * (zz - z) / band_width)) : 0.;

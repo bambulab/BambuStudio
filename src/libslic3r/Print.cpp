@@ -776,6 +776,16 @@ std::vector<size_t> Print::layers_sorted_for_object(float start, float end, std:
     return idx_of_object_sorted;
 };
 
+float Print::sequential_clearance_offset() const
+{
+    const double radius = is_all_objects_are_short() ? MAX_OUTER_NOZZLE_RADIUS : config().extruder_clearance_max_radius.value;
+    const float body = scale_(0.5 * radius - 0.1);
+    if (!is_sequential_print())
+        return body;
+    const float skirt = scale_(get_real_skirt_dist(config(), skirt_flow()));
+    return std::max(body + 0.5f * skirt, skirt);
+}
+
 StringObjectException Print::sequential_print_clearance_valid(const Print &print, Polygons *polygons, std::vector<std::pair<Polygon, float>>* height_polygons)
 {
     StringObjectException single_object_exception;
@@ -814,15 +824,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
     std::vector<struct print_instance_info> print_instance_with_bounding_box;
 
 
-    bool all_objects_are_short = print.is_all_objects_are_short();
-    float obj_distance = all_objects_are_short ? scale_(0.5*MAX_OUTER_NOZZLE_RADIUS-0.1) : scale_(0.5*print.config().extruder_clearance_max_radius.value-0.1);
-    // BBS: Add skirt expansion for sequential print collision detection.
-    // Per side: max(0.5*clearance + 0.5*skirt_extra, skirt_extra), matching the arrange logic.
-    if (print.is_sequential_print()) {
-        float skirt_extra = get_real_skirt_dist(print.config(), print.skirt_flow());
-        obj_distance += scale_(0.5f * skirt_extra);
-        obj_distance = std::max(obj_distance, static_cast<float>(scale_(skirt_extra)));
-    }
+    const float obj_distance = print.sequential_clearance_offset();
     {
         // sequential_print_horizontal_clearance_valid
         Polygons convex_hulls_other;
@@ -3978,6 +3980,22 @@ static Polygon estimated_wipe_tower_footprint(const Print &print)
         footprint.points.emplace_back(scale_(p.x()), scale_(p.y()));
     }
     return footprint;
+}
+
+StringObjectException Print::validate_projected_wipe_tower() const
+{
+    if (!has_wipe_tower())
+        return {};
+    const Polygon tower = estimated_wipe_tower_footprint(*this);
+    if (!tower.is_valid())
+        return {};
+    for (const PrintObject* object : objects())
+        for (const PrintInstance& instance : object->instances()) {
+            const Polygon hull = print_instance_hull(*object, instance);
+            if (hull.is_valid() && !intersection(hull, tower).empty())
+                return {L("Prime Tower") + L(" is too close to others, and collisions may be caused.\n"), object->model_object()};
+        }
+    return compacted_wipe_tower_clearance_valid(*this);
 }
 
 // Pre-slice counterpart of validate_compacted_wipe_tower_clearance(). It applies the very same
