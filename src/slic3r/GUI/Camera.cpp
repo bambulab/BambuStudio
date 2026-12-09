@@ -23,6 +23,7 @@ double Camera::ZoomUnit = 0.1;
 
 // Use the width of a 35 mm full-frame sensor for the viewport's equivalent focal length.
 static constexpr double ViewportSensorWidthMm = 36.0;
+static constexpr double BillboardNearOffset = 0.10;
 
 std::string Camera::get_type_as_string() const
 {
@@ -183,7 +184,7 @@ const Transform3d Camera::get_view_matrix_for_billboard() const
     double gui_scale = get_gui_scale();
     view_matrix_for_billboard.data()[3 * 4 + 0] = 0.0f;
     view_matrix_for_billboard.data()[3 * 4 + 1] = 0.0f;
-    view_matrix_for_billboard.data()[3 * 4 + 2] = -(get_near_z() + 0.10);
+    view_matrix_for_billboard.data()[3 * 4 + 2] = -(get_near_z() + BillboardNearOffset);
 
     view_matrix_for_billboard.data()[0 * 4 + 0] = gui_scale;
     view_matrix_for_billboard.data()[1 * 4 + 1] = gui_scale;
@@ -370,7 +371,8 @@ void Camera::apply_projection(const BoundingBoxf3& box, double near_z, double fa
         const double scale = m_frustrum_zs.first / m_distance;
         w *= scale;
         h *= scale;
-        m_gui_scale = scale;
+        // Match the billboard's depth so perspective keeps the overlay at its pixel size.
+        m_gui_scale = (m_frustrum_zs.first + BillboardNearOffset) / m_distance;
         break;
     }
     }
