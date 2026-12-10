@@ -30,7 +30,9 @@ template<typename ALineType, typename ATreeType, typename AVectorType> struct In
     {
         Vec<LineType::Dim, typename LineType::Scalar> nearest_point;
         const LineType                               &line = lines[primitive_index];
-        squared_distance = line_alg::distance_to_squared(line, origin.template cast<typename LineType::Scalar>(), &nearest_point);
+        // A named Vec, not the cast expression: newer clang cannot deduce the template from it.
+        const Vec<LineType::Dim, typename LineType::Scalar> point = origin.template cast<typename LineType::Scalar>();
+        squared_distance = line_alg::distance_to_squared(line, point, &nearest_point);
         return nearest_point.template cast<ScalarType>();
     }
 };

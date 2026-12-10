@@ -49,6 +49,8 @@ option(SLIC3R_MSVC_COMPILE_PARALLEL "Compile on Visual Studio in parallel" 1)
 option(SLIC3R_MSVC_PDB          "Generate PDB files on MSVC in Release mode" 1)
 option(SLIC3R_PERL_XS           "Compile XS Perl module and enable Perl unit and integration tests" 0)
 option(SLIC3R_ASAN              "Enable ASan on Clang and GCC" 0)
+option(SLIC3R_UBSAN             "Enable UBSan on Clang and GCC; any report aborts" 0)
+option(SLIC3R_HARDENED_STDLIB   "Enable the standard library's bounds and precondition checks (libc++ hardening, _GLIBCXX_ASSERTIONS)" 0)
 option(SLIC3R_ENABLE_OPENMESHCRAFT_BOOLEAN "Enable experimental OpenMeshCraft mesh boolean backend" 1)
 option(SLIC3R_ALLOW_MCUT_BOOLEAN "Allow compiling mesh boolean with MCUT only (no OpenMeshCraft)" 0)
 option(LINUX_CLI_COMPILE "Linux CLI build: skip prebuilt OpenMeshCraft lib (ABI mismatch vs server libstdc+), use MCUT/stub path" 0)
@@ -351,6 +353,24 @@ if (SLIC3R_ASAN)
     if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
         set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -lasan")
     endif ()
+endif ()
+
+if (SLIC3R_UBSAN AND NOT MSVC)
+    # -fno-sanitize-recover makes every report fatal, so a test or slice run fails instead of
+    # printing a warning nobody reads.
+    set(_slic3r_ubsan_flags -fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    add_compile_options(${_slic3r_ubsan_flags})
+    add_link_options(${_slic3r_ubsan_flags})
+endif ()
+
+if (SLIC3R_HARDENED_STDLIB AND NOT MSVC)
+    # Both keep the ABI, so the prebuilt deps still link; _GLIBCXX_DEBUG would not. Each define is
+    # ignored by the other standard library. libc++'s debug mode, unlike its other modes, prints
+    # which check failed and aborts (so ASan prints the stack) instead of a bare trap, and it also
+    # checks that sort comparators are strict weak orderings.
+    add_compile_definitions(
+        _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG
+        _GLIBCXX_ASSERTIONS)
 endif ()
 
 if (APPLE)

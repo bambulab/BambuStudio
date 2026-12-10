@@ -4,8 +4,8 @@
         "major": 3,
         "minor": 20,
         "patch": 0
-    },    
-    "configurePresets": [        
+    },
+    "configurePresets": [
         {
             "name": "msvc_debug",
             "displayName": "windows debug Build",
@@ -68,6 +68,61 @@
             },
             "environment": {
                 "VSLANG": "1033"
+            }
+        },
+        {
+            "name": "sanitize-base",
+            "hidden": true,
+            "generator": "Ninja",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O1 -g -DNDEBUG",
+                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O1 -g -DNDEBUG",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "BBL_RELEASE_TO_PUBLIC": "1",
+                "BBL_INTERNAL_TESTING": "0",
+                "SLIC3R_ASAN": "ON",
+                "SLIC3R_UBSAN": "ON",
+                "SLIC3R_HARDENED_STDLIB": "ON",
+                "SLIC3R_BUILD_TESTS": "ON"
+            }
+        },
+        {
+            "name": "asan-macos",
+            "displayName": "macOS ASan + UBSan + hardened stdlib",
+            "description": "Instrumented build for tests, CLI slicing and manual app checks. Targets macOS 14 so a failed libc++ check prints its message (libc++ verbose abort needs 13.3+). Override CMAKE_PREFIX_PATH with -D if your deps live elsewhere.",
+            "inherits": "sanitize-base",
+            "binaryDir": "${sourceDir}/build/arm64-asan",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "CMAKE_PREFIX_PATH": "${sourceDir}/deps/build/arm64/BambuStudio_deps/usr/local",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/arm64-asan/BambuStudio",
+                "CMAKE_INSTALL_RPATH": "${sourceDir}/deps/build/arm64/BambuStudio_deps/usr/local",
+                "CMAKE_MACOSX_RPATH": "ON",
+                "CMAKE_MACOSX_BUNDLE": "ON",
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0"
+            }
+        },
+        {
+            "name": "asan-linux",
+            "displayName": "Linux ASan + UBSan + hardened stdlib",
+            "description": "Instrumented build for tests, CLI slicing and manual app checks. Override CMAKE_PREFIX_PATH with -D if your deps live elsewhere.",
+            "inherits": "sanitize-base",
+            "binaryDir": "${sourceDir}/build/linux-asan",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "CMAKE_PREFIX_PATH": "${sourceDir}/deps/build/destdir/usr/local",
+                "SLIC3R_STATIC": "ON",
+                "SLIC3R_GTK": "3"
             }
         }
     ]
