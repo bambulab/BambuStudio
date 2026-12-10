@@ -15,6 +15,7 @@ on:
      - 'bbl/**'
      - 'resources/**'
      - ".github/workflows/build_*.yml"
+     - ".github/workflows/build_macos_cmake.sh"
 
   pull_request:
     branches:
@@ -28,6 +29,7 @@ on:
      - '**/CMakeLists.txt'
      - 'version.inc'
      - ".github/workflows/build_*.yml"
+     - ".github/workflows/build_macos_cmake.sh"
      - 'BuildLinux.sh'
      - 'build_win.bat'
     
