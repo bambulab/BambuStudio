@@ -7,6 +7,9 @@ on:
     paths:
      - 'deps/**'
      - 'src/**'
+     - 'tests/object_clipboard/**'
+     - 'tests/catch_main.hpp'
+     - 'tests/catch2/**'
      - '**/CMakeLists.txt'
      - 'version.inc'
      - 'bbl/**'
@@ -19,6 +22,9 @@ on:
     paths:
      - 'deps/**'
      - 'src/**'
+     - 'tests/object_clipboard/**'
+     - 'tests/catch_main.hpp'
+     - 'tests/catch2/**'
      - '**/CMakeLists.txt'
      - 'version.inc'
      - ".github/workflows/build_*.yml"
