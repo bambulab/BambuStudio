@@ -256,7 +256,7 @@ TEST_CASE("Branching after undoing the only palette paste still rebinds older sn
     staged.insert_project_filament_slots(2, 1);
 
     GUI::ClipboardPaletteHistory history;
-    CHECK(history.snapshot_mapping(archived, {archived.back()}).empty());
+    CHECK(history.snapshot_mappings(archived, {archived.back()}).slots.empty());
     auto& paste = history.changes.try_emplace(5, live, staged).first->second;
     DynamicPrintConfig cache;
     Model model;
@@ -267,16 +267,126 @@ TEST_CASE("Branching after undoing the only palette paste still rebinds older sn
     history.discard_after(4);
     REQUIRE(history.changes.empty());
 
-    const auto map = history.snapshot_mapping(archived, live.filament_slot_ids());
-    REQUIRE(map == std::vector<int>{0, 1});
+    const auto maps = history.snapshot_mappings(archived, live.filament_slot_ids());
+    REQUIRE(maps.slots == std::vector<int>{0, 1});
+    REQUIRE(maps.assignments == maps.slots);
     auto* object = model.add_object();
     object->config.set_key_value("extruder", new ConfigOptionInt(2));
-    GUI::StudioObjectClipboard::remap_snapshot_filaments(model, map, 1);
+    GUI::StudioObjectClipboard::remap_snapshot_filaments(model, maps.assignments, 1);
     CHECK(object->config.opt_int("extruder") == 1);
     GUI::PartPlate plate(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
     plate.set_filament_nozzle_maps({0, 1});
-    plate.remap_filament_slots(map, live.project_config, 1);
+    plate.remap_filament_slots(maps.slots, live.project_config, 1);
     CHECK(plate.get_filament_nozzle_maps() == std::vector<int>{1});
+}
+
+TEST_CASE("AMS Direct Override preserves surviving slot identities through clipboard undo", "[object_clipboard][undo][ams]")
+{
+    PresetBundle live;
+    set_original_palette(live);
+    live.insert_project_filament_slots(1, 1); // A, B, mix
+    const auto archived = live.filament_slot_ids();
+    PresetBundle staged(live);
+    staged.insert_project_filament_slots(2, 1); // A, B, pasted, mix
+    GUI::ClipboardPaletteHistory history;
+    auto& paste = history.changes.try_emplace(5, live, staged).first->second;
+    DynamicPrintConfig cache;
+    Model model;
+    auto* object = model.add_object();
+    auto* volume = object->add_volume(TriangleMesh(its_make_cube(5, 5, 5)));
+    object->config.set_key_value("extruder", new ConfigOptionInt(2));
+    volume->mmu_segmentation_facets.set_triangle_from_string(0, "8"); // Filament 2.
+    paste.apply(live, cache, true);
+    const auto pasted = live.filament_slot_ids();
+
+    for (int i = 0; i < 3; ++i) {
+        auto& tray = live.filament_ams_list[i];
+        tray.set_key_value("ams_id", new ConfigOptionStrings{"0"});
+        tray.set_key_value("slot_id", new ConfigOptionStrings{std::to_string(i)});
+        tray.set_key_value("tray_name", new ConfigOptionStrings{"A" + std::to_string(i + 1)});
+        tray.set_key_value("filament_id", new ConfigOptionStrings{"PLA"});
+        tray.set_key_value("filament_type", new ConfigOptionStrings{"PLA"});
+        tray.set_key_value("filament_colour", new ConfigOptionStrings{"#ABCDEF"});
+        tray.set_key_value("filament_multi_colour", new ConfigOptionStrings{"#ABCDEF"});
+        tray.set_key_value("filament_colour_type", new ConfigOptionStrings{"1"});
+        tray.set_key_value("filament_changed", new ConfigOptionBool(false));
+    }
+    const auto direct_override = [&] {
+        std::vector<std::pair<DynamicPrintConfig*, std::string>> unknowns;
+        std::map<int, AMSMapInfo> trays;
+        MergeFilamentInfo merges;
+        return live.sync_ams_list(unknowns, false, trays, false, merges, false);
+    };
+    REQUIRE(direct_override() == 4);
+    REQUIRE(live.filament_slot_ids() == pasted);
+    paste.replay(live, cache, model.plates_custom_gcodes, false);
+    REQUIRE(live.filament_slot_ids() == archived);
+    auto maps = history.snapshot_mappings(archived, live.filament_slot_ids());
+    GUI::StudioObjectClipboard::remap_snapshot_filaments(model, maps.assignments, archived.size());
+    CHECK(object->config.extruder() == 2);
+    CHECK(volume->mmu_segmentation_facets.has_facets(*volume, EnforcerBlockerType::Extruder2));
+    CHECK(live.project_config.opt_string("filament_colour", 1u) == "#ABCDEF");
+
+    paste.replay(live, cache, model.plates_custom_gcodes, true);
+    REQUIRE(live.filament_slot_ids() == pasted);
+    const auto last_tray = live.filament_ams_list.at(2);
+    live.filament_ams_list.erase(2);
+    REQUIRE(direct_override() == 3);
+    CHECK(live.filament_slot_ids() == archived);
+    live.filament_ams_list.emplace(2, last_tray);
+    REQUIRE(direct_override() == 4);
+    const auto regrown = live.filament_slot_ids();
+    CHECK(regrown[2] != pasted[2]);
+    CHECK(ClipboardPaletteChange::mapping(archived, regrown) == std::vector<int>{1, 2, 4});
+    paste.replay(live, cache, model.plates_custom_gcodes, false);
+    CHECK(live.filament_slot_ids() == regrown);
+}
+
+TEST_CASE("Clipboard undo follows filament merge chains for assignments and paint alone", "[object_clipboard][undo]")
+{
+    PresetBundle live;
+    live.filament_presets = {live.filaments.default_preset().name};
+    live.set_num_filaments(4);
+    const auto archived = live.filament_slot_ids();
+    PresetBundle staged(live);
+    staged.insert_project_filament_slots(4, 1);
+    GUI::ClipboardPaletteHistory history;
+    auto& paste = history.changes.try_emplace(5, live, staged).first->second;
+    DynamicPrintConfig cache;
+    Model model;
+    paste.apply(live, cache, true);
+    // Merge B into C to its right, then C into A to its left. Delete D without a replacement.
+    live.update_num_filaments(1);
+    history.record_merge(archived[1], archived[2]);
+    CHECK(history.snapshot_mappings(archived, live.filament_slot_ids()).assignments == std::vector<int>{1, 2, 2, 3});
+    live.update_num_filaments(1);
+    history.record_merge(archived[2], archived[0]);
+    live.update_num_filaments(1);
+    paste.replay(live, cache, model.plates_custom_gcodes, false);
+    REQUIRE(live.filament_slot_ids() == std::vector<size_t>{archived[0]});
+    const auto maps = history.snapshot_mappings(archived, live.filament_slot_ids());
+    CHECK(maps.slots == std::vector<int>{1, 0, 0, 0});
+    CHECK(maps.assignments == std::vector<int>{1, 1, 1, 0});
+
+    auto* object = model.add_object();
+    auto* volume = object->add_volume(TriangleMesh(its_make_cube(5, 5, 5)));
+    object->config.set_key_value("extruder", new ConfigOptionInt(3));
+    volume->config.set_key_value("extruder", new ConfigOptionInt(4));
+    volume->mmu_segmentation_facets.set_triangle_from_string(0, "8");
+    GUI::StudioObjectClipboard::remap_snapshot_filaments(model, maps.assignments, 1);
+    CHECK(object->config.extruder() == 1);
+    CHECK_FALSE(volume->config.has("extruder"));
+    CHECK(volume->mmu_segmentation_facets.has_facets(*volume, EnforcerBlockerType::Extruder1));
+    GUI::PartPlate plate(nullptr, Vec3d::Zero(), 256, 256, 256, nullptr, &model);
+    plate.set_filament_nozzle_maps({1, 0, 0, 0});
+    plate.set_filament_volume_maps({1, 0, 0, 0});
+    plate.remap_filament_slots(maps.slots, live.project_config, 1);
+    CHECK(plate.get_filament_nozzle_maps() == std::vector<int>{1});
+    CHECK(plate.get_filament_volume_maps() == std::vector<int>{1});
+
+    paste.replay(live, cache, model.plates_custom_gcodes, true);
+    live.update_num_filaments(0); // Deleting the final merge target clears its historical references.
+    CHECK(history.snapshot_mappings(archived, live.filament_slot_ids()).assignments == std::vector<int>{0, 0, 0, 0});
 }
 
 TEST_CASE("Inserting physical filaments ahead of a mix keeps its process roles and plate settings", "[object_clipboard][undo]")

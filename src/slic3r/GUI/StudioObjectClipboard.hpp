@@ -28,11 +28,9 @@ struct PlateLayout {
 
 bool available();
 unsigned long sequence();
-// A layout is required to publish or read an explicit plate selection.
+// A layout is required to publish or decode an explicit plate selection.
 bool publish(const Model& model, const std::vector<Filament>& filaments,
              const std::array<double, 2>& source_plate_origin, std::string& error, const PlateLayout* layout = nullptr);
-bool read(Model& model, std::vector<Filament>& filaments, std::string& error, PlateLayout* layout = nullptr,
-          const Model* destination_model = nullptr);
 
 bool encode(const Model& model, const std::vector<Filament>& filaments, std::vector<unsigned char>& bytes,
             std::string& error, const std::array<double, 2>& source_plate_origin = {}, const PlateLayout* layout = nullptr);

@@ -1179,7 +1179,8 @@ public:
         ObjectID object_id;
     };
     std::vector<FilamentFootprint> filament_footprints();
-    StringObjectException validate_projected_wipe_tower() const;
+    // The optional placement outline includes the brim and is already in world coordinates.
+    StringObjectException validate_projected_wipe_tower(const Polygon *placed_footprint = nullptr) const;
     // Pre-slice clearance check against a compacted prime tower, see wipe_tower_no_sparse_layers. Works
     // on an estimated tower footprint so that it can run from validate(), and reports through polygons /
     // height_polygons so that the plater can draw the collision area and the height limit.

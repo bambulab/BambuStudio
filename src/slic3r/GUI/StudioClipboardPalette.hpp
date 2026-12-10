@@ -403,14 +403,42 @@ struct ClipboardPaletteHistory {
         }
     }
 
-    std::vector<int> snapshot_mapping(const std::vector<size_t>& captured, const std::vector<size_t>& live) const
+    void record_merge(size_t source, size_t target)
+    {
+        // Both IDs name live slots at the time of the merge. Keep earlier merges pointing at
+        // their final target, including when that target is subsequently deleted.
+        for (auto& entry : m_merged_into)
+            if (entry.second == source)
+                entry.second = target;
+        m_merged_into[source] = target;
+    }
+
+    struct SnapshotMappings {
+        std::vector<int> slots;       // Each surviving slot owns its own nozzle, volume and order entries.
+        std::vector<int> assignments; // Multiple archived model or paint references can share a merge target.
+    };
+
+    SnapshotMappings snapshot_mappings(const std::vector<size_t>& captured, const std::vector<size_t>& live) const
     {
         if ((!m_discarded_paste && changes.empty()) || captured.empty() || captured == live)
             return {};
-        return ClipboardPaletteChange::mapping(captured, live);
+        auto slots = ClipboardPaletteChange::mapping(captured, live);
+        auto assignments = slots;
+        for (size_t i = 0; i < captured.size(); ++i) {
+            if (slots[i] != 0)
+                continue;
+            const auto alias = m_merged_into.find(captured[i]);
+            if (alias != m_merged_into.end()) {
+                const auto target = std::find(live.begin(), live.end(), alias->second);
+                if (target != live.end())
+                    assignments[i] = int(target - live.begin()) + 1;
+            }
+        }
+        return {std::move(slots), std::move(assignments)};
     }
 
 private:
+    std::map<size_t, size_t> m_merged_into;
     bool m_discarded_paste = false;
 };
 

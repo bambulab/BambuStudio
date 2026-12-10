@@ -2965,7 +2965,7 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
     // Calculate tower presence, dimensions and brim from the plate after Paste. A
     // first-time tower may follow the objects, so its final pose depends on the candidate.
     std::unique_ptr<PartPlate> tower_preview;
-    Polygon tower_outline;
+    Polygon tower_outline, tower_footprint;
     Vec3d tower_size = Vec3d::Zero(), avoided_position = Vec3d::Zero();
     Vec2d tower_position = Vec2d::Zero();
     bool moving_tower = false;
@@ -2987,6 +2987,7 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
                 }
                 tower_outline.translate(-Point::new_scale(to_2d(avoided_position)));
                 tower_outline.rotate(Geometry::deg2rad(slicing_config.opt_float("wipe_tower_rotation_angle")));
+                tower_footprint = tower_outline;
                 PrintConfig machine;
                 machine.apply(slicing_config, true);
                 const auto padded = offset(tower_outline, float(scaled(clearance_mm + prime_tower_side_scrape_margin(machine)) + 2),
@@ -3272,7 +3273,10 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
             Print print;
             apply_paste_print(print, staged_plate(shift));
             if (tower_outline.is_valid()) {
-                auto collision = print.validate_projected_wipe_tower();
+                Polygon footprint = tower_footprint;
+                const Vec2d position = tower_position + to_2d(plate_origin);
+                footprint.translate(Point::new_scale(position));
+                auto collision = print.validate_projected_wipe_tower(&footprint);
                 if (!collision.string.empty()) {
                     error = std::move(collision.string);
                     retry = true;

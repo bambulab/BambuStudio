@@ -1255,17 +1255,6 @@ bool publish(const Model& model, const std::vector<Filament>& filaments,
     }
 }
 
-bool read(Model& model, std::vector<Filament>& filaments, std::string& error, PlateLayout* layout,
-          const Model* destination_model)
-{
-    try {
-        Bytes bytes;
-        return read_bytes(bytes, error) && decode(bytes, model, filaments, error, layout, destination_model);
-    } catch (const std::exception&) {
-        return fail(error, _u8L("The clipboard objects could not be read. Try pasting again."));
-    }
-}
-
 #ifdef _WIN32
 namespace {
 

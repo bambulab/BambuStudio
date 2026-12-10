@@ -70,6 +70,7 @@
 #include <wx/clrpicker.h>
 #include <wx/tokenzr.h>
 #include <wx/aui/aui.h>
+#include <wx/weakref.h>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Format/STL.hpp"
@@ -7211,11 +7212,12 @@ void Sidebar::delete_filament(size_t filament_id, int replace_filament_id, bool 
     if (auto* opt = wxGetApp().preset_bundle->project_config.option<ConfigOptionBools>("filament_is_mixed"))
         is_mixed_snapshot = opt->values;
 
+    const size_t removed_slot_id = wxGetApp().preset_bundle->filament_slot_ids()[filament_id];
     wxGetApp().preset_bundle->update_num_filaments(filament_id);
 
     size_t total_after_delete = wxGetApp().preset_bundle->filament_presets.size();
     wxGetApp().plater()->get_partplate_list().on_filament_deleted(total_after_delete, filament_id);
-    wxGetApp().plater()->on_filaments_delete(total_after_delete, filament_id, replace_filament_id > (int)filament_id ? (replace_filament_id - 1) : replace_filament_id, is_mixed_snapshot);
+    wxGetApp().plater()->on_filaments_delete(total_after_delete, filament_id, replace_filament_id > (int)filament_id ? (replace_filament_id - 1) : replace_filament_id, is_mixed_snapshot, removed_slot_id);
     wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
 
@@ -10431,9 +10433,15 @@ public:
     // A newer Studio object payload takes precedence over this window's local copy.
     std::optional<unsigned long> local_copy_sequence;
     bool has_external_object_copy() const {
-        return StudioObjectClipboard::available() &&
-               local_copy_sequence != StudioObjectClipboard::sequence();
+        const wxWeakRef<Plater> window(q);
+        if (!StudioObjectClipboard::available() || !window)
+            return false;
+        const auto sequence = StudioObjectClipboard::sequence();
+        return window && local_copy_sequence != sequence;
     }
+    bool clipboard_paste_in_progress = false;
+    bool can_paste_external_objects() const;
+    bool can_paste_local_copy() const;
     Sidebar *  sidebar;
     AuiMgr                 m_aui_mgr;
     wxString               m_default_window_layout;
@@ -24330,11 +24338,11 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
             }
             // Archived model and plate assignments use the palette that was live at capture time.
             const auto& snapshot_ids = snapshot_copy.snapshot_data.filament_slot_ids;
-            const auto map = m_clipboard_palette_history.snapshot_mapping(snapshot_ids, final_layout.ids);
-            if (!map.empty()) {
-                StudioObjectClipboard::remap_snapshot_filaments(model, map, final_layout.ids.size());
+            const auto maps = m_clipboard_palette_history.snapshot_mappings(snapshot_ids, final_layout.ids);
+            if (!maps.slots.empty()) {
+                StudioObjectClipboard::remap_snapshot_filaments(model, maps.assignments, final_layout.ids.size());
                 for (int i = 0; i < partplate_list.get_plate_count(); ++i)
-                    partplate_list.get_plate(i)->remap_filament_slots(map, bundle.project_config, final_layout.ids.size());
+                    partplate_list.get_plate(i)->remap_filament_slots(maps.slots, bundle.project_config, final_layout.ids.size());
                 palette_changed = true;
             }
             if (palette_changed) {
@@ -29892,8 +29900,11 @@ void Plater::on_filament_count_change(size_t num_filaments, bool validate_nozzle
     }
 }
 
-void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int replace_filament_id, const std::vector<unsigned char>& is_mixed_before_delete)
+void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int replace_filament_id, const std::vector<unsigned char>& is_mixed_before_delete, size_t removed_slot_id)
 {
+    if (replace_filament_id >= 0 && size_t(replace_filament_id) < num_filaments)
+        p->m_clipboard_palette_history.record_merge(removed_slot_id, wxGetApp().preset_bundle->filament_slot_ids()[replace_filament_id]);
+
     // only update elements in plater
     update_filament_colors_in_full_config();
 
@@ -31360,22 +31371,56 @@ static DynamicPrintConfig clipboard_paste_plate_config(PartPlate& plate, const D
 
 void Plater::paste_from_clipboard()
 {
-    if (!can_paste_from_clipboard())
+    if (p->clipboard_paste_in_progress || IsBeingDeleted() || !IsShown() || !p->is_view3D_shown())
         return;
 
-    Selection& selection = p->view3D->get_canvas3d()->get_selection();
-    if (p->has_external_object_copy()) {
-        if (p->m_undo_redo_stack_active != &p->m_undo_redo_stack_main)
+    // Both GTK clipboard discovery and data transfer can dispatch editor events.
+    const PartPlate* active_plate = p->partplate_list.get_selected_plate();
+    if (!active_plate)
+        return;
+    const int plate_index = p->partplate_list.get_curr_plate_index();
+    const ObjectID plate_id = active_plate->id();
+    const ObjectID model_id = p->model.id();
+    const size_t plate_reset_generation = p->partplate_list.plate_reset_generation();
+    const wxWeakRef<Plater> window(this);
+    p->clipboard_paste_in_progress = true;
+    const ScopeGuard finish_paste([&] {
+        if (window)
+            p->clipboard_paste_in_progress = false;
+    });
+    const auto destination_is_current = [&] {
+        if (!window || IsBeingDeleted() || !IsShown() || !p->is_view3D_shown() ||
+            p->partplate_list.plate_reset_generation() != plate_reset_generation || p->model.id() != model_id ||
+            p->partplate_list.get_curr_plate_index() != plate_index)
+            return false;
+        const PartPlate* plate = p->partplate_list.get_selected_plate();
+        return plate && plate->id() == plate_id;
+    };
+    const auto can_paste_external_here = [&] {
+        return destination_is_current() && p->can_paste_external_objects();
+    };
+    const bool external_copy = p->has_external_object_copy();
+    if (!destination_is_current())
+        return;
+    if (external_copy) {
+        if (!p->can_paste_external_objects())
             return;
         Model imported;
         std::vector<StudioObjectClipboard::Filament> filaments;
         StudioObjectClipboard::PlateLayout layout;
         std::string error;
         try {
-            if (!StudioObjectClipboard::read(imported, filaments, error, &layout, &p->model)) {
-                show_error(this, _L("Could not read objects from the system clipboard.") + "\n" + from_u8(error));
-                return;
+            {
+                std::vector<unsigned char> bytes;
+                const bool received = StudioObjectClipboard::read_bytes(bytes, error);
+                if (!can_paste_external_here())
+                    return;
+                if (!received || !StudioObjectClipboard::decode(bytes, imported, filaments, error, &layout, &p->model)) {
+                    show_error(this, _L("Could not read objects from the system clipboard.") + "\n" + from_u8(error));
+                    return;
+                }
             }
+            Selection& selection = p->view3D->get_canvas3d()->get_selection();
             PresetBundle& bundle = *wxGetApp().preset_bundle;
             std::unique_ptr<PresetBundle> staged;
             if (!filaments.empty() && bundle.printers.get_edited_preset().printer_technology() == ptFFF) {
@@ -31430,6 +31475,8 @@ void Plater::paste_from_clipboard()
                 return;
             }
 
+            if (!can_paste_external_here())
+                return;
             const auto previous_time = p->undo_redo_stack_main().active_snapshot_time();
             Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
             const size_t snapshot_time = p->undo_redo_stack_main().active_snapshot_time();
@@ -31485,10 +31532,13 @@ void Plater::paste_from_clipboard()
                     }
             }
         } catch (const std::exception& e) {
-            show_error(this, e.what());
+            if (destination_is_current())
+                show_error(this, e.what());
         }
         return;
     }
+    if (!p->can_paste_local_copy())
+        return;
     Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
 
     // At first try to paste values from the ObjectList's clipboard
@@ -33036,15 +33086,28 @@ bool Plater::can_do_ui_job() const { return p->can_do_ui_job(); }
 bool Plater::can_layers_editing() const { return p->can_layers_editing(); }
 bool Plater::can_paste_from_clipboard() const
 {
-    if (!IsShown() || !p->is_view3D_shown()) return false;
+    if (p->clipboard_paste_in_progress || IsBeingDeleted() || !IsShown() || !p->is_view3D_shown())
+        return false;
+    const wxWeakRef<Plater> window(p->q);
+    const bool external_copy = p->has_external_object_copy();
+    if (!window || IsBeingDeleted() || !IsShown() || !p->is_view3D_shown())
+        return false;
+    return external_copy ? p->can_paste_external_objects() : p->can_paste_local_copy();
+}
 
-    const Selection& selection = p->view3D->get_canvas3d()->get_selection();
-    if (p->has_external_object_copy())
-        return p->m_undo_redo_stack_active == &p->m_undo_redo_stack_main &&
-               (selection.is_empty() || selection.get_mode() == Selection::Instance);
+bool Plater::priv::can_paste_external_objects() const
+{
+    const Selection& selection = view3D->get_canvas3d()->get_selection();
+    return m_undo_redo_stack_active == &m_undo_redo_stack_main &&
+           (selection.is_empty() || selection.get_mode() == Selection::Instance);
+}
+
+bool Plater::priv::can_paste_local_copy() const
+{
+    const Selection& selection = view3D->get_canvas3d()->get_selection();
     const Selection::Clipboard& clipboard = selection.get_clipboard();
 
-    if (clipboard.is_empty() && p->sidebar->obj_list()->clipboard_is_empty())
+    if (clipboard.is_empty() && sidebar->obj_list()->clipboard_is_empty())
         return false;
 
     if ((wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA) && !clipboard.is_sla_compliant())

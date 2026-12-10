@@ -5386,6 +5386,9 @@ void PartPlateList::reset_size(int width, int depth, int height, bool reload_obj
 //clear all the instances in the plate, but keep the plates
 void PartPlateList::clear(bool delete_plates, bool release_print_list, bool except_locked, int plate_index)
 {
+	if (delete_plates)
+		++m_plate_reset_generation;
+
 	for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
 	{
 		PartPlate* plate = m_plate_list[i];

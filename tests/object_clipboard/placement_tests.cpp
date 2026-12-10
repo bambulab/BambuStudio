@@ -392,6 +392,85 @@ TEST_CASE("Clipboard placement validates the required tower on the combined plat
     CHECK(print.validate_projected_wipe_tower().string.empty());
 }
 
+TEST_CASE("By-layer paste and slicing check a rotated prime tower against plate exclusions", "[object_clipboard][placement]")
+{
+    PresetBundle bundle;
+    const std::string default_filament = bundle.filaments.default_preset().name;
+    bundle.filament_presets = {default_filament, default_filament};
+    bundle.project_config.set_key_value("filament_colour", new ConfigOptionStrings({"#E8DBB7", "#FF0000"}));
+    bundle.project_config.set_key_value("filament_map", new ConfigOptionInts({1, 1}));
+    bundle.project_config.set_key_value("wipe_tower_x", new ConfigOptionFloats({200, 100}));
+    bundle.project_config.set_key_value("wipe_tower_y", new ConfigOptionFloats({200, 100}));
+    auto& process = bundle.prints.get_edited_preset().config;
+    process.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByLayer));
+    process.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
+    process.set_key_value("prime_tower_rib_wall", new ConfigOptionBool(false));
+    process.set_key_value("prime_tower_brim_width", new ConfigOptionFloat(0));
+    process.set_key_value("wipe_tower_no_sparse_layers", new ConfigOptionBool(false));
+    process.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    process.set_key_value("enable_wrapping_detection", new ConfigOptionBool(false));
+
+    const Pointfs bed{{0, 0}, {256, 0}, {256, 256}, {0, 256}};
+    const Pointfs exclusion{{97, 127}, {99, 127}, {99, 132}, {97, 132}};
+    const Vec3d origin(300, -300, 0);
+    Model existing, incoming;
+    GUI::PartPlate plate(nullptr, origin, 256, 256, 256, nullptr, &existing);
+    plate.set_index(1);
+    plate.set_wipe_tower_placed(true);
+    auto& printer = bundle.printers.get_edited_preset().config;
+    const auto add_part = [](Model& model, int filament, const Vec3d& position) {
+        auto* object = model.add_object("Part", "", TriangleMesh(its_make_cube(8, 8, 10)));
+        object->config.set_key_value("extruder", new ConfigOptionInt(filament));
+        object->add_instance()->set_offset(position);
+        return object;
+    };
+    add_part(existing, 1, origin + Vec3d(40, 40, 0));
+    auto* copied = add_part(incoming, 2, Vec3d(160, 160, 0));
+    const GUI::Selection::PasteObjects objects{{copied, {copied->instances.front()}}};
+    Model combined = existing;
+    add_part(combined, 2, origin + copied->instances.front()->get_offset());
+
+    const auto check_placement = [&](double width, double angle, const std::string& blocked_by = {}) {
+        process.set_key_value("prime_tower_width", new ConfigOptionFloat(width));
+        bundle.project_config.set_key_value("wipe_tower_rotation_angle", new ConfigOptionFloat(angle));
+        std::string error;
+        const auto plan = GUI::Selection::object_model_paste_shift(objects, &plate, false, error, bundle, existing, true);
+        Print print;
+        print.set_plate_origin(origin);
+        print.set_plate_index(1);
+        print.set_status_silent();
+        print.apply(combined, GUI::plate_print_config(bundle, plate));
+        REQUIRE(print.has_wipe_tower());
+        const auto result = print.validate();
+        if (blocked_by.empty()) {
+            REQUIRE(plan.has_value());
+            REQUIRE(plan->new_wipe_tower_position.has_value());
+            CHECK(*plan->new_wipe_tower_position == Vec2d(100, 100));
+            CHECK(error.empty());
+            CHECK(result.type != STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT);
+        } else {
+            CHECK_FALSE(plan.has_value());
+            CHECK(error.find(blocked_by) != std::string::npos);
+            CHECK(result.string == error);
+        }
+    };
+
+    SECTION("An enlarged tower reaches a machine exclusion only when rotated") {
+        plate.set_shape(bed, exclusion, {}, {}, to_2d(origin), 0., 0.);
+        printer.set_key_value("bed_exclude_area", new ConfigOptionPoints(exclusion));
+        check_placement(20, 90);
+        check_placement(40, 0);
+        check_placement(40, 90, "exclusion area");
+    }
+    SECTION("A clumping exclusion applies only when detection is enabled") {
+        plate.set_shape(bed, {}, {}, {}, to_2d(origin), 0., 0.);
+        printer.set_key_value("wrapping_exclude_area", new ConfigOptionPoints(exclusion));
+        check_placement(40, 90);
+        process.set_key_value("enable_wrapping_detection", new ConfigOptionBool(true));
+        check_placement(40, 90, "clumping detection area");
+    }
+}
+
 TEST_CASE("Clipboard palette updates preserve inherited plate maps and remap explicit overrides", "[object_clipboard][placement]")
 {
     Model model;

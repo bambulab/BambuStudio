@@ -667,6 +667,8 @@ class PartPlateList : public ObjectBase
     int m_plate_count;
     int m_plate_cols;
     int m_current_plate;
+    // Undo/redo can reconstruct the list with the same archived plate IDs.
+    size_t m_plate_reset_generation = 0;
     int m_print_index;
 
     int m_plate_width;
@@ -914,6 +916,7 @@ public:
     }
 
     int get_curr_plate_index() const { return m_current_plate; }
+    size_t plate_reset_generation() const { return m_plate_reset_generation; }
     PartPlate* get_curr_plate() { return m_plate_list[m_current_plate]; }
     const PartPlate *get_curr_plate() const { return m_plate_list[m_current_plate]; }
     // Accessor for the virtual (unprintable) plate used to park off-bed instances.
