@@ -1154,9 +1154,11 @@ static LayeredPrintExclusions layered_print_exclusions(const Print &print)
 static StringObjectException wipe_tower_exclusion_error(const LayeredPrintExclusions &exclusions, const Polygons &tower)
 {
     if (!intersection(exclusions.bed, tower).empty())
-        return {L("Prime Tower") + L(" is too close to exclusion area, and collisions will be caused.\n")};
+        return {L("Prime Tower") + L(" is too close to exclusion area, and collisions will be caused.\n"),
+                nullptr, {}, STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT};
     if (!exclusions.wrapping.points.empty() && !intersection({exclusions.wrapping}, tower).empty())
-        return {L("Prime Tower") + L(" is too close to clumping detection area, and collisions will be caused.\n")};
+        return {L("Prime Tower") + L(" is too close to clumping detection area, and collisions will be caused.\n"),
+                nullptr, {}, STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT};
     return {};
 }
 

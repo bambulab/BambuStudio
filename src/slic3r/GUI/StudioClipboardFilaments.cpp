@@ -512,36 +512,40 @@ void write_mixed_preset(PresetBundle &bundle, size_t index, const Filament &sour
     }
 }
 
-void apply_filament_map(Model &model, const std::vector<int> &mapping, int destination_count, bool clear_deleted = false)
+void apply_filament_map(Model &model, const std::vector<int> &assignments, int destination_count,
+                        const std::vector<int> *snapshot_slots = nullptr)
 {
+    // On Merge with, explicit extruders and paint follow the target. Feature overrides
+    // naming the removed slot are cleared and an implicit object base still defaults to slot 1.
+    const auto &slots = snapshot_slots ? *snapshot_slots : assignments;
     auto remap_config = [&](ModelConfig &config, bool height_range = false) {
-        auto remap_key = [&](const std::string &key) {
+        auto remap_key = [&](const std::string &key, const std::vector<int> &mapping) {
             if (const auto *option = config.option(key)) {
                 const int id = option->getInt();
                 if (id <= 0 || size_t(id) > mapping.size() || mapping[id - 1] == id)
                     return;
-                if (mapping[id - 1] > 0 || (clear_deleted && height_range && key == "extruder"))
+                if (mapping[id - 1] > 0 || (snapshot_slots && height_range && key == "extruder"))
                     config.set_key_value(key, new ConfigOptionInt(mapping[id - 1]));
-                else if (clear_deleted)
+                else if (snapshot_slots)
                     config.erase(key);
             }
         };
-        remap_key("extruder");
+        remap_key("extruder", assignments);
         for (const std::string &key : filament_index_object_keys())
-            remap_key(key);
+            remap_key(key, slots);
     };
 
     for (ModelObject *object : model.objects) {
         const bool implicit_base = has_implicit_object_filament(*object);
         remap_config(object->config);
-        if (implicit_base && mapping.front() > 1)
-            object->config.set_key_value("extruder", new ConfigOptionInt(mapping.front()));
+        if (implicit_base && slots.front() > 1)
+            object->config.set_key_value("extruder", new ConfigOptionInt(slots.front()));
         for (auto &range : object->layer_config_ranges)
             remap_config(range.second, true);
         for (ModelVolume *volume : object->volumes) {
             remap_config(volume->config);
             if (!volume->mmu_segmentation_facets.empty())
-                volume->mmu_segmentation_facets.remap_filament_ids(*volume, EnforcerBlockerType(destination_count), mapping);
+                volume->mmu_segmentation_facets.remap_filament_ids(*volume, EnforcerBlockerType(destination_count), assignments);
         }
     }
 }
@@ -812,10 +816,10 @@ void remap_filaments(Model &model, const std::vector<Filament> &source, PresetBu
         apply_filament_map(model, mapping, int(bundle.filament_presets.size()));
 }
 
-void remap_snapshot_filaments(Model& model, const std::vector<int>& old_to_new, size_t new_count)
+void remap_snapshot_filaments(Model& model, const std::vector<int>& slots, const std::vector<int>& assignments, size_t new_count)
 {
-    if (!old_to_new.empty())
-        apply_filament_map(model, old_to_new, int(new_count), true);
+    if (!slots.empty())
+        apply_filament_map(model, assignments, int(new_count), &slots);
 }
 
 void shift_existing_mixed_filament_ids(Model &model, size_t first_mixed, size_t previous_count, int delta)

@@ -376,7 +376,10 @@ TEST_CASE("Clipboard placement validates the required tower on the combined plat
     auto* pasted = add_part(2, Vec3d(105, 101, 0));
     print.apply(model, config);
     REQUIRE(print.has_wipe_tower());
-    CHECK_FALSE(print.validate_projected_wipe_tower().string.empty());
+    const auto overlap = print.validate_projected_wipe_tower();
+    CHECK_FALSE(overlap.string.empty());
+    CHECK(overlap.object != nullptr);
+    CHECK(overlap.type != STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT);
 
     pasted->instances.front()->set_offset(Vec3d(145, 101, 0));
     pasted->invalidate_bounding_box();
@@ -434,7 +437,7 @@ TEST_CASE("By-layer paste and slicing check a rotated prime tower against plate 
         process.set_key_value("prime_tower_width", new ConfigOptionFloat(width));
         bundle.project_config.set_key_value("wipe_tower_rotation_angle", new ConfigOptionFloat(angle));
         std::string error;
-        const auto plan = GUI::Selection::object_model_paste_shift(objects, &plate, false, error, bundle, existing, true);
+        const auto plan = GUI::Selection::object_model_paste_shift(objects, &plate, false, error, bundle, existing);
         Print print;
         print.set_plate_origin(origin);
         print.set_plate_index(1);
@@ -452,6 +455,13 @@ TEST_CASE("By-layer paste and slicing check a rotated prime tower against plate 
             CHECK_FALSE(plan.has_value());
             CHECK(error.find(blocked_by) != std::string::npos);
             CHECK(result.string == error);
+            const double depth = print.wipe_tower_data(print.extruders().size()).depth;
+            Polygon footprint = Polygon::new_scale({{0, 0}, {width, 0}, {width, depth}, {0, depth}});
+            footprint.rotate(Geometry::deg2rad(angle));
+            footprint.translate(Point::new_scale(origin.x() + 100, origin.y() + 100));
+            const auto projected = print.validate_projected_wipe_tower(&footprint);
+            CHECK(projected.string == error);
+            CHECK(projected.type == STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT);
         }
     };
 

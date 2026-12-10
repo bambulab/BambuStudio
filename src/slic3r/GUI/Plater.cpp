@@ -24340,7 +24340,7 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
             const auto& snapshot_ids = snapshot_copy.snapshot_data.filament_slot_ids;
             const auto maps = m_clipboard_palette_history.snapshot_mappings(snapshot_ids, final_layout.ids);
             if (!maps.slots.empty()) {
-                StudioObjectClipboard::remap_snapshot_filaments(model, maps.assignments, final_layout.ids.size());
+                StudioObjectClipboard::remap_snapshot_filaments(model, maps.slots, maps.assignments, final_layout.ids.size());
                 for (int i = 0; i < partplate_list.get_plate_count(); ++i)
                     partplate_list.get_plate(i)->remap_filament_slots(maps.slots, bundle.project_config, final_layout.ids.size());
                 palette_changed = true;

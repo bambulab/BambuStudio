@@ -3278,8 +3278,9 @@ std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(con
                 footprint.translate(Point::new_scale(position));
                 auto collision = print.validate_projected_wipe_tower(&footprint);
                 if (!collision.string.empty()) {
+                    // A fixed tower's exclusion collision remains at every paste shift.
+                    retry = moving_tower || collision.type != STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
                     error = std::move(collision.string);
-                    retry = true;
                     return false;
                 }
             }

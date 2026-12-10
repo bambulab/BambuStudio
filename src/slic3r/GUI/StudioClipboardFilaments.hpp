@@ -51,7 +51,7 @@ bool is_portable_filament_variant(std::string_view name);
 std::vector<Filament> describe_used_filaments(const Model& model, const PresetBundle& bundle);
 // May mutate the staged bundle on failure. The model is remapped only after every assignment resolves.
 void remap_filaments(Model& model, const std::vector<Filament>& source, PresetBundle& staged_bundle);
-void remap_snapshot_filaments(Model& model, const std::vector<int>& old_to_new, size_t new_count);
+void remap_snapshot_filaments(Model& model, const std::vector<int>& slots, const std::vector<int>& assignments, size_t new_count);
 void shift_existing_mixed_filament_ids(Model& model, size_t first_mixed, size_t previous_count, int delta);
 
 } // namespace GUI::StudioObjectClipboard
