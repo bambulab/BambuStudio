@@ -105,6 +105,7 @@ class PingCodeBindDialog;
 class NetworkErrorDialog;
 class OpenGLManager;
 class PreferencesDialog;
+class MCPServer;
 
 enum FileType
 {
@@ -407,6 +408,7 @@ private:
     wxString         m_info_dialog_content;
     wxString         m_install_preset_fail_text;
     HttpServer       m_http_server;
+    std::unique_ptr<MCPServer> m_mcp_server;
 #if !BBL_RELEASE_TO_PUBLIC
     std::function<void(const nlohmann::json&)> m_fila_debug_sink;
 #endif
@@ -655,6 +657,11 @@ public:
     void            stop_sync_user_preset();
     void            start_http_server();
     void            stop_http_server();
+    bool            start_mcp_server(int port, const std::string& token);
+    void            stop_mcp_server();
+    // Access token MCP clients must send as "Authorization: Bearer <token>".
+    // Generated on first use and stored in the app config as "mcp_server_token".
+    std::string     get_or_create_mcp_token();
     void            switch_staff_pick(bool on);
 
     void            on_show_check_privacy_dlg(int online_login = 0);

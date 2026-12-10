@@ -11,6 +11,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include <algorithm>
 #include <cassert>
+#include <wx/clipbrd.h>
 #include <string>
 #include <vector>
 #include <wx/string.h>
@@ -689,7 +690,8 @@ wxBoxSizer *PreferencesDialog::create_item_input(wxString title, wxString title2
         auto value = input->GetTextCtrl()->GetValue();
         app_config->set(param, std::string(value.mb_str()));
         app_config->save();
-        onchange(value);
+        if (onchange)
+            onchange(value);
         e.Skip();
     });
 
@@ -697,7 +699,8 @@ wxBoxSizer *PreferencesDialog::create_item_input(wxString title, wxString title2
         auto value = input->GetTextCtrl()->GetValue();
         app_config->set(param, std::string(value.mb_str()));
         app_config->save();
-        onchange(value);
+        if (onchange)
+            onchange(value);
         e.Skip();
     });
 
@@ -1172,6 +1175,58 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         checkbox_title->SetToolTip(minor_restricted_tip());
     }
     return m_sizer_checkbox;
+}
+
+// Read-only row showing the MCP access token with a button that copies it to the clipboard.
+wxWindow* PreferencesDialog::create_item_mcp_token(wxWindow* parent)
+{
+    const wxString token      = wxString::FromUTF8(wxGetApp().get_or_create_mcp_token());
+    auto           item_panel = new wxWindow(parent, wxID_ANY);
+    item_panel->SetBackgroundColour(*wxWHITE);
+
+    wxBoxSizer *sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->AddSpacer(FromDIP(ITEM_LEFT_PADDING));
+    sizer->SetMinSize(wxSize(-1, FromDIP(ITEM_MIN_HEIGHT)));
+
+    auto title = make_row_title(item_panel, _L("MCP access token"), FromDIP(TITLE_WIDTH),
+                                _L("MCP clients must send this token in the header \"Authorization: Bearer <token>\". "
+                                   "Keep it private: anyone with the token can control Bambu Studio while the MCP server is enabled."));
+
+    auto token_input = new ::TextInput(item_panel, token, wxEmptyString, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
+    token_input->SetCornerRadius(FromDIP(4));
+    token_input->GetTextCtrl()->SetFont(::Label::Body_13);
+
+    auto copy_button = new Button(item_panel, _L("Copy"));
+    m_button_list[m_button_list.size()] = copy_button;
+    StateColor btn_bg(std::pair<wxColour, int>(ThemeColor::White, StateColor::Disabled), std::pair<wxColour, int>(ThemeColor::BrandGreenPressed, StateColor::Pressed),
+                      std::pair<wxColour, int>(ThemeColor::BrandGreenHovered, StateColor::Hovered), std::pair<wxColour, int>(ThemeColor::White, StateColor::Enabled),
+                      std::pair<wxColour, int>(ThemeColor::White, StateColor::Normal));
+    copy_button->SetBackgroundColor(btn_bg);
+    StateColor btn_text(std::pair<wxColour, int>(ThemeColor::TextDisabled, StateColor::Disabled), std::pair<wxColour, int>(ThemeColor::TextPrimary, StateColor::Enabled));
+    copy_button->SetBorderColor(btn_text);
+    copy_button->SetTextColor(btn_text);
+    copy_button->SetFont(Label::Body_10);
+    copy_button->SetMinSize(wxSize(FromDIP(BTN_WIDTH), FromDIP(BTN_HEIGHT)));
+    copy_button->SetCornerRadius(FromDIP(4));
+    copy_button->Bind(wxEVT_BUTTON, [token](wxCommandEvent &) {
+        if (wxTheClipboard->Open()) {
+            wxTheClipboard->SetData(new wxTextDataObject(token));
+            wxTheClipboard->Close();
+        }
+    });
+
+    wxBoxSizer *title_token = new wxBoxSizer(wxHORIZONTAL);
+    title_token->SetMinSize(wxSize(FromDIP(TITLE_WIDTH), -1));
+    title_token->Add(title, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(8)));
+    title_token->Add(token_input, wxSizerFlags().CenterVertical().Proportion(1));
+
+    sizer->Add(title_token, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(8)));
+    sizer->AddStretchSpacer();
+    sizer->Add(copy_button, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(ITEM_RIGHT_PADDING)));
+
+    item_panel->SetSizer(sizer);
+    item_panel->Layout();
+    return item_panel;
 }
 
 wxWindow* PreferencesDialog::create_item_downloads(wxWindow* parent, int padding_left, std::string param)
@@ -1807,6 +1862,24 @@ wxWindow *PreferencesDialog::create_other_tab()
     sizer->Add(wrap_option_row(scrolled, item_dev_mode), flags);
     sizer->Add(wrap_option_row(scrolled, item_skip_blacklist), flags);
     sizer->Add(wrap_option_row(scrolled, item_webview_devtools), flags);
+
+    // ---- Model Context Protocol (MCP) ----
+    auto title_mcp = create_item_title(_L("Model Context Protocol (MCP)"), scrolled, _L("Model Context Protocol (MCP)"));
+    auto item_enable_mcp = create_item_checkbox(
+        _L("Enable Local MCP Server") + " (" + _L("Take effect after restarting Studio") + ")", scrolled,
+        _L("Runs a Model Context Protocol server on 127.0.0.1 so that AI assistants on this computer can read settings, "
+           "load and color models and slice. Clients must use the access token below."),
+        50, "enable_mcp_server");
+    // The value is validated when the server starts; invalid ports fall back to the default.
+    auto item_mcp_port = create_item_input(
+        _L("MCP Server Port"), "", scrolled,
+        _L("Port of the local MCP server (1024-65535, default 27183). Takes effect after restarting Studio."), "mcp_server_port",
+        [](wxString) {});
+    auto item_mcp_token = create_item_mcp_token(scrolled);
+    sizer->Add(title_mcp, wxSizerFlags().Expand().Border(wxTOP, FromDIP(16)));
+    sizer->Add(wrap_option_row(scrolled, item_enable_mcp), flags);
+    sizer->Add(wrap_option_row(scrolled, item_mcp_port), flags);
+    sizer->Add(wrap_option_row(scrolled, item_mcp_token), flags);
 
 #ifdef _WIN32
     // ---- Associate Files To Bambu Studio (Windows only) ----
