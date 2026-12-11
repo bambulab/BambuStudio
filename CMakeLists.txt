@@ -359,7 +359,10 @@ endif ()
 if (SLIC3R_UBSAN AND NOT MSVC)
     # -fno-sanitize-recover makes every report fatal, so a test or slice run fails instead of
     # printing a warning nobody reads.
-    set(_slic3r_ubsan_flags -fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    # shift-base (left shift of a negative value) is off: C++20 defines it, GCC and Clang document
+    # two's-complement behavior in every mode, and the vendored agg rasterizer that normal
+    # supports use does it on every slice.
+    set(_slic3r_ubsan_flags -fsanitize=undefined -fno-sanitize=shift-base -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     add_compile_options(${_slic3r_ubsan_flags})
     add_link_options(${_slic3r_ubsan_flags})
 endif ()
