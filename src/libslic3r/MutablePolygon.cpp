@@ -327,7 +327,9 @@ void smooth_outward(MutablePolygon &polygon, coord_t clip_dist_scaled)
                             Point           pt_new = p1 + (t * v2d).cast<coord_t>();
 #ifndef NDEBUG
                             double d2new = (pt_new - (swap ? p2 : p0)).cast<double>().squaredNorm();
-                            assert(std::abs(d2new - clip_dist_scaled2) < 1e-5 * clip_dist_scaled2);
+                            // pt_new is truncated to integer coordinates, which moves it by less than 1 along each
+                            // axis, so its squared distance can be off by up to about 2 * sqrt(2) * clip_dist_scaled.
+                            assert(std::abs(d2new - clip_dist_scaled2) < 3. * clip_dist_scaled + 2.);
 #endif // NDEBUG
                             it2.insert(pt_new);
                         } else {
