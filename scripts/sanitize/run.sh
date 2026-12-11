@@ -62,6 +62,35 @@ for model in "${MODELS[@]}"; do
         || failures+=("slice $model")
 done
 
+# Feature variants: each profile in profiles/ inherits the process above and turns one feature on.
+# --orient 0 keeps the model as drawn, so the overhangs that need support stay overhangs.
+VARIANTS=(
+    "tree_support overhang.obj"
+    "tree_support A_upsidedown.obj"
+    "normal_support bridge.obj"
+    "normal_support A_upsidedown.obj"
+    "spiral_vase 20mm_cube.obj"
+    "arachne_fuzzy frog_legs.obj"
+    "ironing ipadstand.obj"
+)
+for variant in "${VARIANTS[@]}"; do
+    read -r profile model <<< "$variant"
+    echo "== CLI slice $model with $profile"
+    "$APP" \
+        --load-settings "$MACHINE;$HERE/profiles/$profile.json" \
+        --load-filaments "$FILAMENT" \
+        --arrange 1 --orient 0 \
+        --slice 0 \
+        --outputdir "$OUT/$profile-${model%.*}" \
+        "$ROOT/tests/data/$model" \
+        || failures+=("slice $model with $profile")
+done
+
+# A project file from another slicer: its own settings, and the 3MF reader.
+echo "== CLI slice test_3mf"
+"$APP" --slice 0 --outputdir "$OUT/test_3mf" "$ROOT/tests/data/test_3mf/Geräte/Büchse.3mf" \
+    || failures+=("slice test_3mf")
+
 if (( ${#failures[@]} )); then
     printf '== FAILED: %s\n' "${failures[@]}"
     exit 1

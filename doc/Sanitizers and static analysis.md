@@ -49,7 +49,11 @@ scripts/sanitize/run.sh
 ```
 
 The script runs the test suites with ctest, then slices a set of models from `tests/data`
-with the CLI. Any sanitizer report aborts the process, so a non-zero exit means a finding or a
+with the CLI: once with the default X1C process, once per feature profile in
+`scripts/sanitize/profiles/` (tree and normal supports, spiral vase, Arachne walls with fuzzy
+skin, ironing), and a 3MF project from `tests/data/test_3mf`. To cover another feature, add a
+profile that inherits the X1C process and sets it, and a line to `VARIANTS` in the script.
+Any sanitizer report aborts the process, so a non-zero exit means a finding or a
 failing test.
 
 To check GUI changes, run the instrumented app yourself. Load a model, slice it, open and
