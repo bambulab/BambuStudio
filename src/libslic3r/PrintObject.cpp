@@ -3346,8 +3346,12 @@ void PrintObject::bridge_over_infill()
                 polygon_sections[i].erase(std::remove_if(polygon_sections[i].begin(), polygon_sections[i].end(),
                     [](const Line &s) { return s.a == s.b; }),
                     polygon_sections[i].end());
+                // Compare start with start. Comparing a's start with b's end is not a strict weak
+                // ordering (a section compares less than itself), which is undefined behavior for
+                // std::sort. The sections no longer overlap, so this also orders them by end, as
+                // the upper_bound on seg.b below expects.
                 std::sort(polygon_sections[i].begin(), polygon_sections[i].end(),
-                    [](const Line &a, const Line &b) { return a.a.y() < b.b.y(); });
+                    [](const Line &a, const Line &b) { return a.a.y() < b.a.y(); });
             }
 
             // reconstruct polygon from polygon sections
