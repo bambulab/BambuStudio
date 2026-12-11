@@ -776,6 +776,16 @@ std::vector<size_t> Print::layers_sorted_for_object(float start, float end, std:
     return idx_of_object_sorted;
 };
 
+float Print::sequential_clearance_offset() const
+{
+    const double radius = is_all_objects_are_short() ? MAX_OUTER_NOZZLE_RADIUS : config().extruder_clearance_max_radius.value;
+    const float body = scale_(0.5 * radius - 0.1);
+    if (!is_sequential_print())
+        return body;
+    const float skirt = scale_(get_real_skirt_dist(config(), skirt_flow()));
+    return std::max(body + 0.5f * skirt, skirt);
+}
+
 StringObjectException Print::sequential_print_clearance_valid(const Print &print, Polygons *polygons, std::vector<std::pair<Polygon, float>>* height_polygons)
 {
     StringObjectException single_object_exception;
@@ -814,15 +824,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
     std::vector<struct print_instance_info> print_instance_with_bounding_box;
 
 
-    bool all_objects_are_short = print.is_all_objects_are_short();
-    float obj_distance = all_objects_are_short ? scale_(0.5*MAX_OUTER_NOZZLE_RADIUS-0.1) : scale_(0.5*print.config().extruder_clearance_max_radius.value-0.1);
-    // BBS: Add skirt expansion for sequential print collision detection.
-    // Per side: max(0.5*clearance + 0.5*skirt_extra, skirt_extra), matching the arrange logic.
-    if (print.is_sequential_print()) {
-        float skirt_extra = get_real_skirt_dist(print.config(), print.skirt_flow());
-        obj_distance += scale_(0.5f * skirt_extra);
-        obj_distance = std::max(obj_distance, static_cast<float>(scale_(skirt_extra)));
-    }
+    const float obj_distance = print.sequential_clearance_offset();
     {
         // sequential_print_horizontal_clearance_valid
         Polygons convex_hulls_other;
@@ -1122,33 +1124,52 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
     return single_object_exception;
 }
 
+struct LayeredPrintExclusions
+{
+    Polygons bed;
+    Polygon wrapping;
+};
+
+static LayeredPrintExclusions layered_print_exclusions(const Print &print)
+{
+    const PrintConfig &config = print.config();
+    const Vec3d print_origin = print.get_plate_origin();
+    const auto world_point = [&print_origin](const Vec2d &point) {
+        return Point(scale_(point.x() + print_origin.x()), scale_(point.y() + print_origin.y()));
+    };
+
+    LayeredPrintExclusions exclusions;
+    const Pointfs &bed_points = config.bed_exclude_area.values;
+    // Each four points describe one rectangular machine exclusion.
+    for (size_t i = 0; i + 3 < bed_points.size(); i += 4) {
+        exclusions.bed.emplace_back(Points{world_point(bed_points[i]), world_point(bed_points[i + 1]),
+                                           world_point(bed_points[i + 2]), world_point(bed_points[i + 3])});
+    }
+    if (config.enable_wrapping_detection.value)
+        for (const Vec2d &point : config.wrapping_exclude_area.values)
+            exclusions.wrapping.points.push_back(world_point(point));
+    return exclusions;
+}
+
+static StringObjectException wipe_tower_exclusion_error(const LayeredPrintExclusions &exclusions, const Polygons &tower)
+{
+    if (!intersection(exclusions.bed, tower).empty())
+        return {L("Prime Tower") + L(" is too close to exclusion area, and collisions will be caused.\n"),
+                nullptr, {}, STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT};
+    if (!exclusions.wrapping.points.empty() && !intersection({exclusions.wrapping}, tower).empty())
+        return {L("Prime Tower") + L(" is too close to clumping detection area, and collisions will be caused.\n"),
+                nullptr, {}, STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT};
+    return {};
+}
+
 //BBS
-static StringObjectException layered_print_cleareance_valid(const Print &print, std::vector<StringObjectException> *warnings)
+static StringObjectException layered_print_clearance_valid(const Print &print, std::vector<StringObjectException> *warnings)
 {
     std::vector<const PrintInstance*> print_instances_ordered = sort_object_instances_by_model_order(print, true);
-    if (print_instances_ordered.size() < 1)
+    if (print_instances_ordered.empty())
         return {};
 
-    auto print_config = print.config();
-    Pointfs excluse_area_points = print_config.bed_exclude_area.values;
-    Polygons exclude_polys;
-    Polygon exclude_poly;
-    const Vec3d print_origin = print.get_plate_origin();
-    for (int i = 0; i < excluse_area_points.size(); i++) {
-        auto pt = excluse_area_points[i];
-        exclude_poly.points.emplace_back(scale_(pt.x() + print_origin.x()), scale_(pt.y() + print_origin.y()));
-        if (i % 4 == 3) {  // exclude areas are always rectangle
-            exclude_polys.push_back(exclude_poly);
-            exclude_poly.points.clear();
-        }
-    }
-
-    Pointfs wrapping_detection_area = print_config.wrapping_exclude_area.values;
-    Polygon wrapping_poly;
-    for (size_t i = 0; i < wrapping_detection_area.size(); ++i) {
-        auto pt = wrapping_detection_area[i];
-        wrapping_poly.points.emplace_back(scale_(pt.x() + print_origin.x()), scale_(pt.y() + print_origin.y()));
-    }
+    const LayeredPrintExclusions exclusions = layered_print_exclusions(print);
 
     std::map<const ModelVolume*, Polygon> map_model_volume_to_convex_hull;
     Polygons convex_hulls_other;
@@ -1166,12 +1187,12 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
             Polygon &convex_hull = it_convex_hull->second;
             Polygons convex_hulls_temp;
             convex_hulls_temp.push_back(convex_hull);
-            if (!intersection(exclude_polys, convex_hull).empty()) {
+            if (!intersection(exclusions.bed, convex_hull).empty()) {
                 return {inst->model_instance->get_object()->name + L(" is too close to exclusion area, there may be collisions when printing.") + "\n",
                         inst->model_instance->get_object()};
             }
 
-            if (print_config.enable_wrapping_detection.value && !intersection(wrapping_poly, convex_hull).empty()) {
+            if (!exclusions.wrapping.points.empty() && !intersection(exclusions.wrapping, convex_hull).empty()) {
                 return {inst->model_instance->get_object()->name + L(" is too close to clumping detection area, there may be collisions when printing.") + "\n",
                         inst->model_instance->get_object()};
             }
@@ -1181,39 +1202,27 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
 
     //BBS: add the wipe tower check logic
     const PrintConfig &       config   = print.config();
-    int                 filaments_count = print.extruders().size();
-    int                 plate_index = print.get_plate_index();
-    const Vec3d         plate_origin = print.get_plate_origin();
-    float               x            = config.wipe_tower_x.get_at(plate_index) + plate_origin(0);
-    float               y            = config.wipe_tower_y.get_at(plate_index) + plate_origin(1);
-    float               width        = config.prime_tower_width.value;
-    float               a            = config.wipe_tower_rotation_angle.value;
-    //float               v            = config.wiping_volume.value;
-
-    float        depth                     = print.wipe_tower_data(filaments_count).depth;
-    //float        brim_width                = print.wipe_tower_data(filaments_count).brim_width;
-
-    if (config.prime_tower_rib_wall.value)
-        width = depth;
-
     Polygons convex_hulls_temp;
     if (print.has_wipe_tower()) {
+        const int plate_index = print.get_plate_index();
+        const Vec3d plate_origin = print.get_plate_origin();
+        const Point origin(scale_(config.wipe_tower_x.get_at(plate_index) + plate_origin.x()),
+                           scale_(config.wipe_tower_y.get_at(plate_index) + plate_origin.y()));
+        const double angle = Geometry::deg2rad(config.wipe_tower_rotation_angle.value);
+        Polygon footprint;
         if (!print.is_step_done(psWipeTower)) {
-            Polygon wipe_tower_convex_hull;
-            wipe_tower_convex_hull.points.emplace_back(scale_(x), scale_(y));
-            wipe_tower_convex_hull.points.emplace_back(scale_(x + width), scale_(y));
-            wipe_tower_convex_hull.points.emplace_back(scale_(x + width), scale_(y + depth));
-            wipe_tower_convex_hull.points.emplace_back(scale_(x), scale_(y + depth));
-            wipe_tower_convex_hull.rotate(a);
-            convex_hulls_temp.push_back(wipe_tower_convex_hull);
-        } else {
-            //here, wipe_tower_polygon is not always convex.
-            Polygon wipe_tower_polygon;
-            if (print.wipe_tower_data().wipe_tower_mesh_data)
-                wipe_tower_polygon = print.wipe_tower_data().wipe_tower_mesh_data->bottom;
-            wipe_tower_polygon.translate(Point(scale_(x), scale_(y)));
-            convex_hulls_temp.push_back(wipe_tower_polygon);
+            const double depth = print.wipe_tower_data(print.extruders().size()).depth;
+            const double width = config.prime_tower_rib_wall.value ? depth : config.prime_tower_width.value;
+            footprint.points = {Point(0, 0), Point::new_scale(Vec2d(width, 0.)),
+                                Point::new_scale(Vec2d(width, depth)), Point::new_scale(Vec2d(0., depth))};
+            footprint.rotate(angle);
+        } else if (const auto &data = print.wipe_tower_data(); data.wipe_tower_mesh_data) {
+            footprint = data.wipe_tower_mesh_data->bottom;
+            // The mesh already includes the rib offset. Keep that shift after rotation, as G-code does.
+            footprint.rotate(angle, scaled(data.rib_offset));
         }
+        footprint.translate(origin);
+        convex_hulls_temp.push_back(std::move(footprint));
         // The diagonal side scrape takes the nozzle outside the tower wall without depositing anything,
         // so the checks below have to reserve that ring as well. Grown in every direction rather than
         // only along the scraped pair of walls: the outline is used in bed coordinates, so an isotropic
@@ -1230,16 +1239,7 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
             warnings->push_back(std::move(warningtemp));
         }
     }
-    if (!intersection(exclude_polys, convex_hulls_temp).empty()) {
-        /*if (warning) {
-            warning->string += L("Prime Tower is too close to exclusion area, there may be collisions when printing.\n");
-        }*/
-        return {L("Prime Tower") + L(" is too close to exclusion area, and collisions will be caused.\n")};
-    }
-    if (print_config.enable_wrapping_detection.value && !intersection({wrapping_poly}, convex_hulls_temp).empty()) {
-        return {L("Prime Tower") + L(" is too close to clumping detection area, and collisions will be caused.\n")};
-    }
-    return {};
+    return wipe_tower_exclusion_error(exclusions, convex_hulls_temp);
 }
 
 FilamentCompatibilityType Print::check_multi_filaments_compatibility(const std::vector<std::string>& filament_types)
@@ -1414,6 +1414,37 @@ int Print::get_config_index(int filament_id, int layer_id, const std::vector<std
     }
 }
 
+StringObjectException Print::validate_spiral_vase_mode() const
+{
+    if (!m_config.spiral_mode)
+        return {};
+
+    size_t total_copies_count = 0;
+    for (const PrintObject* object : m_objects)
+        total_copies_count += object->instances().size();
+    if (total_copies_count > 1 && m_config.print_sequence != PrintSequence::ByObject)
+        return {L("Please select \"By object\" print sequence to print multiple objects in spiral vase mode."), nullptr, "spiral_mode"};
+
+    bool multi_material = false;
+    bool multi_region   = false;
+    bool uses_mixed     = false;
+    const auto &is_mixed = m_config.filament_is_mixed.values;
+    for (const PrintObject* object : m_objects) {
+        if (object->object_extruders().size() > 1)
+            multi_material = true;
+        if (object->all_regions().size() > 1)
+            multi_region = true;
+        for (unsigned int ext : object->object_extruders())
+            if (ext < is_mixed.size() && is_mixed[ext])
+                uses_mixed = true;
+    }
+    if (multi_material || uses_mixed)
+        return {L("The spiral vase mode does not work when an object contains more than one materials."), nullptr, "spiral_mode"};
+    if (multi_region)
+        return {L("The spiral vase mode does not work when an object contains regions with different print settings."), nullptr, "spiral_mode"};
+    return {};
+}
+
 // Precondition: Print::validate() requires the Print::apply() to be called its invocation.
 //BBS: refine seq-print validation logic
 StringObjectException Print::validate(std::vector<StringObjectException> *warnings, Polygons* collison_polygons, std::vector<std::pair<Polygon, float>>* height_polygons) const
@@ -1446,7 +1477,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     }
     else {
         //BBS
-        auto ret = layered_print_cleareance_valid(*this, warnings);
+        auto ret = layered_print_clearance_valid(*this, warnings);
         if (!ret.string.empty()) {
             ret.type = STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
             return ret;
@@ -1475,33 +1506,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
-    if (m_config.spiral_mode) {
-        size_t total_copies_count = 0;
-        for (const PrintObject* object : m_objects)
-            total_copies_count += object->instances().size();
-        // #4043
-        if (total_copies_count > 1 && m_config.print_sequence != PrintSequence::ByObject)
-            return {L("Please select \"By object\" print sequence to print multiple objects in spiral vase mode."), nullptr, "spiral_mode"};
-
-        bool multi_material = false;
-        bool multi_region   = false;
-        bool uses_mixed     = false;
-        const auto &is_mixed = m_config.filament_is_mixed.values;
-        for (const PrintObject *object : m_objects) {
-            if (object->object_extruders().size() > 1)
-                multi_material = true;
-            if (object->all_regions().size() > 1)
-                multi_region = true;
-            for (unsigned int ext : object->object_extruders()) {
-                if (ext < is_mixed.size() && is_mixed[ext])
-                    uses_mixed = true;
-            }
-        }
-        if (multi_material || uses_mixed)
-            return {L("The spiral vase mode does not work when an object contains more than one materials."), nullptr, "spiral_mode"};
-        if (multi_region)
-            return {L("The spiral vase mode does not work when an object contains regions with different print settings."), nullptr, "spiral_mode"};
-    }
+    if (auto spiral_error = validate_spiral_vase_mode(); !spiral_error.string.empty())
+        return spiral_error;
 
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
@@ -3972,6 +3978,28 @@ static Polygon estimated_wipe_tower_footprint(const Print &print)
         footprint.points.emplace_back(scale_(p.x()), scale_(p.y()));
     }
     return footprint;
+}
+
+StringObjectException Print::validate_projected_wipe_tower(const Polygon *placed_footprint) const
+{
+    if (!has_wipe_tower())
+        return {};
+    if (m_config.print_sequence == PrintSequence::ByLayer && placed_footprint) {
+        const double scrape_margin = prime_tower_side_scrape_margin(m_config);
+        const Polygons footprint = scrape_margin > 0. ? offset(*placed_footprint, float(scaled(scrape_margin))) : Polygons{*placed_footprint};
+        if (auto error = wipe_tower_exclusion_error(layered_print_exclusions(*this), footprint); !error.string.empty())
+            return error;
+    }
+    const Polygon tower = estimated_wipe_tower_footprint(*this);
+    if (!tower.is_valid())
+        return {};
+    for (const PrintObject* object : objects())
+        for (const PrintInstance& instance : object->instances()) {
+            const Polygon hull = print_instance_hull(*object, instance);
+            if (hull.is_valid() && !intersection(hull, tower).empty())
+                return {L("Prime Tower") + L(" is too close to others, and collisions may be caused.\n"), object->model_object()};
+        }
+    return compacted_wipe_tower_clearance_valid(*this);
 }
 
 // Pre-slice counterpart of validate_compacted_wipe_tower_clearance(). It applies the very same

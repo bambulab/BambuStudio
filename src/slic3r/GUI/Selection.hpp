@@ -19,6 +19,7 @@ class GLVolume;
 class GLArrow;
 class GLCurvedArrow;
 class DynamicPrintConfig;
+class PresetBundle;
 class GLShaderProgram;
 #if ENABLE_ENHANCED_PRINT_VOLUME_FIT
 class BuildVolume;
@@ -29,6 +30,12 @@ using ModelObjectPtrs = std::vector<ModelObject*>;
 
 
 namespace GUI {
+class PartPlate;
+namespace StudioObjectClipboard {
+struct PlateLayout;
+std::vector<Vec2d> alternate_paste_shifts(const ExPolygons& room, const Vec2d& preferred);
+}
+
 enum ECoordinatesType : unsigned char {
     World = 0,
     Instance,
@@ -198,7 +205,9 @@ public:
         // It is created in constructor.
         std::unique_ptr<Model> m_model;
 
-        Selection::EMode m_mode;
+        Selection::EMode m_mode = Selection::Instance;
+        bool m_has_only_whole_instances = false;
+        bool m_has_cut_objects = false;
         int m_copy_volume_step{0};
 
     public:
@@ -210,8 +219,12 @@ public:
         bool is_sla_compliant() const;
 
         ModelObject* add_object();
-        ModelObject* get_object(unsigned int id);
+        const ModelObject* get_object(unsigned int id) const;
         const ModelObjectPtrs& get_objects() const;
+        const Model* whole_instance_model() const { return m_has_only_whole_instances ? m_model.get() : nullptr; }
+        void set_has_only_whole_instances(bool value) { m_has_only_whole_instances = value; }
+        bool has_cut_objects() const { return m_has_cut_objects; }
+        void set_has_cut_objects(bool value) { m_has_cut_objects = value; }
 
         Selection::EMode get_mode() const { return m_mode; }
         void set_mode(Selection::EMode mode) { m_mode = mode; }
@@ -242,6 +255,8 @@ private:
 
     bool m_enabled;
     bool m_valid;
+    // Explicit Select All includes empty plates in cross-window copy.
+    bool m_explicit_select_all = false;
     EMode m_mode;
     EType m_type;
     // set of indices to m_volumes
@@ -348,6 +363,7 @@ public:
     void clear();
 
     bool is_empty() const { return m_type == Empty; }
+    bool is_explicit_select_all() const { return m_explicit_select_all; }
     bool is_wipe_tower() const { return m_type == WipeTower; }
     bool is_any_modifier() const { return is_single_modifier() || is_multiple_modifier(); }
     bool is_single_modifier() const { return m_type == SingleModifier; }
@@ -473,6 +489,27 @@ public:
     void cut_to_clipboard();
     void copy_to_clipboard();
     void paste_from_clipboard();
+    const Model* copied_object_model(std::string& error) const;
+    // A staged destination can supply a palette and existing objects with updated filament assignments.
+    struct PastePlacement {
+        Vec2d shift;
+        std::optional<Vec2d> new_wipe_tower_position;
+    };
+    struct PastePlate {
+        int index;
+        std::optional<Vec2d> new_wipe_tower_position;
+    };
+    std::optional<PastePlacement> object_model_paste_shift(const Model& model, std::string& error, PresetBundle* staged_bundle = nullptr,
+                                                 const Model* staged_existing_model = nullptr) const;
+    using PasteObjects = std::vector<std::pair<const ModelObject*, std::vector<const ModelInstance*>>>;
+    static std::optional<PastePlacement> object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate,
+                std::string& error, PresetBundle& bundle, const Model& existing_model, bool source_position_only = false);
+    std::optional<std::vector<PastePlate>> object_model_paste_plates(const Model& model, const StudioObjectClipboard::PlateLayout& layout,
+                                                             std::string& error, PresetBundle* staged_bundle = nullptr,
+                                                             const Model* staged_existing_model = nullptr) const;
+    // Use immediately after planning the paste, while the active plate and model are unchanged.
+    void paste_object_model(const Model& model, const PastePlacement& placement);
+    void paste_object_model(const Model& model, const StudioObjectClipboard::PlateLayout& layout, const std::vector<PastePlate>& destination_plates);
     //BBS get selected object instance lists
     std::set<std::pair<int, int>> get_selected_object_instances();
 
@@ -492,6 +529,8 @@ public:
     std::vector<unsigned int> get_unselected_volume_idxs_from(const std::vector<unsigned int>& volume_idxs) const;
 
 private:
+    void paste_object_model(const Model& model, const PastePlacement& placement, const StudioObjectClipboard::PlateLayout* layout,
+                            const std::vector<PastePlate>& destination_plates);
     void update_valid();
     void update_type();
     void set_caches();
@@ -536,8 +575,10 @@ private:
     void ensure_not_below_bed();
     bool is_from_fully_selected_instance(unsigned int volume_idx) const;
 
-    void paste_volumes_from_clipboard();
-    void paste_objects_from_clipboard();
+    void copy_to_clipboard(Clipboard& clipboard);
+    void paste_from_clipboard(const Clipboard& clipboard);
+    void paste_volumes_from_clipboard(const Clipboard& clipboard);
+    void paste_objects_from_clipboard(const Clipboard& clipboard);
 
     void transform_instance_relative(
         GLVolume &volume, const VolumeCache &volume_data, TransformationType transformation_type, const Transform3d &transform, const Vec3d &world_pivot);

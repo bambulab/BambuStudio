@@ -298,6 +298,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/BedShapeDialog.hpp
     GUI/Plater.cpp
     GUI/Plater.hpp
+    GUI/StudioObjectClipboard.cpp
+    GUI/StudioObjectClipboard.hpp
+    GUI/StudioClipboardFilaments.hpp
+    GUI/StudioClipboardFilaments.cpp
     GUI/PositionConfigImport.cpp
     GUI/PositionConfigImport.hpp
     GUI/PartPlate.cpp
@@ -814,6 +818,7 @@ if (APPLE)
             GUI/RemovableDriveManagerMM.h
             GUI/Mouse3DHandlerMac.mm
             GUI/InstanceCheckMac.mm
+            GUI/StudioObjectClipboardMac.mm
             GUI/InstanceCheckMac.h
             GUI/CameraFullscreenMac.mm
             GUI/CameraFullscreenMac.hpp
@@ -840,6 +845,7 @@ endif ()
 if (UNIX AND NOT APPLE)
     list(APPEND SLIC3R_GUI_SOURCES
         GUI/Printer/gstbambusrc.c
+        GUI/StudioObjectClipboardGtk.cpp
     )
 endif ()
 
@@ -978,8 +984,9 @@ endif()
 # link these libraries.
 if (UNIX AND NOT APPLE)
     find_package(GTK${SLIC3R_GTK} REQUIRED)
-    target_include_directories(libslic3r_gui PRIVATE ${GTK${SLIC3R_GTK}_INCLUDE_DIRS})
-    target_link_libraries(libslic3r_gui ${GTK${SLIC3R_GTK}_LIBRARIES})
+    find_package(X11 REQUIRED)
+    target_include_directories(libslic3r_gui PRIVATE ${GTK${SLIC3R_GTK}_INCLUDE_DIRS} ${X11_X11_INCLUDE_PATH})
+    target_link_libraries(libslic3r_gui ${GTK${SLIC3R_GTK}_LIBRARIES} ${X11_X11_LIB})
 
     pkg_check_modules(WEBKIT2GTK_4_1 QUIET webkit2gtk-4.1)
     if (WEBKIT2GTK_4_1_FOUND)

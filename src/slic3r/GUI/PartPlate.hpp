@@ -141,6 +141,7 @@ private:
     std::string m_gcode_path_from_3mf;  //use a path to store the gcode loaded from 3mf
 
     friend class PartPlateList;
+    static bool is_object_config_compatible_with_spiral_vase(const ModelObject& object);
 
     Pointfs m_raw_shape;
     Pointfs m_shape;
@@ -247,6 +248,8 @@ public:
     void set_bed_type(BedType bed_type);
     void reset_bed_type();
     DynamicPrintConfig* config() { return &m_config; }
+    void apply_slicing_config(DynamicPrintConfig& config) const;
+    bool has_default_settings_for_paste() const;
 
     void set_logo_box_by_bed(const BoundingBoxf3& box);
     // set print sequence per plate
@@ -357,17 +360,20 @@ public:
     // Non-legacy callers must pass a full config (print + printer + filament presets).
     // hotend_as_extruder_override: <0 read handle_hotend_as_extruder from config,
     // 0 force off, >0 force on. CLI downward_check forces it on for a multi-head target.
-    Vec3d estimate_wipe_tower_size(const DynamicPrintConfig & config, const double w, const double wipe_volume, int extruder_count = 1, int plate_extruder_size = 0, bool use_global_objects = false, bool enable_wrapping_detection = false, bool legacy_behavior = false, int hotend_as_extruder_override = -1) const;
-    arrangement::ArrangePolygon estimate_wipe_tower_polygon(const DynamicPrintConfig & config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int extruder_count = 1, int plate_extruder_size = 0, bool use_global_objects = false, bool legacy_behavior = false) const;
+    Vec3d estimate_wipe_tower_size(const DynamicPrintConfig & config, const double w, const double wipe_volume, int extruder_count = 1, int plate_extruder_size = 0, bool use_global_objects = false, bool enable_wrapping_detection = false, bool legacy_behavior = false, int hotend_as_extruder_override = -1, const std::vector<int>* staged_filaments = nullptr) const;
+    arrangement::ArrangePolygon estimate_wipe_tower_polygon(const DynamicPrintConfig & config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int extruder_count = 1, int plate_extruder_size = 0, bool use_global_objects = false, bool legacy_behavior = false, const std::vector<int>* staged_filaments = nullptr) const;
 
     // "Optimal" first position for this plate's wipe tower: hugs the parts' inflated hull
     // toward the printer's native default direction, then clears forbidden regions. Only
     // the tower moves. out_pos is plate-local. Returns false if no usable position is found.
+    std::unique_ptr<PartPlate> make_tower_preview(Model& staged_model) const;
+    Vec2d initial_wipe_tower_position(const DynamicPrintConfig& config, const Vec3d& size, const Vec2d& avoided) const;
+    Vec2d pull_back_wipe_tower_position(const DynamicPrintConfig& config, const Vec3d& size, const Vec2d& local) const;
     bool compute_optimal_wipe_tower_pos(const DynamicPrintConfig &config, const Vec3d &wt_size, Vec2d &out_pos) const;
     bool check_objects_empty_and_gcode3mf(std::vector<int> &result) const;
     // get used filaments from config, 1 based idx
     std::vector<int> get_extruders(bool conside_custom_gcode = false) const;
-    std::vector<int> get_extruders_under_cli(bool conside_custom_gcode, DynamicPrintConfig& full_config) const;
+    std::vector<int> get_extruders_under_cli(bool conside_custom_gcode, const DynamicPrintConfig& full_config) const;
     std::vector<int> get_extruders_without_support(bool conside_custom_gcode = false) const;
     // get used filaments from gcode result, 1 based idx
     std::vector<int> get_used_filaments();
@@ -607,6 +613,7 @@ public:
 
     void on_extruder_count_changed(int extruder_count);
     void set_filament_count(int filament_count);
+    void remap_filament_slots(const std::vector<int>& old_to_new, const DynamicPrintConfig& project, size_t new_count);
     void on_filament_added();
     void on_filament_deleted(int filament_count, int filament_id);
 
@@ -660,6 +667,8 @@ class PartPlateList : public ObjectBase
     int m_plate_count;
     int m_plate_cols;
     int m_current_plate;
+    // Undo/redo can reconstruct the list with the same archived plate IDs.
+    size_t m_plate_reset_generation = 0;
     int m_print_index;
 
     int m_plate_width;
@@ -877,7 +886,8 @@ public:
     void update_plates();
     /*basic plate operations*/
     //create an empty plate and return its index
-    int create_plate(bool adjust_position = true);
+    int create_plate(bool adjust_position = true, bool locate_unassigned_instances = true);
+    std::unique_ptr<PartPlate> make_empty_plate_for_paste();
 
     //destroy print which has the index of print_index
     int destroy_print(int print_index);
@@ -906,6 +916,7 @@ public:
     }
 
     int get_curr_plate_index() const { return m_current_plate; }
+    size_t plate_reset_generation() const { return m_plate_reset_generation; }
     PartPlate* get_curr_plate() { return m_plate_list[m_current_plate]; }
     const PartPlate *get_curr_plate() const { return m_plate_list[m_current_plate]; }
     // Accessor for the virtual (unprintable) plate used to park off-bed instances.
@@ -976,7 +987,8 @@ public:
     int find_instance_belongs(int obj_id, int instance_id);
 
     //notify instance's update, need to refresh the instance in plates
-    int notify_instance_update(int obj_id, int instance_id, bool is_new = false);
+    int notify_instance_update(int obj_id, int instance_id, bool is_new = false, bool update_spiral_vase_settings = true,
+                               int destination_plate = -1);
 
     //notify instance is removed
     int notify_instance_removed(int obj_id, int instance_id);
