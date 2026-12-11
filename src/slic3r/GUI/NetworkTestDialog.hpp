@@ -29,6 +29,7 @@
 #include <time.h>
 #include <vector>
 #include <algorithm>
+#include <atomic>
 
 namespace Slic3r { 
 namespace GUI {
@@ -95,7 +96,7 @@ protected:
 
 	boost::thread* test_job[TEST_JOB_MAX];
 	boost::thread* m_sequence_job { nullptr };
-	bool		   m_in_testing[TEST_JOB_MAX];
+	std::atomic<bool> m_in_testing[TEST_JOB_MAX];
 	bool           m_download_cancel = false;
 	bool           m_closing = false;
 
