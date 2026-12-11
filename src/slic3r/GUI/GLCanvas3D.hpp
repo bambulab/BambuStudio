@@ -353,6 +353,8 @@ class GLCanvas3D
             int move_volume_idx;
             bool move_requires_threshold;
             Point move_start_threshold_position_2D;
+            std::optional<Point> orbit_start;
+            std::optional<Vec3d> orbit_target;
 
         public:
             Drag();
