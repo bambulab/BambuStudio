@@ -26957,8 +26957,8 @@ bool Plater::load_same_type_files(const wxArrayString &filenames) {
         return true;
     }
 }
-// Files handed to us by the OS: double-click, "Open with", or a file association. A 3mf always
-// becomes the project here, Bambu project or not. load_files() cannot be used for that: it routes
+// Files handed to us by the OS: double-click, "Open with", or a file association. Into an empty
+// scene a 3mf becomes the project here, Bambu project or not. load_files() cannot be used for that: it routes
 // a non-Bambu 3mf through open_3mf_file() to LoadType::LoadGeometry, which imports the meshes into
 // the current scene and never names the project, so the title bar kept the "Untitled" that
 // post_init() sets. A Bambu 3mf already reached load_project() this way, so this only changes
@@ -26967,8 +26967,10 @@ bool Plater::load_same_type_files(const wxArrayString &filenames) {
 // saving cannot overwrite the source file.
 void Plater::open_files_from_desktop(const wxArrayString& filenames)
 {
+    // With objects loaded the files go to load_files() as in 2.9.1: a plain 3mf is added, a Bambu project asks.
     const bool open_as_project = filenames.GetCount() == 1
-                              && boost::iends_with(into_u8(filenames.front()), ".3mf");
+                              && boost::iends_with(into_u8(filenames.front()), ".3mf")
+                              && is_empty_project();
     BOOST_LOG_TRIVIAL(info) << "open files from desktop, " << KV(log_key::file_count, filenames.GetCount())
                             << ", as project " << open_as_project;
 
