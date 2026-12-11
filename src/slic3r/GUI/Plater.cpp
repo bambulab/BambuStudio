@@ -24655,8 +24655,10 @@ void Sidebar::set_btn_label(const ActionButtonType btn_type, const wxString& lab
 
 Plater::Plater(wxWindow *parent, MainFrame *main_frame)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxGetApp().get_min_size())
-    , p(new priv(this, main_frame))
 {
+    // Not in the initializer list: p is declared before m_only_gcode and the other flags that
+    // priv's constructor reads back through this Plater, so they would still be uninitialized.
+    p.reset(new priv(this, main_frame));
     // Initialization performed in the private c-tor
     enable_wireframe(true);
 }
