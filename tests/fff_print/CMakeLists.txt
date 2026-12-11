@@ -93,4 +93,4 @@ if (MSVC)
 endif()
 set_property(TARGET floating_vertical_shell_tests PROPERTY FOLDER "tests")
 # test_data.cpp brings in its own [test_data] cases; run only this target's tests.
-add_test(floating_vertical_shell_tests floating_vertical_shell_tests "[FloatingVerticalShell]" ${CATCH_EXTRA_ARGS})
+add_test(NAME floating_vertical_shell_tests COMMAND floating_vertical_shell_tests "[FloatingVerticalShell]" ${CATCH_EXTRA_ARGS})
