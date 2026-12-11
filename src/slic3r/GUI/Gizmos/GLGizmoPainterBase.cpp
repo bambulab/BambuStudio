@@ -541,17 +541,18 @@ void GLGizmoPainterBase::update_contours(int i, const TriangleMesh &vol_mesh, fl
                                 }
                             }
                         }
-                        std::sort(screen_pos_sorts.begin(), screen_pos_sorts.end(), [=](const ScreenPosSort &s1, const ScreenPosSort &s2) {
-                                  int threshold_x = 20;
-                                  int threshold_y = 20;
-                                  if (abs(s1.pos_screen.x() - s2.pos_screen.x()) < threshold_x && abs(s1.pos_screen.y() - s2.pos_screen.y()) > threshold_y) {
-                                    return abs(s1.pos_screen.y() - m_rr.mouse_position[1]) < abs(s2.pos_screen.y() - m_rr.mouse_position[1]);
-                                  } else {
-                                      return s1.pos_screen.x() > s2.pos_screen.x();
-                                  }
-                        });
-                        if(screen_pos_sorts.size() >= 1){
-                            m_height_start_pos = screen_pos_sorts[0].pos_screen;
+                        // The rightmost 20 px column of contour points, and in it the point nearest the
+                        // mouse's height. A key, not a pairwise "close in x" test: that one was not a
+                        // strict weak ordering, so std::sort on it was undefined.
+                        const int column_px = 20;
+                        auto key = [&](const ScreenPosSort &s) {
+                            return std::make_pair(-(s.pos_screen.x() / column_px),
+                                                  std::abs(s.pos_screen.y() - int(m_rr.mouse_position[1])));
+                        };
+                        auto best = std::min_element(screen_pos_sorts.begin(), screen_pos_sorts.end(),
+                                                     [&](const ScreenPosSort &s1, const ScreenPosSort &s2) { return key(s1) < key(s2); });
+                        if (best != screen_pos_sorts.end()) {
+                            m_height_start_pos = best->pos_screen;
                             // make mouse to cover in a part of imgui
                             if (m_lock_x_for_height_bottom) {
                                 if (m_x_for_height_input == -1) {
