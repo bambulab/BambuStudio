@@ -286,7 +286,7 @@ void ModelPreview::on_wheel(wxMouseEvent &e)
     if (e.GetWheelRotation() == 0 || e.GetWheelDelta() == 0) return;
     double delta = double(e.GetWheelRotation()) / double(e.GetWheelDelta());
     if (wxGetApp().app_config->get_bool("reverse_mouse_wheel_zoom")) delta = -delta;
-    m_camera->set_zoom(m_camera->calc_zoom_from_delta(delta));
+    m_camera->set_zoom(m_camera->calc_zoom_from_delta(delta), /*dolly=*/true);
     if (m_camera_changed) m_camera_changed(*m_camera);
     m_canvas->Refresh();
 }

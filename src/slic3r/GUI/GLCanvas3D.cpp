@@ -259,6 +259,18 @@ static float get_rotate_rad_per_px(float pixel_scale)
     return degrees * float(PI) / 180.f / std::max(1.f, pixel_scale);
 }
 
+enum class ViewportOrbitMode { CameraTarget, PlateCenter, AtMouse };
+
+static ViewportOrbitMode get_viewport_orbit_mode(const AppConfig& config)
+{
+    const std::string mode = config.get("viewport_orbit_mode");
+    if (mode == "at_mouse")
+        return ViewportOrbitMode::AtMouse;
+    if (mode == "plate_center" || (mode.empty() && config.get_bool("viewport_orbit_around_plate")))
+        return ViewportOrbitMode::PlateCenter;
+    return ViewportOrbitMode::CameraTarget;
+}
+
 wxString filament_printable_error_msg;
 
 GLModel GLCanvas3D::s_full_screen_mesh;
@@ -3210,6 +3222,23 @@ void GLCanvas3D::render(bool only_init)
         _render_objects(m_volumes, GLVolumeCollection::ERenderType::Transparent, b_with_stencil_outline);
     }
 
+    // Sample the scene before gizmos or overlays can change its depth buffer.
+    if (m_mouse.drag.orbit_start && m_mouse.dragging && !m_mouse.drag.orbit_target) {
+        const Point& start = *m_mouse.drag.orbit_start;
+        if (start.x() >= 0 && start.x() < viewport[2] && start.y() >= 0 && start.y() < viewport[3]) {
+            const int y = viewport[3] - 1 - start.y();
+            GLfloat depth = 1.0f;
+            if (ogl_manager.read_pixel(write_to_framebuffer_name, start.x(), y, 1, 1, EPixelFormat::DepthComponent, EPixelDataType::Float, &depth)
+                && depth >= 0.0f && depth < 1.0f) {
+                Vec3d point;
+                igl::unproject(Vec3d(start.x() + 0.5, y + 0.5, depth), camera.get_view_matrix().matrix(),
+                               camera.get_projection_matrix().matrix(), Vec4i(viewport.data()), point);
+                if (point.allFinite())
+                    m_mouse.drag.orbit_target = point;
+            }
+        }
+    }
+
      if (m_picking_enabled && EPickingEffect::Silhouette == picking_effect) {
          _composite_silhouette_effect();
      }
@@ -5456,6 +5485,14 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
     }
 }
 
+static void pan_camera(Camera& camera, const Vec2d& delta_pixels)
+{
+    // get_inv_zoom() is world units per pixel at the orbit target. Using the
+    // near plane for this conversion makes the pan slow down as it gets closer.
+    camera.translate(camera.get_inv_zoom() *
+        (delta_pixels.y() * camera.get_dir_up() - delta_pixels.x() * camera.get_dir_right()));
+}
+
 void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 {
 #ifdef WIN32
@@ -5467,8 +5504,8 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
     if (!m_initialized)
         return;
 
-    // Ignore the wheel events if the middle button is pressed.
-    if (evt.MiddleIsDown())
+    // Ignore empty wheel events and scrolling while the middle button is pressed.
+    if (evt.MiddleIsDown() || evt.GetWheelRotation() == 0 || evt.GetWheelDelta() == 0)
         return;
 
 #if ENABLE_RETINA_GL
@@ -5522,15 +5559,8 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 #ifdef __WXMSW__
     if (evt.ShiftDown()) {
         const bool is_horizontal = (evt.GetWheelAxis() == wxMOUSE_WHEEL_HORIZONTAL);
-        Camera& camera = get_active_camera();
-        const Size cnv_size = get_canvas_size();
         const double pixels = (double)evt.GetWheelRotation() / (double)evt.GetWheelDelta() * 20.0;
-        double dx = is_horizontal ? pixels : 0.0;
-        double dy = is_horizontal ? 0.0 : -pixels;
-        float z = 0.0f;
-        const Vec3d p1 = _mouse_to_3d(camera, {cnv_size.get_width() * 0.5,        cnv_size.get_height() * 0.5}, &z);
-        const Vec3d p2 = _mouse_to_3d(camera, {cnv_size.get_width() * 0.5 - dx,   cnv_size.get_height() * 0.5 - dy}, &z);
-        camera.set_target(camera.get_target() + p1 - p2);
+        pan_camera(get_active_camera(), is_horizontal ? Vec2d(-pixels, 0.0) : Vec2d(0.0, pixels));
         m_dirty = true;
         return;
     }
@@ -5538,7 +5568,7 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 
     double direction_factor = wxGetApp().app_config->get_bool("reverse_mouse_wheel_zoom") ? -1.0 : 1.0;
     auto delta = direction_factor * (double)evt.GetWheelRotation() / (double)evt.GetWheelDelta();
-    _update_camera_zoom(get_active_camera().calc_zoom_from_delta(delta), { evt.GetX(), evt.GetY() });
+    _update_camera_zoom(get_active_camera().calc_zoom_from_delta(delta), { evt.GetX(), evt.GetY() }, /*dolly=*/true);
 #if defined(__WXOSX__)
     // macOS: keep zoom responsive even if wxEVT_IDLE is starved by a busy
     // WKWebView tab (no-op elsewhere).
@@ -5719,12 +5749,12 @@ void GLCanvas3D::on_gesture(wxGestureEvent &evt)
 
     auto & camera = get_active_camera();
     if (evt.GetEventType() == wxEVT_GESTURE_PAN) {
-        auto p = evt.GetPosition();
-        auto d = static_cast<wxPanGestureEvent&>(evt).GetDelta();
-        float z = 0;
-        const Vec3d &p2 = _mouse_to_3d(camera, {p.x, p.y}, &z);
-        const Vec3d &p1 = _mouse_to_3d(camera, {p.x - d.x, p.y - d.y}, &z);
-        camera.set_target(camera.get_target() + p1 - p2);
+        const auto delta = static_cast<wxPanGestureEvent&>(evt).GetDelta();
+        Vec2d delta_pixels(delta.x, delta.y);
+#if ENABLE_RETINA_GL
+        delta_pixels *= m_retina_helper->get_scale_factor();
+#endif
+        pan_camera(camera, delta_pixels);
     } else if (evt.GetEventType() == wxEVT_GESTURE_ZOOM) {
         static float zoom_start = 1;
         if (evt.IsGestureStart())
@@ -5746,10 +5776,7 @@ void GLCanvas3D::on_gesture(wxGestureEvent &evt)
             last_rotate = 0;
         auto rotate = static_cast<wxRotateGestureEvent&>(evt).GetRotationAngle() - last_rotate;
         last_rotate += rotate;
-        if (const std::optional<Vec3d> orbit_target = _get_camera_orbit_target())
-            camera.rotate_on_sphere_with_target(-rotate, 0, rotate_limit, *orbit_target);
-        else
-            camera.rotate_on_sphere(-rotate, 0, rotate_limit);
+        camera.rotate_on_sphere_with_target(-rotate, 0, rotate_limit, _get_camera_orbit_target().value_or(camera.get_target()));
     }
     m_dirty = true;
 }
@@ -5774,6 +5801,11 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 #endif
 
     Point pos(evt.GetX(), evt.GetY());
+
+    if (evt.LeftDown()) {
+        m_mouse.drag.orbit_start.reset();
+        m_mouse.drag.orbit_target.reset();
+    }
 
     ImGuiWrapper* imgui = wxGetApp().imgui();
     if (m_tooltip.is_in_imgui() && evt.LeftUp())
@@ -5918,6 +5950,12 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 
     bool any_gizmo_active = m_gizmos.get_current() != nullptr;
 
+    const auto& app_config = *wxGetApp().app_config;
+    const bool at_mouse_orbit = (evt.LeftDown() || evt.LeftUp() || (evt.Dragging() && evt.LeftIsDown()))
+        && m_canvas_type != ECanvasType::CanvasAssembleView && !m_gizmos.is_paint_gizmo()
+        && get_viewport_orbit_mode(app_config) == ViewportOrbitMode::AtMouse;
+    const bool orbit_requires_alt = at_mouse_orbit && app_config.get_bool("viewport_orbit_at_mouse_alt_only");
+
     int selected_object_idx = m_selection.get_object_idx();
     int layer_editing_object_idx = is_layers_editing_enabled() ? selected_object_idx : -1;
 
@@ -6001,6 +6039,12 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         }
 
         else {
+            if (evt.LeftDown() && at_mouse_orbit && evt.GetModifiers() == (orbit_requires_alt ? wxMOD_ALT : wxMOD_NONE)) {
+                m_mouse.drag.orbit_start = pos;
+                m_mouse.drag.start_position_3D = Vec3d(pos.x(), pos.y(), 0.0);
+                if (orbit_requires_alt)
+                    return; // Alt begins an orbit gesture before it can select a model part.
+            }
             // BBS: define Alt key to enable volume selection mode
             m_selection.set_volume_selection_mode(evt.AltDown() ? Selection::Volume : Selection::Instance);
             if (evt.LeftDown() && evt.ShiftDown() && m_picking_enabled && m_layers_editing.state != LayersEditing::Editing) {
@@ -6106,7 +6150,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 
                 if (!m_hover_volume_idxs.empty()) {
                     // Alt turns the click into a part-picking gesture. disable move until Alt released
-                    if (evt.LeftDown() && !evt.AltDown() && m_moving_enabled && m_mouse.drag.move_volume_idx == -1 && _allow_canvas_drag_move()) {
+                    const bool can_drag_model = !m_mouse.drag.orbit_start || m_gizmos.get_current_type() == GLGizmosManager::Move;
+                    if (evt.LeftDown() && !evt.AltDown() && can_drag_model && m_moving_enabled && m_mouse.drag.move_volume_idx == -1 && _allow_canvas_drag_move()) {
                         // Only accept the initial position, if it is inside the volume bounding box.
                         if (!any_gizmo_active || !evt.CmdDown()) {
                             int volume_idx = get_first_hover_volume_idx();
@@ -6117,6 +6162,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                             if (volume_bbox.contains(m_mouse.scene_position) && !m_selection.is_any_connector()) {
                                 m_volumes.volumes[volume_idx]->hover = GLVolume::HS_None;
                                 // The dragging operation is initiated.
+                                m_mouse.drag.orbit_start.reset();
                                 m_mouse.drag.move_volume_idx = volume_idx;
                                 m_selection.start_dragging();
                                 m_mouse.drag.start_position_3D = m_mouse.scene_position;
@@ -6202,8 +6248,16 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         }
         // do not process the dragging if the left mouse was set down in another canvas
         else if (evt.LeftIsDown()) {
-            // if dragging over blank area with left button, rotate
-            if ((any_gizmo_active || m_hover_volume_idxs.empty()) && m_mouse.is_start_position_3D_defined()) {
+            const auto& orbit_start = m_mouse.drag.orbit_start;
+            if (orbit_requires_alt && (!orbit_start || !evt.AltDown())) {
+                // Discard movement while Alt is released so resuming the orbit does not jump.
+                if (orbit_start)
+                    m_mouse.drag.start_position_3D = Vec3d(pos.x(), pos.y(), 0.0);
+                return;
+            }
+            if (orbit_start && !m_mouse.rotating && (pos - *orbit_start).cwiseAbs().maxCoeff() <= Mouse::Drag::MoveThresholdPx)
+                return;
+            if ((orbit_start || any_gizmo_active || m_hover_volume_idxs.empty()) && m_mouse.is_start_position_3D_defined()) {
                 const double rad_per_px = get_rotate_rad_per_px(get_window_pixel_scale(get_scale()));
                 const Vec3d rot = (Vec3d(pos.x(), pos.y(), 0.) - m_mouse.drag.start_position_3D) * rad_per_px;
                 if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.is_paint_gizmo()) {
@@ -6217,23 +6271,28 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                     //camera.rotate_on_sphere_with_target(rot.x(), rot.y(), false, rotate_target);
                 }
                 else {
+                    Camera& camera = get_active_camera();
+                    if (orbit_start && !m_mouse.drag.orbit_target) {
+                        render(); // Read the depth at the original press before applying the first rotation.
+                        if (!m_mouse.drag.orbit_target)
+                            m_mouse.drag.orbit_target = camera.get_target();
+                    }
 #ifdef SUPPORT_FEEE_CAMERA
-                    if (wxGetApp().app_config->get("use_free_camera") == "1")
+                    if (wxGetApp().app_config->get("use_free_camera") == "1") {
                         // Virtual track ball (similar to the 3DConnexion mouse).
-                        get_active_camera().rotate_local_around_target(Vec3d(rot.y(), rot.x(), 0.));
-                    else {
+                        const Vec3d pivot = m_mouse.drag.orbit_target ? *m_mouse.drag.orbit_target : _get_camera_orbit_target().value_or(camera.get_target());
+                        camera.rotate_local_with_target(Vec3d(rot.y(), rot.x(), 0.), pivot);
+                    } else {
 #endif
                         // Forces camera right vector to be parallel to XY plane in case it has been misaligned using the 3D mouse free rotation.
                         // It is cheaper to call this function right away instead of testing wxGetApp().plater()->get_mouse3d_controller().connected(),
                         // which checks an atomics (flushes CPU caches).
                         // See GH issue #3816.
-                        Camera& camera = get_active_camera();
-
                         bool rotate_limit = current_printer_technology() != ptSLA;
 
                         camera.recover_from_free_camera();
                         //BBS modify rotation
-                        if (evt.ControlDown() || evt.CmdDown()) {
+                        if (!orbit_start && (evt.ControlDown() || evt.CmdDown())) {
                             if ((m_rotation_center.x() == 0.f) && (m_rotation_center.y() == 0.f) && (m_rotation_center.z() == 0.f)) {
                                 auto canvas_w = float(get_canvas_size().get_width());
                                 auto canvas_h = float(get_canvas_size().get_height());
@@ -6242,10 +6301,9 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                                 m_rotation_center(2) = 0.f;
                             }
                             camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, m_rotation_center);
-                        } else if (const std::optional<Vec3d> orbit_target = _get_camera_orbit_target()) {
-                            camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, *orbit_target);
                         } else {
-                            camera.rotate_on_sphere(rot.x(), rot.y(), rotate_limit);
+                            const Vec3d pivot = m_mouse.drag.orbit_target ? *m_mouse.drag.orbit_target : _get_camera_orbit_target().value_or(camera.get_target());
+                            camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, pivot);
                         }
 #ifdef SUPPORT_FEEE_CAMERA
                     }
@@ -6254,7 +6312,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 
                 m_dirty = true;
             }
-            if (m_mouse.is_move_threshold_met(pos)) {
+            if (orbit_start || m_mouse.is_move_threshold_met(pos)) {
                 m_mouse.rotating = true;
             }
             m_mouse.drag.start_position_3D = Vec3d((double)pos(0), (double)pos(1), 0.0);
@@ -6263,11 +6321,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         else if (evt.MiddleIsDown() || evt.RightIsDown()) {
             // If dragging over blank area with right button, pan.
             if (m_mouse.is_start_position_2D_defined()) {
-                // get point in model space at Z = 0
-                float z = 0.0f;
                 Camera& camera = get_active_camera();
-                const Vec3d& cur_pos = _mouse_to_3d(camera, pos, &z);
-                Vec3d orig = _mouse_to_3d(camera, m_mouse.drag.start_position_2D, &z);
 #ifdef SUPPORT_FREE_CAMERA
                 if (this->m_canvas_type != ECanvasType::CanvasAssembleView) {
                     if (wxGetApp().app_config->get("use_free_camera") != "1")
@@ -6279,7 +6333,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 }
 #endif
 
-                camera.set_target(camera.get_target() + orig - cur_pos);
+                pan_camera(camera, (pos - m_mouse.drag.start_position_2D).cast<double>());
                 m_dirty = true;
                 m_mouse.ignore_right_up = true;
             }
@@ -6295,6 +6349,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         if (evt.LeftUp()) {
             m_selection.stop_dragging();
             m_rotation_center(0) = m_rotation_center(1) = m_rotation_center(2) = 0.f;
+            if (orbit_requires_alt && m_mouse.drag.orbit_start) {
+                mouse_up_cleanup();
+                return;
+            }
         }
 
         const bool left_click_on_blank = evt.LeftUp() && !m_mouse.ignore_left_up && !m_mouse.dragging
@@ -7238,6 +7296,8 @@ void GLCanvas3D::mouse_up_cleanup()
     m_mouse.drag.move_volume_idx = -1;
     m_mouse.set_start_position_3D_as_invalid();
     m_mouse.set_start_position_2D_as_invalid();
+    m_mouse.drag.orbit_start.reset();
+    m_mouse.drag.orbit_target.reset();
     m_mouse.dragging = false;
     m_mouse.rotating = false;
     m_mouse.panning = false;
@@ -7928,10 +7988,7 @@ void GLCanvas3D::_render_3d_navigator()
         }
         // Rotate back
         m = m * (coord_mapping_transform.inverse());
-        if (const std::optional<Vec3d> pivot = _get_camera_orbit_target())
-            camera.set_rotation(m, *pivot);
-        else
-            camera.set_rotation(m);
+        camera.set_rotation(m, _get_camera_orbit_target().value_or(camera.get_target()));
 
         request_extra_frame();
     }
@@ -8723,59 +8780,61 @@ void GLCanvas3D::_zoom_to_box(const BoundingBoxf3& box, double margin_factor)
     m_dirty = true;
 }
 
-void GLCanvas3D::_update_camera_zoom(double target_zoom, const Point& anchor)
+void GLCanvas3D::_update_camera_zoom(double target_zoom, const Point& anchor, bool dolly)
 {
     Camera& camera = get_active_camera();
-    if (!wxGetApp().app_config->get_bool("zoom_to_mouse")) {
-        PartPlate* plate = m_canvas_type == CanvasPreview ?
-                           wxGetApp().plater()->get_partplate_list().get_curr_plate() : nullptr;
-        if (plate == nullptr) {
-            camera.set_zoom(target_zoom);
+    const bool perspective_dolly = camera.get_type() == Camera::EType::Perspective && (dolly || camera.has_fixed_focal_length());
+    const double origin_zoom = camera.get_zoom();
+    Vec3d offset = Vec3d::Zero();
+    if (wxGetApp().app_config->get_bool("zoom_to_mouse")) {
+        if (perspective_dolly) {
+            // Use the cursor ray at the orbit target's depth.
+            const auto& viewport = camera.get_viewport();
+            const double dx = anchor.x() - 0.5 * viewport[2];
+            const double dy = 0.5 * viewport[3] - anchor.y();
+            offset = (dx * camera.get_dir_right() + dy * camera.get_dir_up()) / origin_zoom;
         } else {
-            // Zoom around the plate center: pan within the view plane so the center keeps its screen position.
+            const auto cnv_size = get_canvas_size();
+            const Vec3d center = _mouse_to_3d(camera, { cnv_size.get_width() * 0.5, cnv_size.get_height() * 0.5 });
+            offset = _mouse_to_3d(camera, anchor) - center;
+        }
+    } else if (m_canvas_type == CanvasPreview) {
+        if (PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate()) {
             Vec3d plate_center = plate->get_bounding_box().center();
             plate_center.z() = 0.0;
             const Vec3d forward = camera.get_dir_forward();
-            Vec3d offset = plate_center - camera.get_target();
-            offset -= offset.dot(forward) * forward;
-            const double origin_zoom = camera.get_zoom();
-            camera.set_zoom(target_zoom);
-            camera.translate(offset * (1.0 - origin_zoom / camera.get_zoom()));
+            offset = plate_center - camera.get_target();
+            const double depth_offset = offset.dot(forward);
+            offset -= depth_offset * forward;
+            if (perspective_dolly) {
+                // Scale the offset by the plate center's depth to keep it pinned on screen.
+                const double distance = camera.get_distance();
+                const double depth = distance + depth_offset;
+                offset *= depth > camera.get_near_z() ? distance / depth : 0.0;
+            }
         }
-    } else {
-        auto cnv_size = get_canvas_size();
-        auto screen_center_3d_pos = _mouse_to_3d(camera, { cnv_size.get_width() * 0.5, cnv_size.get_height() * 0.5 });
-        auto anchor_3d_pos = _mouse_to_3d(camera, anchor);
-        Vec3d displacement = anchor_3d_pos - screen_center_3d_pos;
-        camera.translate(displacement);
-        auto origin_zoom = camera.get_zoom();
-        camera.set_zoom(target_zoom);
-        auto new_zoom = camera.get_zoom();
-        camera.translate((-displacement) / (new_zoom / origin_zoom));
     }
+    camera.set_zoom(target_zoom, perspective_dolly);
+    camera.translate(offset * (1.0 - origin_zoom / camera.get_zoom()));
     m_dirty = true;
 }
 
 std::optional<Vec3d> GLCanvas3D::_get_camera_orbit_target() const
 {
-    if (!m_selection.is_empty())
-        return m_selection.get_bounding_box().center();
-
-    // Assembly view (and paint gizmo) orbit around the current step's parts, or
-    // the whole model when no step is active, instead of the build plate.
+    // Assembly and painting use the selection, current step, or model as their pivot.
     if (m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.is_paint_gizmo()) {
+        if (!m_selection.is_empty())
+            return m_selection.get_bounding_box().center();
         const BoundingBoxf3 step_box = assembly_current_step_bounding_box();
         if (step_box.defined)
             return step_box.center();
         return volumes_bounding_box(is_volumes_limit_to_expand_plate()).center();
     }
 
-    if (wxGetApp().plater() == nullptr)
-        return std::nullopt;
-
-    PartPlate *plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
-    if (plate)
-        return plate->get_bounding_box().center();
+    if (get_viewport_orbit_mode(*wxGetApp().app_config) == ViewportOrbitMode::PlateCenter && wxGetApp().plater() != nullptr) {
+        if (PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate())
+            return plate->get_bounding_box().center();
+    }
 
     return std::nullopt;
 }
@@ -10722,7 +10781,7 @@ void GLCanvas3D::_render_fit_camera_toolbar()
     ImGuiWrapper &imgui         = *wxGetApp().imgui();
 
     bool is_assembly = (m_canvas_type == ECanvasType::CanvasAssembleView);
-    int  button_count = is_assembly ? 5 : 1;
+    int  button_count = is_assembly ? 5 : 2;
     float window_width  = button_icon_size.x * button_count + imgui.scaled(2.0f) * button_count;
     float window_height = button_icon_size.y + imgui.scaled(2.0f);
 
@@ -10736,7 +10795,7 @@ void GLCanvas3D::_render_fit_camera_toolbar()
     imgui.begin(_L("Fit camera"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                                            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);//
 
-    // Window holds the fit-camera button plus (in assembly) the camera lock icon.
+    // The toolbar holds Fit Camera, the assembly camera lock, and the lens controls.
     if (is_assembly_fit) {
         const ImVec2 wp = ImGui::GetWindowPos();
         const ImVec2 ws = ImGui::GetWindowSize();
@@ -10802,6 +10861,118 @@ void GLCanvas3D::_render_fit_camera_toolbar()
     }
 
     ImGui::PopStyleVar(2);
+
+    static ImTextureID camera_icon = (ImTextureID)0;
+    if (camera_icon == (ImTextureID)0)
+        IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/viewport_camera.svg", 64, 64, camera_icon);
+
+    ImGui::SameLine();
+    if (ImGui::InvisibleButton("ViewportCamera", button_icon_size))
+        ImGui::OpenPopup("ViewportLens");
+    const ImVec2 camera_button_pos = ImGui::GetItemRectMin();
+    const bool lens_open = ImGui::IsPopupOpen("ViewportLens");
+    const bool camera_hovered = ImGui::IsItemHovered();
+    const float radius = 0.5f * button_icon_size.x;
+    const ImVec2 center(camera_button_pos.x + radius, camera_button_pos.y + radius);
+    const ImU32 background = m_is_dark ? IM_COL32(52, 52, 52, 230) : IM_COL32(255, 255, 255, 220);
+    const ImU32 camera_tint = lens_open || camera_hovered ? IM_COL32(0, 174, 66, 255) :
+        m_is_dark ? IM_COL32(224, 224, 224, 255) : IM_COL32(107, 107, 107, 255);
+    const float icon_radius = 0.55f * radius;
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    draw_list->AddCircleFilled(center, radius, background);
+    draw_list->AddImage(camera_icon, ImVec2(center.x - icon_radius, center.y - icon_radius),
+        ImVec2(center.x + icon_radius, center.y + icon_radius), ImVec2(0, 0), ImVec2(1, 1), camera_tint);
+    if (camera_hovered && !lens_open) {
+        const auto tip = _L("Viewport camera");
+        imgui.tooltip(tip, ImGui::CalcTextSize(into_u8(tip).c_str()).x + imgui.scaled(2.0f));
+    }
+
+    if (lens_open) {
+        const auto perspective_label = _utf8("Perspective");
+        const auto orthographic_label = _utf8("Orthographic");
+        const auto focal_label = _utf8("Focal length (35 mm equivalent)");
+        const auto camera_target_label = _utf8("Camera target");
+        const auto plate_center_label = _utf8("Plate center");
+        const auto at_mouse_label = _utf8("At mouse");
+        const bool show_orbit_controls = !is_assembly && !m_gizmos.is_paint_gizmo();
+        const auto& style = ImGui::GetStyle();
+        const float radio_pair_spacing =
+            2.0f * (ImGui::GetFrameHeight() + style.ItemInnerSpacing.x) + style.ItemSpacing.x;
+        const float projection_width = ImGui::CalcTextSize(perspective_label.c_str()).x +
+            ImGui::CalcTextSize(orthographic_label.c_str()).x + radio_pair_spacing;
+        const float orbit_pair_width = ImGui::CalcTextSize(camera_target_label.c_str()).x +
+            ImGui::CalcTextSize(plate_center_label.c_str()).x + radio_pair_spacing;
+        const float orbit_width = orbit_pair_width + ImGui::CalcTextSize(at_mouse_label.c_str()).x +
+            ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + style.ItemSpacing.x;
+        const float gap = 0.5f * font_size;
+        const float content_width = std::max({projection_width, ImGui::CalcTextSize(focal_label.c_str()).x,
+                                              show_orbit_controls ? orbit_width : 0.0f});
+        const float desired_width = std::ceil(content_width + 2.0f * style.WindowPadding.x);
+        const float viewport_width = ImGui::GetIO().DisplaySize.x;
+        const float popup_width = std::min(desired_width, std::max(1.0f, viewport_width - 2.0f * gap));
+        const float popup_x = std::clamp(camera_button_pos.x, gap, std::max(gap, viewport_width - popup_width - gap));
+        const float popup_bottom = camera_button_pos.y - gap;
+        ImGui::SetNextWindowSize(ImVec2(popup_width, 0), ImGuiCond_Always);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(popup_width, std::max(1.0f, popup_bottom - gap)));
+        ImGui::SetNextWindowPos(ImVec2(popup_x, popup_bottom), ImGuiCond_Always, ImVec2(0, 1));
+        if (ImGui::BeginPopup("ViewportLens", ImGuiWindowFlags_NoMove)) {
+            Camera& camera = get_active_camera();
+            const bool perspective = camera.get_type() == Camera::EType::Perspective;
+            const bool single_row = ImGui::GetContentRegionAvail().x >= projection_width;
+            if (ImGui::RadioButton(perspective_label.c_str(), perspective) && !perspective) {
+                camera.set_type(Camera::EType::Perspective);
+                request_extra_frame();
+            }
+            if (single_row)
+                ImGui::SameLine();
+            if (ImGui::RadioButton(orthographic_label.c_str(), !perspective) && perspective) {
+                camera.set_type(Camera::EType::Ortho);
+                request_extra_frame();
+            }
+
+            if (camera.get_type() == Camera::EType::Perspective) {
+                ImGui::TextWrapped("%s", focal_label.c_str());
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                float focal_length = float(camera.get_focal_length_mm());
+                if (ImGui::SliderFloat("##FocalLength", &focal_length, Camera::MinFocalLengthMm, Camera::MaxFocalLengthMm,
+                                      "%.1f mm", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {
+                    camera.set_focal_length_mm(focal_length);
+                    wxGetApp().app_config->set("viewport_focal_length_mm", float_to_string_decimal_point(camera.get_focal_length_mm()));
+                    request_extra_frame();
+                }
+            }
+            if (show_orbit_controls) {
+                ImGui::Separator();
+                ImGui::TextWrapped("%s", _utf8("Orbit around").c_str());
+                auto& config = *wxGetApp().app_config;
+                const auto orbit_mode = get_viewport_orbit_mode(config);
+                const float available_width = ImGui::GetContentRegionAvail().x;
+                const auto orbit_choice = [&](const std::string& label, ViewportOrbitMode mode, const char* value) {
+                    if (ImGui::RadioButton(label.c_str(), orbit_mode == mode) && orbit_mode != mode) {
+                        config.set("viewport_orbit_mode", value);
+                        request_extra_frame();
+                    }
+                };
+                orbit_choice(camera_target_label, ViewportOrbitMode::CameraTarget, "camera_target");
+                if (available_width >= orbit_pair_width)
+                    ImGui::SameLine();
+                orbit_choice(plate_center_label, ViewportOrbitMode::PlateCenter, "plate_center");
+                if (available_width >= orbit_width)
+                    ImGui::SameLine();
+                orbit_choice(at_mouse_label, ViewportOrbitMode::AtMouse, "at_mouse");
+                if (orbit_mode == ViewportOrbitMode::AtMouse) {
+                    bool alt_only = config.get_bool("viewport_orbit_at_mouse_alt_only");
+                    ImGui::Indent();
+                    if (ImGui::Checkbox(_utf8("Only with Alt key").c_str(), &alt_only)) {
+                        config.set_bool("viewport_orbit_at_mouse_alt_only", alt_only);
+                        request_extra_frame();
+                    }
+                    ImGui::Unindent();
+                }
+            }
+            ImGui::EndPopup();
+        }
+    }
 
     imgui.end();
 }
