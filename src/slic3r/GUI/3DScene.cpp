@@ -11,6 +11,8 @@
 #include "GUI_App.hpp"
 #include "GUI_Colors.hpp"
 #include "Camera.hpp"
+#include "OpenGLManager.hpp"
+#include "OpenGLUtils.hpp"
 
 #include "Plater.hpp"
 #include "BitmapCache.hpp"
@@ -255,6 +257,28 @@ void GLIndexedVertexArray::release_geometry()
     this->clear();
 }
 
+static void draw_elements_chunked_if_d3d12(GLenum mode, size_t first_index, size_t index_count, size_t primitive_vertex_count)
+{
+    if (index_count == 0)
+        return;
+
+    if (!GUI::OpenGLManager::is_d3d12_mapping_layer() || index_count <= GUI::D3D12_MAX_INDICES_PER_DRAW_CALL) {
+        glsafe(::glDrawElements(mode, GLsizei(index_count), GL_UNSIGNED_INT,
+                                reinterpret_cast<const void*>(static_cast<uintptr_t>(first_index) * sizeof(uint32_t))));
+        return;
+    }
+
+    const auto chunks = GUI::compute_draw_element_chunks(
+        first_index, index_count, GUI::D3D12_MAX_INDICES_PER_DRAW_CALL, primitive_vertex_count);
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        const auto& chunk = chunks[i];
+        glsafe(::glDrawElements(mode, GLsizei(chunk.index_count), GL_UNSIGNED_INT,
+                                reinterpret_cast<const void*>(static_cast<uintptr_t>(chunk.first_index) * sizeof(uint32_t))));
+        if (i + 1 < chunks.size())
+            glsafe(::glFlush());
+    }
+}
+
 void GLIndexedVertexArray::render(const std::shared_ptr<GLShaderProgram>& shader) const
 {
     assert(this->vertices_and_normals_interleaved_VBO_id != 0);
@@ -279,12 +303,12 @@ void GLIndexedVertexArray::render(const std::shared_ptr<GLShaderProgram>& shader
     // Render using the Vertex Buffer Objects.
     if (this->triangle_indices_size > 0) {
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, this->triangle_indices_VBO_id));
-        glsafe(::glDrawElements(GL_TRIANGLES, GLsizei(this->triangle_indices_size), GL_UNSIGNED_INT, nullptr));
+        draw_elements_chunked_if_d3d12(GL_TRIANGLES, 0, this->triangle_indices_size, 3);
         glsafe(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
     }
     if (this->quad_indices_size > 0) {
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, this->quad_indices_VBO_id));
-        glsafe(::glDrawElements(GL_QUADS, GLsizei(this->quad_indices_size), GL_UNSIGNED_INT, nullptr));
+        draw_elements_chunked_if_d3d12(GL_QUADS, 0, this->quad_indices_size, 4);
         glsafe(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
     }
 
@@ -333,14 +357,16 @@ void GLIndexedVertexArray::render(
         glsafe(::glEnableVertexAttribArray(normal_id));
     }
 
-    if (this->triangle_indices_size > 0) {
+    if (this->triangle_indices_size > 0 && tverts_range.first < this->triangle_indices_size && tverts_range.second > tverts_range.first) {
+        const size_t count = std::min(this->triangle_indices_size - tverts_range.first, tverts_range.second - tverts_range.first);
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, this->triangle_indices_VBO_id));
-        glsafe(::glDrawElements(GL_TRIANGLES, GLsizei(std::min(this->triangle_indices_size, tverts_range.second - tverts_range.first)), GL_UNSIGNED_INT, (const void*)(tverts_range.first * 4)));
+        draw_elements_chunked_if_d3d12(GL_TRIANGLES, tverts_range.first, count, 3);
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
     }
-    if (this->quad_indices_size > 0) {
+    if (this->quad_indices_size > 0 && qverts_range.first < this->quad_indices_size && qverts_range.second > qverts_range.first) {
+        const size_t count = std::min(this->quad_indices_size - qverts_range.first, qverts_range.second - qverts_range.first);
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, this->quad_indices_VBO_id));
-        glsafe(::glDrawElements(GL_QUADS, GLsizei(std::min(this->quad_indices_size, qverts_range.second - qverts_range.first)), GL_UNSIGNED_INT, (const void*)(qverts_range.first * 4)));
+        draw_elements_chunked_if_d3d12(GL_QUADS, qverts_range.first, count, 4);
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
     }
 
