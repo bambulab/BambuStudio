@@ -10910,6 +10910,40 @@ bool DynamicPrintConfig::normalize_legacy_print_extruder_id(const std::map<std::
     return true;
 }
 
+bool DynamicPrintConfig::normalize_flush_volumes_matrix()
+{
+    auto       *matrix_opt = this->option<ConfigOptionFloats>("flush_volumes_matrix");
+    const auto *nozzle_opt = this->option<ConfigOptionFloatsNullable>("nozzle_diameter");
+    const auto *colour_opt = this->option<ConfigOptionStrings>("filament_colour");
+    if (matrix_opt == nullptr || nozzle_opt == nullptr || colour_opt == nullptr)
+        return false;
+    const size_t nozzle_nums = nozzle_opt->values.size();
+    const size_t block_size  = colour_opt->values.size() * colour_opt->values.size();
+    std::vector<double> &matrix = matrix_opt->values;
+    if (nozzle_nums < 2 || block_size == 0 || (matrix.size() != block_size && matrix.size() != block_size * nozzle_nums))
+        return false;
+
+    bool modified = false;
+    if (matrix.size() == block_size) {
+        const std::vector<double> block = matrix;
+        for (size_t nozzle_id = 1; nozzle_id < nozzle_nums; ++nozzle_id)
+            matrix.insert(matrix.end(), block.begin(), block.end());
+        modified = true;
+    }
+    // The flush multiplier count is also read as the number of nozzles in the matrix; pad as Plater does.
+    static const std::pair<const char *, double> multipliers[] = { { "flush_multiplier", 1. }, { "flush_multiplier_fast", 1.2 } };
+    for (const auto &[key, pad] : multipliers) {
+        auto *multiplier = this->option<ConfigOptionFloats>(key, true);
+        if (multiplier->values.size() < nozzle_nums) {
+            multiplier->values.resize(nozzle_nums, pad);
+            modified = true;
+        }
+    }
+    if (modified)
+        BOOST_LOG_TRIVIAL(warning) << boost::format("normalize flush_volumes_matrix to %1% values for %2% nozzles") % matrix.size() % nozzle_nums;
+    return modified;
+}
+
 void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPrintConfig& dest_config, std::vector<int> variant_index, std::set<std::string>& key_set1, int stride)
 {
     if (variant_index.size() > 0) {
