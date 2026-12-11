@@ -121,6 +121,9 @@ private:
     WipeTowerIntegration& operator=(const WipeTowerIntegration&);
     std::string append_tcr(GCode &gcodegen, const WipeTower::ToolChangeResult &tcr, int new_extruder_id, double z = -1.) const;
     Polyline generate_path_to_wipe_tower(const Point &start_pos, const Point &end_pos, const BoundingBox &avoid_polygon, const BoundingBox &printer_bbx) const;
+    // The parts on the plate and the tower, for routing the travel after a filament change around them.
+    // Built on first use, in bed coordinates (not relative to the current object's origin).
+    const TravelObstacles &travel_obstacles(const GCode &gcodegen, const BoundingBox &tower, const BoundingBox &bed) const;
 
     // Postprocesses gcode: rotates and moves G1 extrusions and returns result
     std::string post_process_wipe_tower_moves(const WipeTower::ToolChangeResult& tcr, const Vec2f& translation, float angle) const;
@@ -161,6 +164,7 @@ private:
     float                                                        m_wipe_tower_depth;
     BoundingBoxf                                                 m_wipe_tower_bbx;
     Vec2f                                                        m_rib_offset{Vec2f(0, 0)};
+    mutable std::optional<TravelObstacles>                       m_travel_obstacles;
 };
 
 class ColorPrintColors
