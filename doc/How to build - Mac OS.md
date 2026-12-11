@@ -65,3 +65,7 @@ To build for use with XCode:
 ```shell
 cmake .. -GXcode -DBBL_RELEASE_TO_PUBLIC=1 -DCMAKE_PREFIX_PATH="/Users/username/work/projects/BambuStudio_dep/usr/local" -DCMAKE_INSTALL_PREFIX="../install_dir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_MACOSX_RPATH=ON -DCMAKE_INSTALL_RPATH="/Users/username/work/projects/BambuStudio_dep/usr/local" -DCMAKE_MACOSX_BUNDLE=on
 ```
+
+## Sanitizers and static analysis
+
+To build with ASan, UBSan and clang-tidy, and to run them on your change, see [Sanitizers and static analysis](Sanitizers%20and%20static%20analysis.md).

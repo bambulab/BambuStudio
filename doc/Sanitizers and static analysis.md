@@ -1,0 +1,76 @@
+# Sanitizers and static analysis
+
+Two tools catch memory and lifetime bugs before users hit them:
+
+- **ASan + UBSan** (runtime). They catch use-after-free, double free, buffer overflows, use of a
+  stack object after it goes out of scope, and undefined behavior such as signed overflow, bad
+  casts and misaligned access. They only see code that runs, so run the app and the CLI, not
+  just the tests.
+- **clang-tidy** (static). It runs the clang static analyzer and a few `bugprone` checks
+  (use-after-move, dangling handles and similar) on the lines a branch changes. It analyzes one
+  file at a time, so it misses a null pointer that comes from another file.
+
+Valgrind does not run on Apple Silicon. ASan replaces it, and it is much faster.
+
+## Build the instrumented app and tests
+
+The `asan-macos` and `asan-linux` presets turn on `SLIC3R_ASAN`, `SLIC3R_UBSAN`,
+`SLIC3R_HARDENED_STDLIB` and `SLIC3R_BUILD_TESTS`. They build `RelWithDebInfo` at `-O1`, so stack
+traces stay readable. They also turn off `SLIC3R_BUILD_DEVICE_PAGE`, which skips the device page's
+web bundle. That build downloads Node and runs `pnpm install`, which can wait forever on a prompt
+or the network; neither the tests nor the CLI need it. In an app built this way the device page
+has no bundled front-end.
+
+`SLIC3R_HARDENED_STDLIB` turns on the standard library's own checks: libc++'s debug hardening mode,
+or `_GLIBCXX_ASSERTIONS` with libstdc++. These catch out-of-bounds `operator[]`, `front()` on an
+empty container, and `std::sort` comparators that are not strict weak orderings, all of which are
+undefined behavior that ASan can miss. `asan-macos` targets macOS 14, because libc++ only prints
+which check failed when the deployment target is 13.3 or later.
+
+```shell
+cmake --preset asan-macos      # writes build/arm64-asan
+cmake --build build/arm64-asan
+```
+
+The preset expects deps in `deps/build/arm64/BambuStudio_deps/usr/local`
+(`deps/build/destdir/usr/local` on Linux). If yours are elsewhere, override the path:
+
+```shell
+cmake --preset asan-macos -DCMAKE_PREFIX_PATH=/path/to/deps/usr/local -DCMAKE_INSTALL_RPATH=/path/to/deps/usr/local
+```
+
+The deps are not instrumented, so bugs inside them go unreported. Bugs in BambuStudio's own
+code that corrupt memory the deps own are still reported.
+
+## Run the checks
+
+```shell
+scripts/sanitize/run.sh
+```
+
+The script runs the test suites with ctest, then slices a set of models from `tests/data`
+with the CLI: once with the default X1C process, once per feature profile in
+`scripts/sanitize/profiles/` (tree and normal supports, spiral vase, Arachne walls with fuzzy
+skin, ironing), and a 3MF project from `tests/data/test_3mf`. To cover another feature, add a
+profile that inherits the X1C process and sets it, and a line to `VARIANTS` in the script.
+Any sanitizer report aborts the process, so a non-zero exit means a finding or a
+failing test.
+
+To check GUI changes, run the instrumented app yourself. Load a model, slice it, open and
+close the gizmos your change touches, and quit. Teardown bugs only show up when you quit or
+switch the language.
+
+```shell
+source scripts/sanitize/env.sh
+build/arm64-asan/src/BambuStudio.app/Contents/MacOS/BambuStudio
+```
+
+## clang-tidy on your change
+
+```shell
+brew install llvm              # macOS; on Linux: apt install clang-tidy
+scripts/sanitize/tidy-diff.sh  # compares against master; pass another base ref as $1
+```
+
+The checks are listed in `.clang-tidy`. Only lines your branch changes are reported, so the
+existing backlog does not block a change. Every finding is an error.

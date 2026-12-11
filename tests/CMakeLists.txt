@@ -19,11 +19,13 @@ set(CATCH_EXTRA_ARGS "" CACHE STRING "Extra arguments for catch2 test suites.")
 
 add_library(test_common INTERFACE)
 target_compile_definitions(test_common INTERFACE TEST_DATA_DIR=R"\(${TEST_DATA_DIR}\)" CATCH_CONFIG_FAST_COMPILE)
+target_compile_definitions(test_common INTERFACE TEST_RESOURCES_DIR=R"\(${PROJECT_SOURCE_DIR}/resources\)")
 target_link_libraries(test_common INTERFACE Catch2::Catch2)
 
-# libslic3r references OpenSSL, libcurl and a few GUI-layer symbols (Http, encryption, nanosvg)
-# that are never reached by the tests; let the linker leave those unresolved.
-target_link_libraries(test_common INTERFACE libcurl OpenSSL::SSL OpenSSL::Crypto)
+# libslic3r calls into libslic3r_gui (LogSink -> Http and the log encryption, NSVGUtils ->
+# nanosvg), so any test that reaches logging or 3MF loading needs it to link. Both are static
+# archives, so only the objects a test actually uses are pulled in.
+target_link_libraries(test_common INTERFACE libslic3r_gui libcurl OpenSSL::SSL OpenSSL::Crypto)
 if (MSVC)
     target_link_options(test_common INTERFACE /FORCE:UNRESOLVED)
 endif()
