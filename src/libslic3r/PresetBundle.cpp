@@ -3686,12 +3686,13 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
     return printer_presets.begin()->second;
 }
 
+// The AMS count and selection accessors accept an index past the printer's extruders and do nothing
+// (or return nothing) for it: the sidebar builds rows for both extruders whatever printer is selected.
 void PresetBundle::set_ams_count(int index, int ams4, int ams1)
 {
     extruder_ams_counts.resize(get_printer_extruder_count());
 
     bool valid = (0 <= index && index < extruder_ams_counts.size());
-    assert(valid && "out of bound");
     if (!valid) return;
 
     auto &counts = extruder_ams_counts[index];
@@ -3706,7 +3707,6 @@ void PresetBundle::set_ams_count(int index, int ams4, int ams1)
 std::pair<int, int> PresetBundle::get_ams_count(int index)
 {
     bool valid = (0 <= index && index < extruder_ams_counts.size());
-    assert(valid && "out of bound");
     if (!valid) return {0, 0};
 
     auto &counts = extruder_ams_counts[index];
@@ -3717,7 +3717,6 @@ ExtruderAmsSelection *PresetBundle::get_ams_selection(int index)
 {
     extruder_ams_selections.resize(get_printer_extruder_count());
     const bool valid = 0 <= index && index < static_cast<int>(extruder_ams_selections.size());
-    assert(valid && "out of bound");
     return valid ? &extruder_ams_selections[index] : nullptr;
 }
 
