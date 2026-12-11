@@ -697,9 +697,10 @@ BonjourReply::BonjourReply(boost::asio::ip::address ip, uint16_t port, std::stri
 
 	std::string path = this->path();
 	if (path[0] != '/') { path.insert(0, 1, '/'); }
-	full_address = proto + ip.to_string() + port_suffix;
+	// The parameters shadow the members and were moved into them: use the members.
+	full_address = proto + this->ip.to_string() + port_suffix;
 	if (path != "/") { full_address += path; }
-	txt_data["path"] = std::move(path);
+	this->txt_data["path"] = std::move(path);
 }
 
 std::string BonjourReply::path() const
