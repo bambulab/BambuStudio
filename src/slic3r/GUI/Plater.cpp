@@ -15030,13 +15030,18 @@ void Plater::priv::reset(bool apply_presets_change)
 
     m_ui_jobs.cancel_all();
 
+    // Stop and reset the Print content BEFORE the plates are rebuilt.
+    // partplate_list.reinit() deletes every PrintBase in m_print_list, including the one the
+    // background slicing thread may still be working on. Stopping afterwards (the old order)
+    // let the worker dereference a freed Print -> SIGSEGV when the window is closed, or a new
+    // project is started, while a slice is running. It also made stop() cancel the NEW plate's
+    // Print instead of the running one, so the old worker was never told to stop.
+    this->background_process.reset();
+
     //BBS: clear the partplate list's object before object cleared
     partplate_list.reinit();
     partplate_list.update_slice_context_to_current_plate(background_process);
     preview->update_gcode_result(partplate_list.get_current_slice_result());
-
-    // Stop and reset the Print content.
-    this->background_process.reset();
     // Internal cancel does not post the completion event that clears these flags.
     m_is_slicing = false;
     m_slice_all = false;
