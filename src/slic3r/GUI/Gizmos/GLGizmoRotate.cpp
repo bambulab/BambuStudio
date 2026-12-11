@@ -126,7 +126,8 @@ void GLGizmoRotate::on_update(const UpdateData& data)
     auto radius = m_radius;
     modify_radius(radius);
 
-    const auto& scale_factor = Geometry::Transformation(m_base_model_matrix).get_scaling_factor();
+    // A copy: get_scaling_factor() returns a reference into the temporary Transformation.
+    const Vec3d scale_factor = Geometry::Transformation(m_base_model_matrix).get_scaling_factor();
     radius = scale_factor.maxCoeff()* radius;
     // snap to coarse snap region
     if ((m_snap_coarse_in_radius * radius <= len) && (len <= m_snap_coarse_out_radius * radius))
