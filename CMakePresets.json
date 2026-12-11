@@ -84,7 +84,8 @@
                 "SLIC3R_ASAN": "ON",
                 "SLIC3R_UBSAN": "ON",
                 "SLIC3R_HARDENED_STDLIB": "ON",
-                "SLIC3R_BUILD_TESTS": "ON"
+                "SLIC3R_BUILD_TESTS": "ON",
+                "SLIC3R_BUILD_DEVICE_PAGE": "OFF"
             }
         },
         {

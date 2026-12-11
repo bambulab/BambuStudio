@@ -16,7 +16,10 @@ Valgrind does not run on Apple Silicon. ASan replaces it, and it is much faster.
 
 The `asan-macos` and `asan-linux` presets turn on `SLIC3R_ASAN`, `SLIC3R_UBSAN`,
 `SLIC3R_HARDENED_STDLIB` and `SLIC3R_BUILD_TESTS`. They build `RelWithDebInfo` at `-O1`, so stack
-traces stay readable.
+traces stay readable. They also turn off `SLIC3R_BUILD_DEVICE_PAGE`, which skips the device page's
+web bundle. That build downloads Node and runs `pnpm install`, which can wait forever on a prompt
+or the network; neither the tests nor the CLI need it. In an app built this way the device page
+has no bundled front-end.
 
 `SLIC3R_HARDENED_STDLIB` turns on the standard library's own checks: libc++'s debug hardening mode,
 or `_GLIBCXX_ASSERTIONS` with libstdc++. These catch out-of-bounds `operator[]`, `front()` on an
