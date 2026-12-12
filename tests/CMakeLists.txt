@@ -24,8 +24,10 @@ target_link_libraries(test_common INTERFACE Catch2::Catch2)
 
 # libslic3r calls into libslic3r_gui (LogSink -> Http and the log encryption, NSVGUtils ->
 # nanosvg), so any test that reaches logging or 3MF loading needs it to link. Both are static
-# archives, so only the objects a test actually uses are pulled in.
-target_link_libraries(test_common INTERFACE libslic3r_gui libcurl OpenSSL::SSL OpenSSL::Crypto)
+# archives, so only the objects a test actually uses are pulled in. libslic3r goes first, as in
+# the app's own link line: GNU ld reads each archive once, left to right, so the GUI symbols
+# libslic3r needs must come after it (libslic3r_gui then brings libslic3r in again for its own).
+target_link_libraries(test_common INTERFACE libslic3r libslic3r_gui libcurl OpenSSL::SSL OpenSSL::Crypto)
 if (MSVC)
     target_link_options(test_common INTERFACE /FORCE:UNRESOLVED)
 endif()
