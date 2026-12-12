@@ -1437,13 +1437,19 @@ OutPt* Clipper::AddLocalMinPoly(TEdge *e1, TEdge *e2, const IntPoint &Pt)
         prevE = e->PrevInAEL;
   }
 
-  if (prevE && prevE->OutIdx >= 0 &&
-      (TopX(*prevE, Pt.y()) == TopX(*e, Pt.y())) &&
-      SlopesEqual(*e, *prevE, m_UseFullRange) &&
-      (e->WindDelta != 0) && (prevE->WindDelta != 0))
+  // Clipper 6.4.2: only evaluate TopX() where both edges span Pt.y(). Below an edge's top, TopX()
+  // extrapolated it, which could overflow the 32-bit cInt and compared slopes of the wrong segments.
+  if (prevE && prevE->OutIdx >= 0 && prevE->Top.y() < Pt.y() && e->Top.y() < Pt.y())
   {
-    OutPt* outPt = AddOutPt(prevE, Pt);
-    m_Joins.emplace_back(Join(result, outPt, e->Top));
+    IntPoint ptPrev = Pt, ptE = Pt;
+    ptPrev.x() = TopX(*prevE, Pt.y());
+    ptE.x()    = TopX(*e, Pt.y());
+    if (ptPrev.x() == ptE.x() && (e->WindDelta != 0) && (prevE->WindDelta != 0) &&
+        SlopesEqual(ptPrev, prevE->Top, ptE, e->Top, m_UseFullRange))
+    {
+      OutPt* outPt = AddOutPt(prevE, Pt);
+      m_Joins.emplace_back(Join(result, outPt, e->Top));
+    }
   }
   return result;
 }
