@@ -39,9 +39,11 @@ jobs:
 
       # Same key and path as build_check_cache.yml, so a pull request reuses the deps that
       # the build workflow cached for its target branch.
+      # Restore and save are separate steps so that the deps are cached as soon as they are
+      # built and the compiler cache is saved even when a later step fails.
       - name: Restore deps
         id: deps
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: ${{ github.workspace }}/deps/build/destdir
           key: ubuntu-24.04-cache-bambustudio_deps-build-${{ hashFiles('deps/**') }}
@@ -50,8 +52,15 @@ jobs:
         if: steps.deps.outputs.cache-hit != 'true'
         run: ./BuildLinux.sh -dfr
 
+      - name: Save deps
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ github.workspace }}/deps/build/destdir
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
       - name: Restore compiler cache
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: ~/.cache/ccache
           key: sanitize-ccache-${{ github.sha }}
@@ -72,6 +81,13 @@ jobs:
 
       - name: Build
         run: cmake --build build/linux-asan
+
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/ccache
+          key: sanitize-ccache-${{ github.sha }}
 
       - name: Tests and CLI slices
         run: xvfb-run -a scripts/sanitize/run.sh
