@@ -149,8 +149,10 @@ public:
 private:
     unsigned Index; //node index in Parent.Childs
     bool m_IsOpen;
-    JoinType m_jointype;
-    EndType m_endtype;
+    // Only ClipperOffset sets these; nodes built by Clipper::BuildResult2 left them uninitialized
+    // and copying such a node (moving it into PolyTree::AllNodes) read the garbage values.
+    JoinType m_jointype { jtSquare };
+    EndType m_endtype { etClosedPolygon };
     PolyNode* GetNextSiblingUp() const { return Parent ? ((Index == Parent->Childs.size() - 1) ? Parent->GetNextSiblingUp() : Parent->Childs[Index + 1]) : nullptr; }
     void AddChild(PolyNode& child);
     friend class Clipper; //to access Index
