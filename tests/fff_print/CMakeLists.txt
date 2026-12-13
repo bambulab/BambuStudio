@@ -86,8 +86,10 @@ add_executable(floating_vertical_shell_tests
 	test_data.hpp
 	test_floating_vertical_shell.cpp
 	)
-# libslic3r's log sink and SVG loader need GUI-layer symbols (Http, encryption, nanosvg) to link on macOS.
-target_link_libraries(floating_vertical_shell_tests test_gui)
+# libslic3r's log sink and SVG loader need GUI-layer symbols (Http, encryption, nanosvg) to link.
+# libslic3r is listed first so GNU ld sees it before libslic3r_gui: through test_gui alone, CMake
+# puts libslic3r_gui first and libslic3r's calls into it stay unresolved.
+target_link_libraries(floating_vertical_shell_tests libslic3r test_gui)
 if (MSVC)
 	target_link_options(floating_vertical_shell_tests PRIVATE /FORCE:UNRESOLVED)
 endif()
