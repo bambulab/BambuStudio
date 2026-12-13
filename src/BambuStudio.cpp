@@ -4227,10 +4227,11 @@ int CLI::run(int argc, char **argv)
             if (load_filament_count > 0) {
                 ConfigOptionStrings *opt_filament_settings = static_cast<ConfigOptionStrings *> (m_print_config.option("filament_settings_id", true));
                 std::string& filament_name = load_filaments_name[index];
-                ConfigOptionString* filament_name_setting = new ConfigOptionString(filament_name);
+                // resize() and set_at() copy the value, so a local is enough (a new'd one leaked).
+                const ConfigOptionString filament_name_setting(filament_name);
                 if (opt_filament_settings->size() < filament_count)
-                    opt_filament_settings->resize(filament_count, filament_name_setting);
-                opt_filament_settings->set_at(filament_name_setting, filament_index-1, 0);
+                    opt_filament_settings->resize(filament_count, &filament_name_setting);
+                opt_filament_settings->set_at(&filament_name_setting, filament_index-1, 0);
                 config.erase("filament_settings_id");
 
                 //todo: update different settings of filaments
@@ -4259,10 +4260,10 @@ int CLI::run(int argc, char **argv)
             //add filament_id
             std::string& filament_id = load_filaments_id[index];
             ConfigOptionStrings *opt_filament_ids = static_cast<ConfigOptionStrings *> (m_print_config.option("filament_ids", true));
-            ConfigOptionString* filament_id_setting = new ConfigOptionString(filament_id);
+            const ConfigOptionString filament_id_setting(filament_id);
             if (opt_filament_ids->size() < filament_count)
-                opt_filament_ids->resize(filament_count, filament_id_setting);
-            opt_filament_ids->set_at(filament_id_setting,  filament_index-1, 0);
+                opt_filament_ids->resize(filament_count, &filament_id_setting);
+            opt_filament_ids->set_at(&filament_id_setting,  filament_index-1, 0);
 
             //compute the variant index logic
             ConfigOptionStrings *curr_variant_opt = m_print_config.option<ConfigOptionStrings>("filament_extruder_variant");
@@ -4340,18 +4341,19 @@ int CLI::run(int argc, char **argv)
                 }
 
                 if (source_opt->is_scalar()) {
+                    const ConfigOptionString empty_string_option;
                     if (opt_key == "compatible_printers_condition") {
                         ConfigOption *opt = m_print_config.option("compatible_machine_expression_group", true);
                         ConfigOptionStrings* opt_vec_dst = static_cast<ConfigOptionStrings*>(opt);
                         if (opt_vec_dst->size() == 0)
-                            opt_vec_dst->resize(filament_count+2, new ConfigOptionString());
+                            opt_vec_dst->resize(filament_count+2, &empty_string_option);
                         opt_vec_dst->set_at(source_opt, filament_index, 0);
                     }
                     else if (opt_key == "compatible_prints_condition") {
                         ConfigOption *opt = m_print_config.option("compatible_process_expression_group", true);
                         ConfigOptionStrings* opt_vec_dst = static_cast<ConfigOptionStrings*>(opt);
                         if (opt_vec_dst->size() == 0)
-                            opt_vec_dst->resize(filament_count, new ConfigOptionString());
+                            opt_vec_dst->resize(filament_count, &empty_string_option);
                         opt_vec_dst->set_at(source_opt, filament_index-1, 0);
                     }
                     else {
