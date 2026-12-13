@@ -7,7 +7,7 @@ add_executable(${_TEST_NAME}_tests
     webview_security_tests.cpp
     )
 
-target_link_libraries(${_TEST_NAME}_tests test_gui)
+target_link_libraries(${_TEST_NAME}_tests libslic3r test_gui)
 set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
 
 if (WIN32)

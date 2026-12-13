@@ -24,9 +24,12 @@ target_link_libraries(test_common INTERFACE Catch2::Catch2)
 
 # libslic3r calls into libslic3r_gui (LogSink -> Http and the log encryption, NSVGUtils ->
 # nanosvg), so any test that reaches logging or 3MF loading needs it to link. Both are static
-# archives, so only the objects a test actually uses are pulled in. libslic3r goes first, as in
-# the app's own link line: GNU ld reads each archive once, left to right, so the GUI symbols
-# libslic3r needs must come after it (libslic3r_gui then brings libslic3r in again for its own).
+# archives, so only the objects a test actually uses are pulled in.
+# GNU ld reads each archive once, left to right, so libslic3r must come before libslic3r_gui
+# and again after it. CMake orders the libraries an INTERFACE target brings in by their declared
+# dependencies, and only libslic3r_gui -> libslic3r is declared, so it puts libslic3r_gui first
+# whatever the order here. So every test that uses libslic3r links it itself, ahead of
+# test_common or test_gui, as the app does: CMake keeps a target's own items in the order written.
 target_link_libraries(test_common INTERFACE libslic3r libslic3r_gui libcurl OpenSSL::SSL OpenSSL::Crypto)
 if (MSVC)
     target_link_options(test_common INTERFACE /FORCE:UNRESOLVED)
