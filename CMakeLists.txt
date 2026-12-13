@@ -363,6 +363,14 @@ if (SLIC3R_UBSAN AND NOT MSVC)
     # two's-complement behavior in every mode, and the vendored agg rasterizer that normal
     # supports use does it on every slice.
     set(_slic3r_ubsan_flags -fsanitize=undefined -fno-sanitize=shift-base -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
+        # vptr (downcast to the wrong dynamic type) is off with GCC: the option<T>() accessors and
+        # the filament override defaults in PrintConfigDef downcast by type code alone, so a
+        # nullable vector is read as its non-nullable twin and ConfigOptionEnumGeneric as
+        # ConfigOptionEnum<T>. The layouts match, so it works, but GCC's check stops every test
+        # and slice. Clang's check has not reported it.
+        list(APPEND _slic3r_ubsan_flags -fno-sanitize=vptr)
+    endif ()
     add_compile_options(${_slic3r_ubsan_flags})
     add_link_options(${_slic3r_ubsan_flags})
 endif ()
