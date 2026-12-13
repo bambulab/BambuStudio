@@ -65,6 +65,29 @@ source scripts/sanitize/env.sh
 build/arm64-asan/src/BambuStudio.app/Contents/MacOS/BambuStudio
 ```
 
+On macOS, Xcode's Main Thread Checker also reports UI calls made off the main thread. Load it
+into the same run:
+
+```shell
+DYLD_INSERT_LIBRARIES=/Applications/Xcode.app/Contents/Developer/usr/lib/libMainThreadChecker.dylib \
+    MTC_CRASH_ON_REPORT=0 build/arm64-asan/src/BambuStudio.app/Contents/MacOS/BambuStudio
+```
+
+The mesh Boolean gizmo reports a `container-overflow` inside OpenMeshCraft that is a false
+positive: OpenMeshCraft is a dep built without ASan, so its `std::vector` growth skips the
+annotations that the instrumented code expects. Add `detect_container_overflow=0` to
+`ASAN_OPTIONS` when you test that gizmo.
+
+On Linux, LeakSanitizer is on as well, so memory still allocated at exit fails the run.
+With GCC, UBSan's `vptr` check (downcast to the wrong dynamic type) is off; see the comment in
+`CMakeLists.txt`. When the CLI hits a UBSan report in a GCC build, ASan can crash while handling
+the abort ("nested bug in the same thread"), but UBSan's own stack trace prints first.
+On aarch64 Linux the instrumented app is larger than GNU ld's branch range and fails to link with
+`relocation truncated to fit: R_AARCH64_CALL26`. Link with lld instead
+(`-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld`). oneTBB builds with GCC's `-flto`, which lld cannot
+read, so first rebuild the TBB dep with `-DTBB_STRICT=OFF -DCMAKE_CXX_FLAGS=-ffat-lto-objects
+-DCMAKE_C_FLAGS=-ffat-lto-objects`. x86_64 does not need either.
+
 ## clang-tidy on your change
 
 ```shell
