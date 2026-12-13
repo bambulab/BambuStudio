@@ -1,0 +1,79 @@
+# Build with ASan + UBSan + standard library hardening, run the tests and CLI slices, and
+# run clang-tidy on the lines a pull request changes. See doc/Sanitizers and static analysis.md.
+name: Sanitizers
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: sanitize-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sanitize:
+    name: ASan, UBSan and clang-tidy (Linux)
+    runs-on: ubuntu-24.04
+    # Report-only while the findings this job already reports are still open upstream.
+    # Make it required once it is green on master.
+    continue-on-error: true
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          lfs: 'true'
+          # tidy-diff.sh diffs against the merge base with the target branch.
+          fetch-depth: 0
+
+      # An instrumented build of the app and tests needs more disk than the runner has free.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install packages
+        run: |
+          sudo ./BuildLinux.sh -ur
+          sudo chown "$USER" -R ./
+          sudo apt-get install -y xvfb xauth clang-tidy ccache
+
+      # Same key and path as build_check_cache.yml, so a pull request reuses the deps that
+      # the build workflow cached for its target branch.
+      - name: Restore deps
+        id: deps
+        uses: actions/cache@v5
+        with:
+          path: ${{ github.workspace }}/deps/build/destdir
+          key: ubuntu-24.04-cache-bambustudio_deps-build-${{ hashFiles('deps/**') }}
+
+      - name: Build deps
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: ./BuildLinux.sh -dfr
+
+      - name: Restore compiler cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ccache
+          key: sanitize-ccache-${{ github.sha }}
+          restore-keys: sanitize-ccache-
+
+      # One link at a time: each instrumented test binary pulls in libslic3r_gui, and oneTBB's
+      # LTO objects are compiled again at every link, so parallel links run out of memory.
+      - name: Configure
+        run: >
+          cmake --preset asan-linux
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_JOB_POOLS=link=1
+          -DCMAKE_JOB_POOL_LINK=link
+
+      - name: Build
+        run: cmake --build build/linux-asan
+
+      - name: Tests and CLI slices
+        run: xvfb-run -a scripts/sanitize/run.sh
+
+      - name: clang-tidy on changed lines
+        if: github.event_name == 'pull_request'
+        run: scripts/sanitize/tidy-diff.sh "origin/${{ github.base_ref }}"
