@@ -42,11 +42,13 @@ fi
 
 # The build's precompiled headers come from Apple clang, which Homebrew's clang-tidy cannot read.
 # Analyze against a copy of the compile database without them; the PCH's source header is
-# still force-included, so the code sees the same declarations.
+# still force-included, so the code sees the same declarations. GCC-only flags that clang
+# rejects as unknown arguments (which skips the whole file) are dropped too.
 DB="$(mktemp -d)"
 trap 'rm -rf "$DB"' EXIT
 python3 - "$BUILD/compile_commands.json" "$DB/compile_commands.json" <<'PY'
 import json, shlex, sys
+GCC_ONLY = {"-fext-numeric-literals"}
 entries = json.load(open(sys.argv[1]))
 for e in entries:
     args = e.pop("arguments", None) or shlex.split(e.pop("command"))
@@ -55,7 +57,8 @@ for e in entries:
         if args[i] == "-Xclang" and i + 3 < len(args) and args[i + 1] == "-include-pch":
             i += 4
             continue
-        out.append(args[i])
+        if args[i] not in GCC_ONLY:
+            out.append(args[i])
         i += 1
     e["arguments"] = out
 json.dump(entries, open(sys.argv[2], "w"))
