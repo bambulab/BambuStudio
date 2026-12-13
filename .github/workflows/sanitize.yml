@@ -17,6 +17,10 @@ jobs:
     # Not a required check until it is green on master, so a red run reports without blocking.
     # (continue-on-error would turn a failed run green and hide it.)
     timeout-minutes: 360
+    env:
+      # The build uses precompiled headers, and ccache does not cache a compile that uses one
+      # unless told that the header's macros and timestamps cannot change its output.
+      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -35,7 +39,9 @@ jobs:
         run: |
           sudo ./BuildLinux.sh -ur
           sudo chown "$USER" -R ./
-          sudo apt-get install -y xvfb xauth clang-tidy ccache
+          sudo apt-get install -y xvfb xauth clang-tidy ccache gdb
+          # Let run.sh attach gdb to a slice that hangs, to print its threads' stacks.
+          sudo sysctl -w kernel.yama.ptrace_scope=0
 
       # Same key and path as build_check_cache.yml, so a pull request reuses the deps that
       # the build workflow cached for its target branch.
@@ -80,7 +86,13 @@ jobs:
           -DCMAKE_JOB_POOL_LINK=link
 
       - name: Build
-        run: cmake --build build/linux-asan
+        run: |
+          ccache --zero-stats
+          cmake --build build/linux-asan
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats --verbose
 
       - name: Save compiler cache
         if: always()

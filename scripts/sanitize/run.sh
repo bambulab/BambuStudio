@@ -25,6 +25,37 @@ fi
 source "$HERE/env.sh"
 
 failures=()
+OUT=""
+
+# A test or slice that hangs would otherwise run until the CI job times out, with no clue where
+# it stopped (on the CI runner, one ran for hours with no output). On Linux, a watchdog prints the
+# thread stacks of any program from the build directory that has run for more than HANG_TIMEOUT
+# seconds, then stops it and the whole run: a hang tends to repeat in every later slice.
+HANG_TIMEOUT="${HANG_TIMEOUT:-5400}"
+watchdog() {
+    local build_real exe pid
+    build_real="$(cd "$BUILD" && pwd -P)"
+    while sleep 30; do
+        for exe in /proc/[0-9]*/exe; do
+            [[ "$(readlink "$exe" 2>/dev/null)" == "$build_real"/* ]] || continue
+            pid="${exe#/proc/}"
+            pid="${pid%/exe}"
+            (( $(ps -o etimes= -p "$pid" 2>/dev/null || echo 0) > HANG_TIMEOUT )) || continue
+            echo "== $(readlink "$exe") (pid $pid) still running after ${HANG_TIMEOUT}s; thread stacks:"
+            gdb -p "$pid" -batch -ex "thread apply all bt" 2>&1 || true
+            kill -9 "$pid"
+            echo "== stopping the run after the hang"
+            kill -TERM $$
+            return
+        done
+    done
+}
+WATCHDOG=""
+if [[ -d /proc ]] && command -v gdb >/dev/null; then
+    watchdog &
+    WATCHDOG=$!
+fi
+trap '[[ -n "$WATCHDOG" ]] && kill "$WATCHDOG"; [[ -n "$OUT" ]] && rm -rf "$OUT"' EXIT
 
 # These suites are EXCLUDE_FROM_ALL because they no longer compile (see their CMakeLists.txt).
 NOT_BUILT='^(fff_print_tests|libnest2d_tests|libslic3r_tests|libslic3r_cut_mesh_tests|libslic3r_meshboolean_tests|sla_print_tests)$'
@@ -45,7 +76,6 @@ PROCESS="$PROFILES/process/0.20mm Standard @BBL X1C.json"
 FILAMENT="$PROFILES/filament/Bambu PLA Basic @BBL X1C.json"
 
 OUT="$(mktemp -d)"
-trap 'rm -rf "$OUT"' EXIT
 
 # Real models from tests/data that cover holes, overhangs, bridges and thin features.
 MODELS=(20mm_cube.obj bridge.obj overhang.obj cube_with_hole.obj sloping_hole.obj frog_legs.obj ipadstand.obj)
