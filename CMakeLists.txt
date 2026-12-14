@@ -52,6 +52,7 @@ option(SLIC3R_PERL_XS           "Compile XS Perl module and enable Perl unit and
 option(SLIC3R_ASAN              "Enable ASan on Clang and GCC" 0)
 option(SLIC3R_UBSAN             "Enable UBSan on Clang and GCC; any report aborts" 0)
 option(SLIC3R_HARDENED_STDLIB   "Enable the standard library's bounds and precondition checks (libc++ hardening, _GLIBCXX_ASSERTIONS)" 0)
+option(SLIC3R_TSAN              "Enable ThreadSanitizer on Clang and GCC (not with SLIC3R_ASAN)" 0)
 option(SLIC3R_ENABLE_OPENMESHCRAFT_BOOLEAN "Enable experimental OpenMeshCraft mesh boolean backend" 1)
 option(SLIC3R_ALLOW_MCUT_BOOLEAN "Allow compiling mesh boolean with MCUT only (no OpenMeshCraft)" 0)
 option(LINUX_CLI_COMPILE "Linux CLI build: skip prebuilt OpenMeshCraft lib (ABI mismatch vs server libstdc+), use MCUT/stub path" 0)
@@ -354,6 +355,18 @@ if (SLIC3R_ASAN)
     if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
         set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -lasan")
     endif ()
+endif ()
+
+if (SLIC3R_TSAN AND NOT MSVC)
+    if (SLIC3R_ASAN)
+        message(FATAL_ERROR "SLIC3R_TSAN and SLIC3R_ASAN cannot be combined")
+    endif ()
+    # TBB's own synchronization must be instrumented too, or TSan cannot see that one task
+    # happens before the next and reports their accesses as races: build oneTBB with
+    # TBB_SANITIZE=thread and put it first in CMAKE_PREFIX_PATH (see the tsan-macos preset and
+    # doc/Sanitizers and static analysis.md).
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
 endif ()
 
 if (SLIC3R_UBSAN AND NOT MSVC)

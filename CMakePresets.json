@@ -110,6 +110,21 @@
             }
         },
         {
+            "name": "tsan-macos",
+            "inherits": "asan-macos",
+            "displayName": "ThreadSanitizer (macOS)",
+            "description": "Needs a TSan-instrumented oneTBB in build/tsan-tbb: see doc/Sanitizers and static analysis.md",
+            "binaryDir": "${sourceDir}/build/arm64-tsan",
+            "cacheVariables": {
+                "CMAKE_PREFIX_PATH": "${sourceDir}/build/tsan-tbb/usr/local;${sourceDir}/deps/build/arm64/BambuStudio_deps/usr/local",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/arm64-tsan/BambuStudio",
+                "SLIC3R_ASAN": "OFF",
+                "SLIC3R_UBSAN": "OFF",
+                "SLIC3R_TSAN": "ON",
+                "SLIC3R_BUILD_TESTS": "OFF"
+            }
+        },
+        {
             "name": "asan-linux",
             "displayName": "Linux ASan + UBSan + hardened stdlib",
             "description": "Instrumented build for tests, CLI slicing and manual app checks. Override CMAKE_PREFIX_PATH with -D if your deps live elsewhere.",
