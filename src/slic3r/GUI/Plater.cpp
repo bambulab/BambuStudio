@@ -153,6 +153,7 @@
 #include "../Utils/PresetUpdater.hpp"
 #include "../Utils/Process.hpp"
 #include "../Utils/HelioDragon.hpp"
+#include "../Utils/HelioMaterialName.hpp"
 #include "RemovableDriveManager.hpp"
 #include "InstanceCheck.hpp"
 #include "NotificationManager.hpp"
@@ -10537,6 +10538,7 @@ public:
     BackgroundSlicingProcess    background_process;
     HelioBackgroundProcess      helio_background_process;
     bool helio_using_reference_material { false }; // True when user selected a reference material for unsupported filament
+    bool helio_using_reference_printer { false }; // True when user selected a reference printer for an unsupported printer
     bool suppressed_backround_processing_update { false };
     // UIThreadWorker can be used as a replacement for BoostThreadWorker if
     // no additional worker threads are desired (useful for debugging or profiling)
@@ -11003,10 +11005,7 @@ public:
     void on_export_finished(wxCommandEvent&);
     void on_slicing_began();
 
-    // V2: single material path (feature flag OFF)
-    int update_helio_background_process_v2(std::string& printer_id, std::string& material_id);
-    int update_helio_background_process_v2_once(std::string& printer_id, std::string& material_id);
-    // V3: multi-material path (feature flag ON)
+    // Multi-material (V3, createGcodeV3): the only Helio path
     int update_helio_background_process(std::string& printer_id,
                                          std::vector<HelioQuery::MaterialInput>& materials,
                                          bool& is_multi_color, bool& is_multi_material);
@@ -11064,6 +11063,7 @@ public:
     void on_helio_processing_complete(HelioCompletionEvent &);
     void on_helio_processing_start(HelioActionEvent &);
     void on_helio_input_dlg(SimpleEvent &);
+    bool check_helio_plate_switch();
     void on_helio_process(const PartPlate* expected_plate);
     void on_action_publish(wxCommandEvent &evt);
     bool confirm_send_only_gcode();
@@ -15003,6 +15003,10 @@ void Plater::priv::delete_all_objects_from_model()
 
 void Plater::priv::reset(bool apply_presets_change)
 {
+    // A Helio run belongs to the project it was started in. Stop it here, or the
+    // plate lock would carry over into the new project with no way to cancel.
+    q->stop_helio_process();
+
     Plater::TakeSnapshot snapshot(q, "Reset Project", UndoRedo::SnapshotType::ProjectSeparator);
 
     clear_warnings();
@@ -15650,6 +15654,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
     if (invalidated == Print::APPLY_STATUS_INVALIDATED) {
         //BBS: update current plater's slicer result to invalid
         this->background_process.get_current_plate()->update_slice_result_valid_state(false);
+        q->stop_helio_process();
 
         //no need, should be done in background_process.apply
         //this->background_process.get_current_gcode_result()->reset();
@@ -15838,7 +15843,8 @@ bool Plater::priv::restart_background_process(unsigned int state)
         BOOST_LOG_TRIVIAL(info) << boost::format("print is valid, try to start it now");
         // The print is valid and it can be started.
         if (this->background_process.start()) {
-            if (auto* plate = this->background_process.get_current_plate()) {
+            if (auto* plate = this->background_process.get_current_plate(); plate &&
+                (state & (UPDATE_BACKGROUND_PROCESS_FORCE_RESTART | UPDATE_BACKGROUND_PROCESS_RESTART)) != 0) {
                 plate->clear_helio_result();
             }
             if (!show_warning_dialog)
@@ -17354,7 +17360,7 @@ static NotificationManager::NotificationLevel slicing_warning_notif_level(int me
 
 void Plater::priv::on_slicing_update(SlicingStatusEvent &evt)
 {
-    if (evt.status.is_helio && !helio_background_process.is_action_current(evt.generation)) {
+    if (evt.status.is_helio && !helio_background_process.is_action_for_current_slice(evt.generation)) {
         return;
     }
     BOOST_LOG_TRIVIAL(debug) << boost::format("event_type %1%, percent %2%, text %3%") % evt.GetEventType() % evt.status.percent % evt.status.text;
@@ -17910,9 +17916,11 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         m_cur_slice_plate++;
 
         q->Freeze();
-        q->select_plate(m_cur_slice_plate);
-        partplate_list.select_plate_view();
-        int ret = q->start_next_slice();
+        int ret = q->select_plate(m_cur_slice_plate);
+        if (ret == 0) {
+            partplate_list.select_plate_view();
+            ret = q->start_next_slice();
+        }
         if (ret) {
             BOOST_LOG_TRIVIAL(info) << boost::format("slicing all, plate %1% can not be sliced, will stop")%m_cur_slice_plate;
             m_is_slicing = false;
@@ -17943,7 +17951,7 @@ void Plater::priv::on_action_add(SimpleEvent&)
 //BBS: add plate from toolbar
 void Plater::priv::on_action_add_plate(SimpleEvent&)
 {
-    if (q != nullptr) {
+    if (q != nullptr && check_helio_plate_switch()) {
         partplate_list.add_plate();
         update();
 
@@ -18199,6 +18207,62 @@ static std::pair<std::string, size_t> match_printer_with_boundaries(
     return std::make_pair(best_match_id, best_match_length);
 }
 
+// "Anycubic Kobra S1 Max 0.4 nozzle" -> "Anycubic Kobra S1 Max"
+static std::string strip_nozzle_from_preset_name(const std::string& preset_name)
+{
+    static const std::regex nozzle_re(R"(\s+\d+\.?\d*\s+[Nn]ozzle\s*$)");
+    std::string name = std::regex_replace(preset_name, nozzle_re, "");
+    boost::trim(name);
+    return name;
+}
+
+// printer_model is preferred because it is stable across nozzle variants, but a user
+// preset cloned from another vendor's system printer inherits that printer's
+// printer_model -- e.g. a "Signify Titan" preset carrying "Vzbot 330 AWD". So when
+// printer_model finds nothing, retry on the preset name with its nozzle suffix stripped.
+static std::string match_printer_by_preset_name_fallback(
+    const std::string& preset_name,
+    const std::string& printer_target_name,
+    const std::vector<HelioQuery::SupportedData>& supported_printers)
+{
+    const std::string name_target = strip_nozzle_from_preset_name(preset_name);
+    if (name_target.empty() || boost::iequals(name_target, printer_target_name))
+        return {};
+
+    BOOST_LOG_TRIVIAL(info) << "no match on '" << printer_target_name
+                            << "', retrying with preset name '" << name_target << "'";
+
+    // Unlike match_printer_with_boundaries(), which accepts any substring, require the
+    // supported name to sit on word boundaries: a preset name is free text, and
+    // "Signify Titanium" must not silently select "Signify Titan".
+    std::string target_lower = name_target;
+    boost::algorithm::to_lower(target_lower);
+    auto is_word_char = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
+
+    std::string best_id;
+    size_t best_length = 0;
+    for (const HelioQuery::SupportedData& pdata : supported_printers) {
+        if (pdata.native_name.empty()) continue;
+        std::string native_lower = pdata.native_name;
+        boost::algorithm::to_lower(native_lower);
+
+        for (size_t pos = target_lower.find(native_lower); pos != std::string::npos;
+             pos = target_lower.find(native_lower, pos + 1)) {
+            const size_t end = pos + native_lower.size();
+            const bool starts_on_boundary = pos == 0 || !is_word_char(target_lower[pos - 1]) || !is_word_char(native_lower.front());
+            const bool ends_on_boundary = end == target_lower.size() || !is_word_char(target_lower[end]) || !is_word_char(native_lower.back());
+            if (starts_on_boundary && ends_on_boundary) {
+                if (native_lower.size() > best_length) {
+                    best_length = native_lower.size();
+                    best_id = pdata.id;
+                }
+                break;
+            }
+        }
+    }
+    return best_id;
+}
+
 // Token-based matching for printers with modified preset names
 // Handles cases like "myBambu Lab H2Dsmells" or "yourH2Dfast"
 static std::pair<std::string, std::string> match_printer_tokens(
@@ -18277,6 +18341,36 @@ struct FilamentSupportInfo {
 };
 
 // Helper function to check if a single filament is supported by Helio and get its material ID
+// Does a (lower-cased) filament preset name refer to a (lower-cased) Helio material name?
+// The one material-name rule. The removed single-material path used a plain substring
+// match and check_filament_helio_support() required spaces on both sides, so
+// "Red-Bambu PLA" matched with the multi-material setting off and failed with it on.
+//
+// Anything may come before the material name, so a colour can be prefixed with any
+// separator ("Red Bambu PLA", "Red-Bambu PLA"). What comes directly after it must not
+// continue the name: a letter, digit, '-' or '+' there means a different material
+// ("Bambu PLA-CF", "Generic PLA+"), which must not silently fall back to the base
+// material when that variant is not in Helio's list -- it goes on to token matching
+// and the reference-material dialog instead.
+static bool helio_material_name_matches(const std::string& target_lower, const std::string& native_lower)
+{
+    if (native_lower.empty() || native_lower.size() > target_lower.size())
+        return false;
+    if (target_lower == native_lower)
+        return true;
+
+    for (size_t pos = target_lower.find(native_lower); pos != std::string::npos;
+         pos = target_lower.find(native_lower, pos + 1)) {
+        const size_t end = pos + native_lower.size();
+        if (end == target_lower.size())
+            return true;
+        const unsigned char next = static_cast<unsigned char>(target_lower[end]);
+        if (!std::isalnum(next) && next != '-' && next != '+')
+            return true;
+    }
+    return false;
+}
+
 static FilamentSupportInfo check_filament_helio_support(const SupportDataCatalogPairView& support_data,
                                                         const std::string& filament_preset_name, int extruder_index)
 {
@@ -18295,9 +18389,7 @@ static FilamentSupportInfo check_filament_helio_support(const SupportDataCatalog
     }
 
     // Clean up the filament name for matching
-    size_t atPos = filament_preset_name.find('@');
-    std::string target_name = (atPos != std::string::npos) ? filament_preset_name.substr(0, atPos) : filament_preset_name;
-    boost::trim(target_name);
+    std::string target_name = helio_material_name_for_matching(filament_preset_name);
 
     // Find best (longest) match to prefer specific materials over generic ones
     size_t best_match_length = 0;
@@ -18310,33 +18402,14 @@ static FilamentSupportInfo check_filament_helio_support(const SupportDataCatalog
     for (const HelioQuery::SupportedData& pdata : *supported_materials) {
         if (pdata.native_name.empty()) continue;
 
-        std::string native_name = pdata.native_name;
+        std::string native_name = helio_material_name_for_matching(pdata.native_name);
+        if (native_name.empty()) continue;
         std::string target_lower = target_name;
 
         boost::algorithm::to_lower(native_name);
         boost::algorithm::to_lower(target_lower);
 
-        bool is_match = false;
-        if (target_lower == native_name) {
-            is_match = true;
-        } else if (target_lower.length() > native_name.length()) {
-            // Check if target_name starts with native_name followed by space
-            if (target_lower.substr(0, native_name.length()) == native_name &&
-                target_lower[native_name.length()] == ' ') {
-                is_match = true;
-            } else {
-                // Check for word boundary match
-                size_t pos = target_lower.find(native_name);
-                if (pos != std::string::npos) {
-                    bool valid_start = (pos == 0 || target_lower[pos - 1] == ' ');
-                    size_t after_pos = pos + native_name.length();
-                    bool valid_end = (after_pos >= target_lower.length() || target_lower[after_pos] == ' ');
-                    if (valid_start && valid_end) {
-                        is_match = true;
-                    }
-                }
-            }
-        }
+        const bool is_match = helio_material_name_matches(target_lower, native_name);
 
         if (is_match && native_name.length() > best_match_length) {
             best_match_length = native_name.length();
@@ -18347,318 +18420,6 @@ static FilamentSupportInfo check_filament_helio_support(const SupportDataCatalog
 
     return info;
 }
-
-// Dialog for handling mixed filament types in multicolour simulation
-class HelioMixedFilamentDialog : public DPIDialog {
-public:
-    HelioMixedFilamentDialog(wxWindow* parent,
-                             const std::vector<FilamentSupportInfo>& filaments,
-                             const std::set<std::string>& unique_types)
-        : DPIDialog(parent, wxID_ANY, _L("Multiple Filament Materials Detected"),
-                   wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
-        , m_filaments(filaments)
-        , m_selected_material_id("")
-        , m_user_choice(0) // 0 = cancelled, 1 = proceed with selection, 2 = go back
-    {
-        SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
-        wxWindow* mainframe = static_cast<wxWindow*>(wxGetApp().mainframe);
-
-        wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
-        main_sizer->SetMinSize(wxSize(wxWindowBase::FromDIP(500, mainframe), -1));
-
-        bool is_dark_mode = wxGetApp().dark_mode();
-        wxColour text_color = wxGetApp().get_label_clr_default();
-
-        // Warning header with purple styling (Helio brand)
-        wxColour warning_color = wxColour("#AF7CFF");
-        wxColour warning_bg = is_dark_mode ? wxColour(45, 35, 60) : wxColour(245, 240, 255);
-
-        StaticBox* warning_box = new StaticBox(this, wxID_ANY, wxDefaultPosition,
-                                               wxSize(wxWindowBase::FromDIP(470, this), -1));
-        warning_box->SetBackgroundColor(StateColor(std::make_pair(warning_bg, (int)StateColor::Normal)));
-        warning_box->SetBackgroundColour(warning_bg);
-        warning_box->SetBorderColor(StateColor(std::make_pair(warning_color, (int)StateColor::Normal)));
-        warning_box->SetBorderWidth(2);
-        warning_box->SetCornerRadius(wxWindowBase::FromDIP(8, this));
-
-        wxBoxSizer* warning_sizer = new wxBoxSizer(wxVERTICAL);
-        warning_sizer->AddSpacer(wxWindowBase::FromDIP(14, this));
-
-        Label* warning_title = new Label(warning_box, Label::Head_16, _L("⚠ Multiple Filament Materials Detected"));
-        wxColour warning_title_color = is_dark_mode ? StateColor::darkModeColorFor(warning_color) : wxColour(110, 60, 180);
-        warning_title->SetForegroundColour(warning_title_color);
-        warning_sizer->Add(warning_title, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        warning_sizer->AddSpacer(wxWindowBase::FromDIP(8, this));
-
-        // Build the filament names string - show ALL filaments (mark unsupported ones)
-        wxString filaments_str;
-        std::set<std::string> shown_names; // Avoid duplicates
-        bool has_unsupported = false;
-        for (const auto& info : filaments) {
-            if (shown_names.find(info.preset_name) == shown_names.end()) {
-                if (!filaments_str.IsEmpty()) filaments_str += ", ";
-                filaments_str += wxString::FromUTF8(info.preset_name);
-                if (!info.is_supported) {
-                    filaments_str += _L(" (unsupported)");
-                    has_unsupported = true;
-                }
-                shown_names.insert(info.preset_name);
-            }
-        }
-
-        wxString warning_msg = _L("Multicolour simulation currently supports only a single filament material.");
-        warning_msg += "\n";
-        warning_msg += wxString::Format(_L("You have selected multiple materials: %s"), filaments_str);
-        if (has_unsupported) {
-            warning_msg += "\n\n";
-            warning_msg += _L("Note: Unsupported materials will use the selected reference material for simulation.");
-        }
-
-        Label* warning_text = new Label(warning_box, Label::Body_14, warning_msg, LB_AUTO_WRAP);
-        wxColour warning_text_color = is_dark_mode ? wxColour(240, 240, 240) : wxColour(60, 50, 40);
-        warning_text->SetForegroundColour(warning_text_color);
-        warning_text->Wrap(wxWindowBase::FromDIP(440, this));
-        warning_sizer->Add(warning_text, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        warning_sizer->AddSpacer(wxWindowBase::FromDIP(14, this));
-
-        warning_box->SetSizer(warning_sizer);
-        main_sizer->Add(warning_box, 0, wxALL, wxWindowBase::FromDIP(15, this));
-
-
-        // Option 1: Proceed with single filament
-        StaticBox* option1_box = new StaticBox(this, wxID_ANY, wxDefaultPosition,
-                                               wxSize(wxWindowBase::FromDIP(470, this), -1));
-        option1_box->SetBackgroundColor(StateColor(std::make_pair(wxColour("#F8F8F8"), (int)StateColor::Normal)));
-        option1_box->SetBorderColor(StateColor(std::make_pair(wxColour("#E8E8E8"), (int)StateColor::Normal)));
-        option1_box->SetBorderWidth(1);
-        option1_box->SetCornerRadius(wxWindowBase::FromDIP(6, this));
-
-        wxBoxSizer* option1_sizer = new wxBoxSizer(wxVERTICAL);
-        option1_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
-
-        Label* option1_title = new Label(option1_box, Label::Head_14, _L("Option 1: Proceed using a single filament type"));
-        option1_title->SetForegroundColour(text_color);
-        option1_sizer->Add(option1_title, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option1_sizer->AddSpacer(wxWindowBase::FromDIP(8, this));
-
-        Label* option1_desc = new Label(option1_box, Label::Body_13,
-            _L("Select which filament to use for simulation:"), LB_AUTO_WRAP);
-        option1_desc->SetForegroundColour(text_color);
-        option1_sizer->Add(option1_desc, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option1_sizer->AddSpacer(wxWindowBase::FromDIP(8, this));
-
-        // Dropdown for filament selection
-        wxArrayString filament_choices;
-        for (const auto& info : filaments) {
-            if (info.is_supported) {
-                wxString choice = wxString::Format("%s (%s)",
-                    wxString::FromUTF8(info.preset_name),
-                    wxString::FromUTF8(info.filament_type));
-                filament_choices.Add(choice);
-            }
-        }
-
-        m_filament_combo = new ComboBox(option1_box, wxID_ANY, filament_choices[0],
-                                        wxDefaultPosition, wxSize(wxWindowBase::FromDIP(420, this), -1),
-                                        0, NULL, wxCB_READONLY);
-        for (const wxString& choice : filament_choices) {
-            m_filament_combo->Append(choice);
-        }
-        m_filament_combo->SetSelection(0);
-        option1_sizer->Add(m_filament_combo, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option1_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
-
-        // Critical warning for Option 1
-        wxColour critical_color = wxColour("#D32F2F");
-        wxColour critical_bg = is_dark_mode ? wxColour(60, 35, 35) : wxColour(255, 235, 235);
-
-        StaticBox* critical_box = new StaticBox(option1_box, wxID_ANY, wxDefaultPosition,
-                                                wxSize(wxWindowBase::FromDIP(420, this), -1));
-        critical_box->SetBackgroundColor(StateColor(std::make_pair(critical_bg, (int)StateColor::Normal)));
-        critical_box->SetBackgroundColour(critical_bg);
-        critical_box->SetBorderColor(StateColor(std::make_pair(critical_color, (int)StateColor::Normal)));
-        critical_box->SetBorderWidth(1);
-        critical_box->SetCornerRadius(wxWindowBase::FromDIP(4, this));
-
-        wxBoxSizer* critical_sizer = new wxBoxSizer(wxVERTICAL);
-        critical_sizer->AddSpacer(wxWindowBase::FromDIP(10, this));
-
-        Label* critical_text = new Label(critical_box, Label::Body_12,
-            _L("⚠ This is not recommended. Filament formulations vary significantly between manufacturers and materials. Helio cannot guarantee reliable results in this configuration."),
-            LB_AUTO_WRAP);
-        wxColour critical_text_color = is_dark_mode ? wxColour(255, 200, 200) : wxColour(139, 0, 0);
-        critical_text->SetForegroundColour(critical_text_color);
-        critical_text->Wrap(wxWindowBase::FromDIP(400, this));
-        critical_sizer->Add(critical_text, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(10, this));
-        critical_sizer->AddSpacer(wxWindowBase::FromDIP(10, this));
-
-        critical_box->SetSizer(critical_sizer);
-        option1_sizer->Add(critical_box, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option1_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
-
-        // Proceed button for Option 1 - right aligned
-        wxBoxSizer* option1_button_sizer = new wxBoxSizer(wxHORIZONTAL);
-        option1_button_sizer->AddStretchSpacer();
-
-        StateColor btn_bg_purple(std::pair<wxColour, int>(wxColour(120, 80, 180), StateColor::Pressed),
-                                 std::pair<wxColour, int>(wxColour(190, 140, 255), StateColor::Hovered),
-                                 std::pair<wxColour, int>(wxColour(175, 124, 255), StateColor::Normal));
-
-        Button* proceed_button = new Button(option1_box, _L("Proceed Anyway"));
-        proceed_button->SetBackgroundColor(btn_bg_purple);
-        proceed_button->SetBorderColor(*wxWHITE);
-        proceed_button->SetTextColor(wxColour("#FFFFFE"));
-        proceed_button->SetFont(Label::Body_12);
-        proceed_button->SetSize(wxSize(wxWindowBase::FromDIP(130, this), wxWindowBase::FromDIP(28, this)));
-        proceed_button->SetMinSize(wxSize(wxWindowBase::FromDIP(130, this), wxWindowBase::FromDIP(28, this)));
-        proceed_button->SetCornerRadius(wxWindowBase::FromDIP(12, this));
-        proceed_button->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e) {
-            m_user_choice = 1;
-            // Get the selected filament's material ID
-            int selection = m_filament_combo->GetSelection();
-            int supported_index = 0;
-            for (const auto& info : m_filaments) {
-                if (info.is_supported) {
-                    if (supported_index == selection) {
-                        m_selected_material_id = info.material_id;
-                        break;
-                    }
-                    supported_index++;
-                }
-            }
-            EndModal(wxID_OK);
-        });
-        option1_button_sizer->Add(proceed_button, 0);
-
-        option1_sizer->Add(option1_button_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option1_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
-
-        option1_box->SetSizer(option1_sizer);
-        main_sizer->Add(option1_box, 0, wxLEFT | wxRIGHT | wxBOTTOM, wxWindowBase::FromDIP(15, this));
-
-        // Option 2: Go back (recommended)
-        // Use colors that work in both light and dark mode
-        wxColour option2_bg = is_dark_mode ? wxColour(30, 60, 40) : wxColour("#E8F5E9");
-        wxColour option2_border = is_dark_mode ? wxColour(76, 175, 80) : wxColour("#4CAF50");
-        wxColour recommended_color = is_dark_mode ? wxColour(129, 199, 132) : wxColour("#2E7D32");
-
-        StaticBox* option2_box = new StaticBox(this, wxID_ANY, wxDefaultPosition,
-                                               wxSize(wxWindowBase::FromDIP(470, this), -1));
-        option2_box->SetBackgroundColor(StateColor(std::make_pair(option2_bg, (int)StateColor::Normal)));
-        option2_box->SetBackgroundColour(option2_bg);
-        option2_box->SetBorderColor(StateColor(std::make_pair(option2_border, (int)StateColor::Normal)));
-        option2_box->SetBorderWidth(2);
-        option2_box->SetCornerRadius(wxWindowBase::FromDIP(6, this));
-
-        wxBoxSizer* option2_sizer = new wxBoxSizer(wxVERTICAL);
-        option2_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
-
-        wxBoxSizer* option2_header = new wxBoxSizer(wxHORIZONTAL);
-        Label* option2_title = new Label(option2_box, Label::Head_14, _L("Option 2: Go back and change filament selection"));
-        wxColour option2_text_color = is_dark_mode ? wxColour(240, 240, 240) : text_color;
-        option2_title->SetForegroundColour(option2_text_color);
-        option2_header->Add(option2_title, 0, wxALIGN_CENTER_VERTICAL);
-        option2_header->AddSpacer(wxWindowBase::FromDIP(10, this));
-
-        Label* recommended_badge = new Label(option2_box, Label::Body_12, _L("✓ Recommended"));
-        recommended_badge->SetForegroundColour(recommended_color);
-        option2_header->Add(recommended_badge, 0, wxALIGN_CENTER_VERTICAL);
-
-        option2_sizer->Add(option2_header, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option2_sizer->AddSpacer(wxWindowBase::FromDIP(8, this));
-
-        Label* option2_desc = new Label(option2_box, Label::Body_13,
-            _L("Change your filament selection to use the same type for all colours, then try again."), LB_AUTO_WRAP);
-        option2_desc->SetForegroundColour(option2_text_color);
-        option2_desc->Wrap(wxWindowBase::FromDIP(440, this));
-        option2_sizer->Add(option2_desc, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-
-        wxHyperlinkCtrl* supported_materials_link = new wxHyperlinkCtrl(option2_box, wxID_ANY,
-            _L("See supported materials"), "https://wiki.helioadditive.com/en/supportedprinters",
-            wxDefaultPosition, wxDefaultSize, wxHL_DEFAULT_STYLE);
-        option2_sizer->Add(supported_materials_link, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option2_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
-
-        // Go back button (recommended) - right aligned
-        wxBoxSizer* option2_button_sizer = new wxBoxSizer(wxHORIZONTAL);
-        option2_button_sizer->AddStretchSpacer();
-
-        StateColor btn_bg_green2(std::pair<wxColour, int>(wxColour(27, 136, 68), StateColor::Pressed),
-                                 std::pair<wxColour, int>(wxColour(61, 203, 115), StateColor::Hovered),
-                                 std::pair<wxColour, int>(AMS_CONTROL_BRAND_COLOUR, StateColor::Normal));
-
-        Button* goback_button = new Button(option2_box, _L("Go Back"));
-        goback_button->SetBackgroundColor(btn_bg_green2);
-        goback_button->SetBorderColor(*wxWHITE);
-        goback_button->SetTextColor(wxColour("#FFFFFE"));
-        goback_button->SetFont(Label::Body_12);
-        goback_button->SetSize(wxSize(wxWindowBase::FromDIP(100, this), wxWindowBase::FromDIP(28, this)));
-        goback_button->SetMinSize(wxSize(wxWindowBase::FromDIP(100, this), wxWindowBase::FromDIP(28, this)));
-        goback_button->SetCornerRadius(wxWindowBase::FromDIP(12, this));
-        goback_button->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e) {
-            m_user_choice = 2;
-            EndModal(wxID_CANCEL);
-        });
-        option2_button_sizer->Add(goback_button, 0);
-
-        option2_sizer->Add(option2_button_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(20, this));
-        option2_sizer->AddSpacer(wxWindowBase::FromDIP(18, this));
-
-        option2_box->SetSizer(option2_sizer);
-        main_sizer->Add(option2_box, 0, wxLEFT | wxRIGHT | wxBOTTOM, wxWindowBase::FromDIP(15, this));
-        wxColour option3_bg = is_dark_mode ? wxColour(30, 45, 70) : wxColour("#E3F2FD");
-        wxColour option3_border = is_dark_mode ? wxColour(100, 181, 246) : wxColour("#2196F3");
-        wxColour option3_text_color = is_dark_mode ? wxColour(240, 240, 240) : text_color;
-        // Option 3: Enable multi-material optimization
-        StaticBox* option3_box = new StaticBox(this, wxID_ANY, wxDefaultPosition,
-                                               wxSize(wxWindowBase::FromDIP(470, this), -1));
-        option3_box->SetBackgroundColor(StateColor(std::make_pair(option3_bg, (int)StateColor::Normal)));
-        option3_box->SetBackgroundColour(option3_bg);
-        option3_box->SetBorderColor(StateColor(std::make_pair(option3_border, (int)StateColor::Normal)));
-        option3_box->SetBorderWidth(1);
-        option3_box->SetCornerRadius(wxWindowBase::FromDIP(6, this));
-
-        wxBoxSizer* option3_sizer = new wxBoxSizer(wxVERTICAL);
-        option3_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
-        Label* option3_title = new Label(option3_box, Label::Head_14, _L("Option 3: Enable multi-material optimization"));
-        option3_title->SetForegroundColour(option3_text_color);
-        option3_sizer->Add(option3_title, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option3_sizer->AddSpacer(wxWindowBase::FromDIP(8, this));
-        Label* option3_desc = new Label(option3_box, Label::Body_13,
-            _L("Click third-party icon → Enable Helio Additive → Check \"Experimental: Enable multi-material support\""), LB_AUTO_WRAP);
-        option3_desc->SetForegroundColour(option3_text_color);
-        option3_desc->Wrap(wxWindowBase::FromDIP(440, this));
-        option3_sizer->Add(option3_desc, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
-        option3_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
-        option3_box->SetSizer(option3_sizer);
-        main_sizer->Add(option3_box, 0, wxLEFT | wxRIGHT | wxBOTTOM, wxWindowBase::FromDIP(15, this));
-
-        SetSizerAndFit(main_sizer);
-        {
-            wxWindow* parent = GetParent();
-            if (parent) {
-                wxPoint parentPos = parent->GetScreenPosition();
-                wxSize parentSize = parent->GetSize();
-                wxSize dlgSize = GetSize();
-                int x = parentPos.x + (parentSize.GetWidth() - dlgSize.GetWidth()) / 2;
-                int y = parentPos.y + (parentSize.GetHeight() - dlgSize.GetHeight()) / 3;
-                SetPosition(wxPoint(x, y));
-            }
-        }
-        wxGetApp().UpdateDlgDarkUI(this);
-    }
-
-    void on_dpi_changed(const wxRect& suggested_rect) override {}
-
-    int get_user_choice() const { return m_user_choice; }
-    std::string get_selected_material_id() const { return m_selected_material_id; }
-
-private:
-    std::vector<FilamentSupportInfo> m_filaments;
-    ComboBox* m_filament_combo;
-    std::string m_selected_material_id;
-    int m_user_choice;
-};
 
 // Dialog for handling unsupported filaments in multicolour simulation with similar type selection
 class HelioUnsupportedFilamentsDialog : public DPIDialog {
@@ -18853,7 +18614,7 @@ public:
         option2_sizer->Add(option2_desc, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
 
         wxHyperlinkCtrl* supported_materials_link = new wxHyperlinkCtrl(option2_box, wxID_ANY,
-            _L("See supported materials"), "https://wiki.helioadditive.com/en/supportedprinters",
+            _L("See supported materials"), HelioQuery::wiki_url("supportedprinters"),
             wxDefaultPosition, wxDefaultSize, wxHL_DEFAULT_STYLE);
         option2_sizer->Add(supported_materials_link, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
         option2_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
@@ -19094,443 +18855,12 @@ static bool refresh_helio_supported_data(wxWindow* parent)
     return false;
 }
 
-// ===========================================================================
-// V2 PATH: Single material_id, uses HelioMixedFilamentDialog for mixed types
-// Used when helio_multimaterial_enabled feature flag is OFF
-// ===========================================================================
+// Returned by update_helio_background_process_once() when the supported-data catalog was
+// refreshed mid-run, so the caller re-runs matching against the new catalog.
 static constexpr int HELIO_SUPPORT_DATA_REFRESHED = -2;
-
-int Plater::priv::update_helio_background_process_v2(std::string& printer_id, std::string& material_id)
-{
-    for (;;) {
-        const int result = update_helio_background_process_v2_once(printer_id, material_id);
-        if (result != HELIO_SUPPORT_DATA_REFRESHED) {
-            return result;
-        }
-        printer_id.clear();
-        material_id.clear();
-    }
-}
-
-int Plater::priv::update_helio_background_process_v2_once(std::string& printer_id, std::string& material_id)
-{
-    helio_using_reference_material = false; // Reset at start (Issue D fix)
-
-    notification_manager->close_notification_of_type(NotificationType::HelioSlicingError);
-    PresetBundle *           preset_bundle     = wxGetApp().preset_bundle;
-    std::string              preset_name       = preset_bundle->printers.get_edited_preset().get_printer_name(preset_bundle);
-    std::vector<std::string> preset_name_array = wxGetApp().split_str(preset_name, "Bambu Lab ");
-    std::string              preset_pure_name  = preset_name_array.size() >= 2 ? preset_name_array[1] : "";
-
-    /*running helio task*/
-     if (helio_background_process.is_running()) {
-         GUI::MessageDialog msgdialog(nullptr, _L("A Helio simulation or optimization task is in progress."), "", wxICON_NONE | wxOK);
-         msgdialog.ShowModal();
-         return -1;
-     }
-
-    const auto support_data = HelioQuery::supported_data_view();
-    const auto& supported_printers = support_data.printers;
-    const auto& supported_materials = support_data.materials;
-    if (support_data.availability != SupportDataAvailability::Usable ||
-        !supported_printers || !supported_materials) {
-        BOOST_LOG_TRIVIAL(error) << "Helio support-data snapshot is unavailable";
-        return -1;
-    }
-
-    BOOST_LOG_TRIVIAL(info) << "preset_name = '" << preset_name << "', preset_pure_name = '" << preset_pure_name << "'";
-    BOOST_LOG_TRIVIAL(info) << "supported_printers.size() = " << supported_printers->size();
-
-    std::string printer_target_name = preset_name;
-    boost::trim(printer_target_name);
-
-    if (printer_target_name.empty()) {
-        GUI::MessageDialog msgdialog(nullptr, _L("Invalid printer preset. Unable to slice with Helio."), "", wxICON_WARNING | wxOK);
-        msgdialog.ShowModal();
-        return -1;
-    }
-
-    bool helio_support = false;
-    bool helio_using_reference_printer = false;
-
-    // Step 1: Try word-boundary matching
-    auto [best_match_id, best_match_length] = match_printer_with_boundaries(
-        printer_target_name, *supported_printers);
-
-    if (!best_match_id.empty()) {
-        helio_support = true;
-        printer_id = best_match_id;
-        BOOST_LOG_TRIVIAL(info) << "Found word-boundary match! printer_id = " << printer_id;
-    }
-
-    // Step 2: Token-based matching
-    if (!helio_support) {
-        auto [token_printer_id, token_native_name] = match_printer_tokens(
-            printer_target_name, *supported_printers);
-
-        if (!token_printer_id.empty()) {
-            wxString message = wxString::Format(
-                _L("Helio found a potential printer match using token-based matching:\n\nYour printer: %s\nMatched printer: %s\n\nDo you want to use this match, or would you prefer to rename your printer profile?"),
-                printer_target_name, token_native_name);
-
-            GUI::MessageDialog msgdialog(nullptr, message, _L("Helio Printer Match Confirmation"),
-                                        wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
-            int result = msgdialog.ShowModal();
-
-            if (result == wxID_YES) {
-                printer_id = token_printer_id;
-                helio_support = true;
-            } else {
-                BOOST_LOG_TRIVIAL(info) << "User rejected token-based printer match";
-            }
-        }
-    }
-
-    // Step 3: Reference printer selection dialog
-    if (!helio_support) {
-        std::vector<std::string> keywords = extract_printer_keywords(printer_target_name);
-        std::vector<HelioQuery::SupportedData> similar_printers = find_similar_printers(support_data, printer_target_name, keywords);
-
-        if (!similar_printers.empty()) {
-            wxArrayString printer_choices;
-            std::vector<std::string> printer_ids;
-            for (const auto& printer : similar_printers) {
-                printer_choices.Add(wxString::FromUTF8(printer.native_name));
-                printer_ids.push_back(printer.id);
-            }
-
-            // Reuse the same PrinterSelectionDialog class defined above in the V3 function scope
-            // For V2, show a simple choice dialog
-            wxSingleChoiceDialog dialog(static_cast<wxWindow*>(wxGetApp().mainframe),
-                wxString::Format(_L("Your printer '%s' is not officially supported by Helio.\nSelect a reference printer:"), printer_target_name),
-                _L("Unsupported Printer"), printer_choices);
-
-            if (dialog.ShowModal() == wxID_OK) {
-                int selection = dialog.GetSelection();
-                if (selection >= 0 && selection < (int)printer_ids.size()) {
-                    printer_id = printer_ids[selection];
-                    helio_support = true;
-                    helio_using_reference_printer = true;
-                }
-            }
-
-            if (!helio_support) return -1;
-        } else {
-            GUI::MessageDialog msgdialog(nullptr, _L("The current printer preset cannot be sliced using Helio."), "", wxICON_WARNING | wxOK);
-            msgdialog.ShowModal();
-            return -1;
-        }
-    }
-
-    /*check total number of materials*/
-    auto extruders = q->get_partplate_list().get_curr_plate()->get_extruders();
-    if (extruders.size() <= 0) {
-        return -1;
-    }
-
-    auto preset_filaments = q->get_current_filaments_preset_names();
-    if (extruders.front() > preset_filaments.size()) {
-        return -1;
-    }
-
-    // ===========================================================================
-    // V2 MULTI-FILAMENT COMPATIBILITY DETECTION
-    // ===========================================================================
-    std::vector<FilamentSupportInfo> all_filament_infos;
-    std::set<std::string> unique_supported_material_ids;
-    int supported_count = 0;
-
-    for (size_t i = 0; i < extruders.size(); ++i) {
-        int extruder_idx = extruders[i] - 1;
-        if (extruder_idx >= 0 && extruder_idx < (int)preset_filaments.size()) {
-            FilamentSupportInfo info = check_filament_helio_support(support_data, preset_filaments[extruder_idx], extruder_idx);
-            all_filament_infos.push_back(info);
-
-            if (info.is_supported) {
-                supported_count++;
-                if (!info.material_id.empty()) {
-                    unique_supported_material_ids.insert(info.material_id);
-                }
-            }
-        }
-    }
-
-    bool material_already_selected = false;
-
-    // Multi-material check: show HelioMixedFilamentDialog when multiple different supported materials
-    if (extruders.size() > 1 && unique_supported_material_ids.size() > 1) {
-        std::set<std::string> unique_display_types;
-        for (const auto& info : all_filament_infos) {
-            if (info.is_supported && !info.filament_type.empty()) {
-                unique_display_types.insert(info.filament_type);
-            }
-        }
-
-        HelioMixedFilamentDialog mixed_dialog(static_cast<wxWindow*>(wxGetApp().mainframe),
-                                              all_filament_infos, unique_display_types);
-        mixed_dialog.ShowModal();
-
-        int choice = mixed_dialog.get_user_choice();
-        if (choice == 1) {
-            material_id = mixed_dialog.get_selected_material_id();
-            helio_using_reference_material = true;
-            material_already_selected = true;
-        } else {
-            return -1;
-        }
-    }
-
-    // Case 2b: Some supported (same type), some unsupported
-    int unsupported_count = (int)all_filament_infos.size() - supported_count;
-    if (!material_already_selected && extruders.size() > 1 &&
-        supported_count > 0 && unsupported_count > 0 && unique_supported_material_ids.size() <= 1) {
-
-        std::vector<FilamentSupportInfo> unsupported_filaments;
-        for (const auto& info : all_filament_infos) {
-            if (!info.is_supported) {
-                unsupported_filaments.push_back(info);
-            }
-        }
-
-        std::string first_unsupported_name = unsupported_filaments[0].preset_name;
-        size_t atPos = first_unsupported_name.find('@');
-        std::string target_name = (atPos != std::string::npos) ? first_unsupported_name.substr(0, atPos) : first_unsupported_name;
-        boost::trim(target_name);
-
-        std::vector<std::string> keywords = extract_material_keywords(target_name);
-        std::vector<HelioQuery::SupportedData> similar_materials = find_similar_materials(support_data, target_name, keywords);
-
-        std::string default_material_id;
-        for (const auto& info : all_filament_infos) {
-            if (info.is_supported && !info.material_id.empty()) {
-                default_material_id = info.material_id;
-                break;
-            }
-        }
-
-        if (!similar_materials.empty()) {
-            HelioUnsupportedFilamentsDialog unsupported_dialog(
-                static_cast<wxWindow*>(wxGetApp().mainframe),
-                unsupported_filaments, similar_materials, default_material_id);
-            unsupported_dialog.ShowModal();
-
-            int choice = unsupported_dialog.get_user_choice();
-            if (choice == 1) {
-                material_id = unsupported_dialog.get_selected_material_id();
-                helio_using_reference_material = true;
-                material_already_selected = true;
-            } else if (choice == 3 && refresh_helio_supported_data(
-                           static_cast<wxWindow*>(wxGetApp().mainframe))) {
-                return HELIO_SUPPORT_DATA_REFRESHED;
-            } else {
-                return -1;
-            }
-        } else {
-            if (!default_material_id.empty()) {
-                material_id = default_material_id;
-                helio_using_reference_material = true;
-                material_already_selected = true;
-            }
-        }
-    }
-
-    // Single-filament matching (V2 path)
-    if (!material_already_selected) {
-        std::string used_filament = preset_filaments[extruders.front() - 1];
-        bool is_supported_by_helio = false;
-
-        size_t best_mat_match_length = 0;
-        std::string best_mat_id;
-
-        for (const HelioQuery::SupportedData& pdata : *supported_materials) {
-            if (!pdata.native_name.empty()) {
-                std::string native_name = pdata.native_name;
-                size_t atPos = used_filament.find('@');
-                std::string target_name = (atPos != std::string::npos) ? used_filament.substr(0, atPos) : used_filament;
-                boost::trim(target_name);
-                boost::algorithm::to_lower(native_name);
-                boost::algorithm::to_lower(target_name);
-
-                bool is_match = false;
-                if (target_name == native_name) {
-                    is_match = true;
-                } else if (target_name.length() > native_name.length()) {
-                    size_t pos = target_name.find(native_name);
-                    if (pos != std::string::npos) {
-                        is_match = true;
-                    }
-                }
-
-                if (is_match && native_name.length() > best_mat_match_length) {
-                    best_mat_match_length = native_name.length();
-                    best_mat_id = pdata.id;
-                    is_supported_by_helio = true;
-                }
-            }
-        }
-
-        // Token-based matching as last resort
-        if (!is_supported_by_helio) {
-            size_t atPos = used_filament.find('@');
-            std::string target_name = (atPos != std::string::npos) ? used_filament.substr(0, atPos) : used_filament;
-            boost::trim(target_name);
-
-            std::vector<std::string> target_tokens;
-            boost::split(target_tokens, target_name, boost::is_any_of(" "), boost::token_compress_on);
-            for (auto& token : target_tokens) {
-                boost::algorithm::to_lower(token);
-            }
-
-            size_t best_token_match_length = 0;
-            std::string best_token_material_id;
-            std::string best_token_native_name;
-
-            for (const HelioQuery::SupportedData& pdata : *supported_materials) {
-                if (!pdata.native_name.empty()) {
-                    std::string native_name = pdata.native_name;
-                    boost::algorithm::to_lower(native_name);
-
-                    std::vector<std::string> native_tokens;
-                    boost::split(native_tokens, native_name, boost::is_any_of(" "), boost::token_compress_on);
-
-                    bool all_tokens_match = true;
-                    size_t target_idx = 0;
-                    for (const std::string& native_token : native_tokens) {
-                        bool found = false;
-                        for (size_t j = target_idx; j < target_tokens.size(); ++j) {
-                            if (target_tokens[j] == native_token || target_tokens[j].find(native_token) != std::string::npos) {
-                                found = true;
-                                target_idx = j + 1;
-                                break;
-                            }
-                        }
-                        if (!found) { all_tokens_match = false; break; }
-                    }
-
-                    if (all_tokens_match && native_name.length() > best_token_match_length) {
-                        best_token_match_length = native_name.length();
-                        best_token_material_id = pdata.id;
-                        best_token_native_name = pdata.native_name;
-                    }
-                }
-            }
-
-            if (best_token_match_length > 0) {
-                wxString message = wxString::Format(
-                    _L("Helio found a potential material match using token-based matching:\n\nYour material: %s\nMatched material: %s\n\nDo you want to use this match, or would you prefer to rename your material profile?"),
-                    used_filament, best_token_native_name);
-
-                GUI::MessageDialog msgdialog(nullptr, message, _L("Helio Material Match Confirmation"),
-                                            wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
-                if (msgdialog.ShowModal() == wxID_YES) {
-                    material_id = best_token_material_id;
-                    is_supported_by_helio = true;
-                    helio_using_reference_material = true;
-                } else {
-                    GUI::MessageDialog errordialog(nullptr,
-                        wxString::Format(_L("Helio does not support materials %s.\n\nPlease choose an officially supported material. "), used_filament),
-                        "", wxICON_WARNING | wxOK,
-                        wxString(),
-                        _L("View supported materials"),
-                        [](const wxString &) { wxLaunchDefaultBrowser("https://wiki.helioadditive.com/en/supportedprinters"); });
-                    errordialog.ShowModal();
-                    return -1;
-                }
-            } else {
-                // No match — try similar materials
-                size_t atPos2 = used_filament.find('@');
-                std::string target_name2 = (atPos2 != std::string::npos) ? used_filament.substr(0, atPos2) : used_filament;
-                boost::trim(target_name2);
-
-                std::vector<std::string> keywords = extract_material_keywords(target_name2);
-                std::vector<HelioQuery::SupportedData> similar_materials = find_similar_materials(support_data, target_name2, keywords);
-
-                if (!similar_materials.empty()) {
-                    wxArrayString material_choices;
-                    std::vector<std::string> material_ids_list;
-                    for (const auto& mat : similar_materials) {
-                        material_choices.Add(wxString::FromUTF8(mat.native_name));
-                        material_ids_list.push_back(mat.id);
-                    }
-
-                    // Collect unsupported filament info for dialog
-                    std::vector<FilamentSupportInfo> unsupported_for_dialog;
-                    unsupported_for_dialog.push_back(all_filament_infos.empty() ?
-                        check_filament_helio_support(support_data, used_filament, extruders.front() - 1) :
-                        all_filament_infos[0]);
-
-                    std::string default_mat_id;
-                    for (const auto& info : all_filament_infos) {
-                        if (!info.material_id.empty()) { default_mat_id = info.material_id; break; }
-                    }
-
-                    HelioUnsupportedFilamentsDialog unsupported_dialog(
-                        static_cast<wxWindow*>(wxGetApp().mainframe),
-                        unsupported_for_dialog, similar_materials, default_mat_id);
-                    unsupported_dialog.ShowModal();
-
-                    int choice = unsupported_dialog.get_user_choice();
-                    if (choice == 1) {
-                        material_id = unsupported_dialog.get_selected_material_id();
-                        is_supported_by_helio = true;
-                        helio_using_reference_material = true;
-                    } else if (choice == 3 && refresh_helio_supported_data(
-                                   static_cast<wxWindow*>(wxGetApp().mainframe))) {
-                        return HELIO_SUPPORT_DATA_REFRESHED;
-                    } else {
-                        GUI::MessageDialog errordialog(nullptr,
-                            wxString::Format(_L("Helio does not support materials %s.\n\nPlease choose an officially supported material. "), used_filament),
-                            "", wxICON_WARNING | wxOK,
-                            wxString(),
-                            _L("View supported materials"),
-                            [](const wxString &) { wxLaunchDefaultBrowser("https://wiki.helioadditive.com/en/supportedprinters"); });
-                        errordialog.ShowModal();
-                        return -1;
-                    }
-                } else {
-                    GUI::MessageDialog msgdialog(nullptr, wxString::Format(_L("Helio does not support materials %s"), used_filament), "", wxICON_WARNING | wxOK);
-                    msgdialog.ShowModal();
-                    return -1;
-                }
-            }
-        } else {
-            material_id = best_mat_id;
-            helio_using_reference_material = false;
-        }
-    }
-
-    /*infill combination warning*/
-    auto cfg = q->get_partplate_list().get_curr_plate()->config();
-    bool infill_combination_enabled = false;
-    if (cfg->has("infill_combination")) {
-        infill_combination_enabled = cfg->option<ConfigOptionBool>("infill_combination")->value;
-    } else {
-        const DynamicPrintConfig& print_config = preset_bundle->prints.get_edited_preset().config;
-        if (print_config.has("infill_combination")) {
-            infill_combination_enabled = print_config.option<ConfigOptionBool>("infill_combination")->value;
-        }
-    }
-
-    if (infill_combination_enabled) {
-        GUI::MessageDialog msgdialog(nullptr,
-            _L("Warning: Infill combination is currently unsupported by Helio.\n\n"
-               "Proceeding with this setting enabled may return erroneous results.\n\n"
-               "Do you want to continue anyway?"),
-            _L("Helio Warning"),
-            wxICON_WARNING | wxYES_NO);
-
-        if (msgdialog.ShowModal() != wxID_YES) {
-            return -1;
-        }
-    }
-
-    notification_manager->close_notification_of_type(NotificationType::HelioSlicingError);
-    return 0;
-}
 
 // ===========================================================================
 // V3 PATH: Per-slot materials[], nozzle mapping, createGcodeV3
-// Used when helio_multimaterial_enabled feature flag is ON
 // ===========================================================================
 int Plater::priv::update_helio_background_process(std::string& printer_id,
                                                    std::vector<HelioQuery::MaterialInput>& materials,
@@ -19554,6 +18884,7 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
                                                         bool& is_multi_color, bool& is_multi_material)
 {
     helio_using_reference_material = false; // Reset at start (Issue D fix)
+    helio_using_reference_printer = false;
     notification_manager->close_notification_of_type(NotificationType::HelioSlicingError);
     PresetBundle *           preset_bundle     = wxGetApp().preset_bundle;
     std::string              preset_name       = preset_bundle->printers.get_edited_preset().get_printer_name(preset_bundle);
@@ -19581,8 +18912,11 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
     BOOST_LOG_TRIVIAL(info) << "supported_printers.size() = " << supported_printers->size();
 
     // For printer matching, use the full preset_name to handle modified names like "myBambu Lab H2Dsmells"
+    const std::string printer_preset_name = preset_bundle->printers.get_edited_preset().name;
     std::string printer_target_name = preset_name;
     boost::trim(printer_target_name);
+    if (printer_target_name.empty())
+        printer_target_name = strip_nozzle_from_preset_name(printer_preset_name);
 
     if (printer_target_name.empty()) {
         GUI::MessageDialog msgdialog(nullptr, _L("Invalid printer preset. Unable to slice with Helio."), "", wxICON_WARNING | wxOK);
@@ -19591,7 +18925,6 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
     }
 
     bool helio_support = false;
-    bool helio_using_reference_printer = false;
 
     // Step 1: Try word-boundary matching (similar to material matching logic)
     // This finds the best (longest) match to prefer specific printers over generic ones
@@ -19603,6 +18936,17 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
         helio_support = true;
         printer_id = best_match_id;
         BOOST_LOG_TRIVIAL(info) << "Found word-boundary match! printer_id = " << printer_id;
+    }
+
+    // Step 1b: word-boundary match on the preset name, for presets whose printer_model
+    // was inherited from a different printer
+    if (!helio_support) {
+        std::string name_match_id = match_printer_by_preset_name_fallback(printer_preset_name, printer_target_name, *supported_printers);
+        if (!name_match_id.empty()) {
+            helio_support = true;
+            printer_id = name_match_id;
+            BOOST_LOG_TRIVIAL(info) << "Found preset-name match! printer_id = " << printer_id;
+        }
     }
 
     // Step 2: If no match, try token-based matching for modified preset names
@@ -19809,7 +19153,7 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
                     option2_sizer->Add(option2_desc, 0, wxEXPAND | wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
 
                     wxHyperlinkCtrl* supported_printers_link = new wxHyperlinkCtrl(option2_box, wxID_ANY,
-                        _L("See supported printers"), "https://wiki.helioadditive.com/en/supportedprinters",
+                        _L("See supported printers"), HelioQuery::wiki_url("supportedprinters"),
                         wxDefaultPosition, wxDefaultSize, wxHL_DEFAULT_STYLE);
                     option2_sizer->Add(supported_printers_link, 0, wxLEFT | wxRIGHT, wxWindowBase::FromDIP(16, this));
                     option2_sizer->AddSpacer(wxWindowBase::FromDIP(12, this));
@@ -19932,8 +19276,38 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
     // ===========================================================================
     // V3 MULTI-MATERIAL: Build per-slot materials vector with nozzle mapping
     // ===========================================================================
+    // materials[].nozzleIndex is the zero-based nozzle the filament prints from, and
+    // createGcodeV3 rejects any value >= the printer's nozzle count (error 5619), with no
+    // lower-bound check. So:
+    //  - a single-nozzle printer always sends 0, even with an AMS. filament_nozzle_map's
+    //    config default is {1}, which Helio would reject on these printers;
+    //  - a multi-nozzle printer forwards the current slice's nozzle for each filament,
+    //    unchanged: H2D 0 = left / 1 = right, H2C the nozzle-group ID (0-6), not collapsed
+    //    to 1. It is read from the print's nozzle group result first, which every slice
+    //    publishes, with the plate's stored map only as the fallback;
+    //  - an entry that is missing or out of range means the routing is not resolved, and
+    //    guessing 0 would send the filament to the wrong nozzle, so stop instead.
     auto plate = q->get_partplate_list().get_curr_plate();
-    std::vector<int> nozzle_maps = plate->get_filament_nozzle_maps();
+    int printer_nozzle_count = 0;
+    {
+        const DynamicPrintConfig& printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        const auto* max_nozzle_counts = printer_config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
+        const int extruder_count = std::max(1, wxGetApp().preset_bundle->get_printer_extruder_count());
+        for (int e = 0; e < extruder_count; ++e) {
+            int count = 1;
+            if (max_nozzle_counts && e < (int)max_nozzle_counts->values.size()) {
+                const int v = max_nozzle_counts->values[e];
+                if (v > 1 && v != ConfigOptionIntsNullable::nil_value())
+                    count = v;
+            }
+            printer_nozzle_count += count;
+        }
+    }
+    std::vector<int> nozzle_maps;
+    if (auto group_result = q->get_partplate_list().get_current_fff_print().get_layered_nozzle_group_result())
+        nozzle_maps = group_result->get_nozzle_map();
+    if (nozzle_maps.empty())
+        nozzle_maps = plate->get_filament_nozzle_maps();
 
     // Build materials vector — one entry per used extruder
     for (size_t i = 0; i < extruders.size(); ++i) {
@@ -19943,8 +19317,22 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
 
         HelioQuery::MaterialInput mat;
         mat.slotIndex = extruder_0based;  // 0-based, matches gcode M1020 S commands
-        mat.nozzleIndex = (!nozzle_maps.empty() && extruder_0based < (int)nozzle_maps.size())
-                          ? nozzle_maps[extruder_0based] : 0;
+        if (printer_nozzle_count <= 1) {
+            mat.nozzleIndex = 0;
+        } else {
+            const bool resolved = extruder_0based >= 0 && extruder_0based < (int)nozzle_maps.size() &&
+                                  nozzle_maps[extruder_0based] >= 0 && nozzle_maps[extruder_0based] < printer_nozzle_count;
+            if (!resolved) {
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": no resolved nozzle for filament slot " << extruder_0based
+                                         << " (nozzle map size " << nozzle_maps.size() << ", printer nozzles " << printer_nozzle_count << ")";
+                GUI::MessageDialog msgdialog(nullptr,
+                    _L("Helio could not determine which nozzle each filament uses. Slice the plate again, then try Helio."),
+                    "", wxICON_WARNING | wxOK);
+                msgdialog.ShowModal();
+                return -1;
+            }
+            mat.nozzleIndex = nozzle_maps[extruder_0based];
+        }
         mat.materialId = info.is_supported ? info.material_id : "";
         materials.push_back(mat);
     }
@@ -19969,9 +19357,7 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
 
         // This slot's filament is unsupported — try token-based matching, then dialog
         std::string used_filament = preset_filaments[extruders[i] - 1];
-        size_t atPos = used_filament.find('@');
-        std::string target_name = (atPos != std::string::npos) ? used_filament.substr(0, atPos) : used_filament;
-        boost::trim(target_name);
+        std::string target_name = helio_material_name_for_matching(used_filament);
 
         // Token-based matching
         std::vector<std::string> target_tokens;
@@ -19986,7 +19372,8 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
 
         for (const HelioQuery::SupportedData& pdata : *supported_materials) {
             if (pdata.native_name.empty()) continue;
-            std::string native_name = pdata.native_name;
+            std::string native_name = helio_material_name_for_matching(pdata.native_name);
+            if (native_name.empty()) continue;
             boost::algorithm::to_lower(native_name);
 
             std::vector<std::string> native_tokens;
@@ -20136,90 +19523,45 @@ int Plater::priv::update_helio_background_process_once(std::string& printer_id,
 
 void Plater::priv::on_helio_processing_complete(HelioCompletionEvent &a)
 {
-    if (!helio_background_process.is_action_current(a.generation)) {
+    if (!helio_background_process.is_action_for_current_slice(a.generation))
+        return;
+    PartPlate* plate = partplate_list.get_curr_plate();
+    if (!a.is_successful) {
+        if (plate) plate->restore_staged_helio_result();
+        notification_manager->push_helio_error_notification(a.error_message);
         return;
     }
-    if (a.is_successful) {
-        this->reset_gcode_toolpaths();
-
-        /*Keep the original gcode*/
-        //int deleted = boost::nowide::remove(a.tmp_path.c_str());
-        try{
-            fs::path original_path = a.tmp_path;
-            std::string original_path_name = original_path.parent_path().string() + "/original_" + original_path.filename().string();
-            int renamed = boost::nowide::rename(a.tmp_path.c_str(), original_path_name.c_str());
-
-            if (renamed != 0) {
-                BOOST_LOG_TRIVIAL(error) << "Helio Failed to rename file";
-            }
-        }
-        catch (...){
-            BOOST_LOG_TRIVIAL(error) << "Helio Failed to rename file";
-        }
-
-
-        std::string copied;
-        copy_file(a.path, a.tmp_path, copied);
-
-        /*time improvement */
-        float      time_origin_value;
-        float      time_optimized_value;
-        auto       aprint_stats = wxGetApp().plater()->get_partplate_list().get_current_fff_print().print_statistics();
-        PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
-        if (plate) {
-            if (plate->get_slice_result()) {
-                time_origin_value = plate->get_slice_result()->print_statistics.modes[0].time;
-                //time_origin = wxString::Format("%s", short_time(get_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time)));
-            }
-        }
-
-        BOOST_LOG_TRIVIAL(debug) << boost::format("Failed to delete file %1%") % copied;
-
-        helio_background_process.m_gcode_result->filename = a.tmp_path;
-
-        GCodeProcessorResult *res1 = partplate_list.get_curr_plate()->get_gcode_result();
-        *res1 = *helio_background_process.m_gcode_result;
-        GCodeProcessorResult *res2 = background_process.get_current_gcode_result();
-        *res2 = *helio_background_process.m_gcode_result;
-
-        this->update();
-
-        /*show rating*/
-        if (a.action == 1) {
-
-            auto       aprint_stats1 = wxGetApp().plater()->get_partplate_list().get_current_fff_print().print_statistics();
-            wxString   time1;
-            PartPlate* plate1 = wxGetApp().plater()->get_partplate_list().get_curr_plate();
-            if (plate1) {
-                if (plate->get_slice_result()) {
-                    time_optimized_value = plate->get_slice_result()->print_statistics.modes[0].time;
-                    //time_optimized = wxString::Format("%s", short_time(get_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time)));
-                }
-            }
-
-            // Store optimization result to current plate for "View Summary" feature
-            if (plate) {
-                HelioPlateResult helio_result;
-                helio_result.action = 1;  // Optimization
-                helio_result.original_print_time_seconds = time_origin_value;
-                helio_result.optimized_print_time_seconds = time_optimized_value;
-                helio_result.quality_mean_improvement = a.quality_mean_improvement;
-                helio_result.quality_std_improvement = a.quality_std_improvement;
-                helio_result.is_valid = true;
-                plate->set_helio_result(helio_result);
-            }
-
-            HelioRatingDialog dlg(nullptr, time_origin_value, time_optimized_value, a.quality_mean_improvement, a.quality_std_improvement);
-            dlg.ShowModal();
-        }
-    } else {
-        notification_manager->push_helio_error_notification(a.error_message);
+    if (!plate || background_process.get_current_plate() != plate || !helio_background_process.m_gcode_result)
+        return;
+    const float original_time = plate->get_slice_result()->print_statistics.modes[0].time;
+    this->reset_gcode_toolpaths();
+    // Offsets belong to the annotated preview; leave the original slice untouched.
+    helio_background_process.m_gcode_result->filename = a.path;
+    *plate->get_gcode_result() = *helio_background_process.m_gcode_result;
+    *background_process.get_current_gcode_result() = *helio_background_process.m_gcode_result;
+    const auto* staged = plate->get_helio_result();
+    HelioPlateResult result = a.action == 0 && staged ? *staged : HelioPlateResult();
+    result.action = a.action;
+    result.printable_gcode_path = a.printable_path;
+    result.is_valid = true;
+    if (a.action == 1) {
+        result.original_print_time_seconds = original_time;
+        result.optimized_print_time_seconds = plate->get_slice_result()->print_statistics.modes[0].time;
+        result.quality_mean_improvement = a.quality_mean_improvement;
+        result.quality_std_improvement = a.quality_std_improvement;
+    }
+    plate->set_helio_result(result);
+    this->update();
+    if (a.action == 1 && !skip_helio_results_for_open_modal()) {
+        HelioRatingDialog dlg(nullptr, original_time, result.optimized_print_time_seconds,
+                             a.quality_mean_improvement, a.quality_std_improvement);
+        dlg.ShowModal();
     }
 }
 
 void Plater::priv::on_helio_processing_start(HelioActionEvent &a)
 {
-    if (!helio_background_process.is_action_current(a.generation)) {
+    if (!helio_background_process.is_action_for_current_slice(a.generation)) {
         return;
     }
     notification_manager->close_notification_of_type(GUI::NotificationType::SignDetected);
@@ -20231,9 +19573,16 @@ void Plater::priv::on_helio_processing_start(HelioActionEvent &a)
 //BBS: GUI refactor: slice with helio
 void Plater::priv::on_helio_process(const PartPlate* expected_plate)
 {
-    auto helio_launch_allowed = [this, expected_plate]() {
+    if (!expected_plate || partplate_list.get_curr_plate() != expected_plate)
+        return;
+
+    const auto source_slice_epoch = expected_plate->get_slice_invalid_epoch();
+    const auto source_printer = wxGetApp().preset_bundle->printers.get_selected_preset().name;
+    auto helio_launch_allowed = [this, expected_plate, source_slice_epoch, &source_printer]() {
         const PartPlate* current_plate = partplate_list.get_curr_plate();
         return current_plate != nullptr && current_plate == expected_plate &&
+               current_plate->get_slice_invalid_epoch() == source_slice_epoch &&
+               wxGetApp().preset_bundle->printers.get_selected_preset().name == source_printer &&
                current_plate->is_slice_result_valid() && current_plate->can_slice() &&
                !q->only_gcode_mode() && !q->using_exported_file() &&
                !sidebar->has_broken_mixed_filament(current_plate) &&
@@ -20246,28 +19595,17 @@ void Plater::priv::on_helio_process(const PartPlate* expected_plate)
     std::string helio_api_url = Slic3r::HelioQuery::get_helio_api_url();
     std::string helio_api_key = Slic3r::HelioQuery::get_helio_pat();
 
-    // Check feature flag: multi-material V3 enabled?
-    bool multimaterial_enabled = (wxGetApp().app_config->get("helio_multimaterial_enabled") == "true");
-
+    // Multi-material (V3, createGcodeV3) is the only Helio path. The V2 single-material
+    // path and its "Experimental: Enable multi-material support" checkbox were removed.
     std::string printer_id;
-    std::string material_id;  // V2 path
-    std::vector<HelioQuery::MaterialInput> materials;  // V3 path
+    std::vector<HelioQuery::MaterialInput> materials;
     bool is_multi_color = false, is_multi_material = false;
 
-    int update_result = -1;
-    if (multimaterial_enabled) {
-        // V3 path: per-slot materials, createGcodeV3
-        update_result = update_helio_background_process(printer_id, materials, is_multi_color, is_multi_material);
-    } else {
-        // V2 path: single material_id, createGcodeV2
-        update_result = update_helio_background_process_v2(printer_id, material_id);
-    }
+    const int update_result = update_helio_background_process(printer_id, materials, is_multi_color, is_multi_material);
 
     if (update_result > -1) {
-        std::string primary_material_id = multimaterial_enabled
-            ? (materials.empty() ? "" : materials[0].materialId)
-            : material_id;
-        HelioInputDialog dlg(nullptr, primary_material_id);
+        const std::string primary_material_id = materials.empty() ? "" : materials[0].materialId;
+        HelioInputDialog dlg(nullptr, primary_material_id, is_multi_material);
 
         // Check if we should pre-select optimization mode (set from simulation results dialog)
         if (g_helio_pre_select_optimization) {
@@ -20285,8 +19623,8 @@ void Plater::priv::on_helio_process(const PartPlate* expected_plate)
             );
         }
 
-        // If user selected a reference material for unsupported filament, force "Slicer default" limits
-        if (helio_using_reference_material) {
+        // If user selected a reference material or reference printer, force "Slicer default" limits
+        if (helio_using_reference_material || helio_using_reference_printer) {
             dlg.set_force_slicer_default(true);
         }
 
@@ -20306,11 +19644,8 @@ void Plater::priv::on_helio_process(const PartPlate* expected_plate)
                 HelioQuery::SimulationInput data = dlg.get_simulation_input(valid);
                 if (!valid) { continue; }
 
-                const bool initialized = multimaterial_enabled
-                    ? helio_background_process.init(helio_api_key, helio_api_url, printer_id, materials, is_multi_color,
-                                                    is_multi_material, g_result, preview, [this]() {})
-                    : helio_background_process.init(helio_api_key, helio_api_url, printer_id, material_id, g_result,
-                                                    preview, [this]() {});
+                const bool initialized = helio_background_process.init(helio_api_key, helio_api_url, printer_id, materials, is_multi_color,
+                                                                       is_multi_material, g_result, partplate_list.get_curr_plate()->get_gcode_filename(), preview, [this]() {});
                 if (!initialized) {
                     MessageDialog dlg(nullptr, _L("Previous Helio action is still stopping; try again shortly"),
                                       _L("Helio Additive"), wxOK | wxICON_WARNING);
@@ -20326,7 +19661,7 @@ void Plater::priv::on_helio_process(const PartPlate* expected_plate)
                     dlg.ShowModal();
                     continue;
                 }
-                BOOST_LOG_TRIVIAL(debug) << "helio simulation process called (V" << (multimaterial_enabled ? "3" : "2") << ")";
+                BOOST_LOG_TRIVIAL(debug) << "helio simulation process called";
 
                 if (wxGetApp().getAgent()) {
                     json j;
@@ -20341,11 +19676,8 @@ void Plater::priv::on_helio_process(const PartPlate* expected_plate)
                 HelioQuery::OptimizationInput data = dlg.get_optimization_input(valid);
                 if (!valid) { continue; }
 
-                const bool initialized = multimaterial_enabled
-                    ? helio_background_process.init(helio_api_key, helio_api_url, printer_id, materials, is_multi_color,
-                                                    is_multi_material, g_result, preview, [this]() {})
-                    : helio_background_process.init(helio_api_key, helio_api_url, printer_id, material_id, g_result,
-                                                    preview, [this]() {});
+                const bool initialized = helio_background_process.init(helio_api_key, helio_api_url, printer_id, materials, is_multi_color,
+                                                                       is_multi_material, g_result, partplate_list.get_curr_plate()->get_gcode_filename(), preview, [this]() {});
                 if (!initialized) {
                     MessageDialog dlg(nullptr, _L("Previous Helio action is still stopping; try again shortly"),
                                       _L("Helio Additive"), wxOK | wxICON_WARNING);
@@ -20361,7 +19693,7 @@ void Plater::priv::on_helio_process(const PartPlate* expected_plate)
                     dlg.ShowModal();
                     continue;
                 }
-                BOOST_LOG_TRIVIAL(debug) << "helio optimization process called (V" << (multimaterial_enabled ? "3" : "2") << ")";
+                BOOST_LOG_TRIVIAL(debug) << "helio optimization process called";
 
                 if (wxGetApp().getAgent()) {
                     json j;
@@ -20379,10 +19711,20 @@ void Plater::priv::on_helio_process(const PartPlate* expected_plate)
 void Plater::priv::on_helio_input_dlg(SimpleEvent &a)
 {
     const PartPlate* current_plate = partplate_list.get_curr_plate();
-    if (current_plate == nullptr || !current_plate->is_slice_result_valid() ||
-        !current_plate->can_slice() || q->only_gcode_mode() || q->using_exported_file() ||
-        sidebar->has_broken_mixed_filament(current_plate) || q->is_background_process_slicing())
+    if (current_plate == nullptr || q->is_background_process_slicing())
         return;
+    const bool no_source_project = q->only_gcode_mode() || q->using_exported_file();
+    if (!no_source_project && (!current_plate->can_slice() || sidebar->has_broken_mixed_filament(current_plate)))
+        return;
+    // Tell the user why Helio does not start instead of returning silently.
+    if (no_source_project || !current_plate->is_slice_result_valid()) {
+        MessageDialog dlg(nullptr,
+            no_source_project ? _L("Open the original model or project and slice it before starting Helio simulation or optimization.")
+                              : _L("Please slice the current plate before starting Helio simulation or optimization."),
+            _L("Execution Blocked"), wxOK | wxICON_WARNING | wxCENTRE);
+        dlg.ShowModal();
+        return;
+    }
 
     std::string helio_api_key = Slic3r::HelioQuery::get_helio_pat();
 
@@ -20463,6 +19805,9 @@ void Plater::priv::on_action_slice_all(SimpleEvent&)
 
         Model::setExtruderParams(config, filament_count);
         Model::setPrintSpeedTable(config, print_config);
+        // Slice-all walks every plate, so it cannot start while Helio holds one.
+        if (!check_helio_plate_switch())
+            return;
         m_slice_all = true;
         m_slice_all_only_has_gcode = true;
         m_cur_slice_plate = 0;
@@ -21289,8 +20634,7 @@ void Plater::priv::init_notification_manager()
             res1 = false;
 
         else {
-            this->helio_background_process.stop_current_helio_action();
-            this->helio_background_process.stop();
+            q->stop_helio_process();
             res1 = true;
             notification_manager->set_slicing_progress_hidden();
         }
@@ -25009,6 +24353,9 @@ int Plater::load_project(wxString const &filename2,
         return wxID_CANCEL;
     }
 
+    if (!p->check_helio_plate_switch())
+        return wxID_CANCEL;
+
     model().calib_pa_pattern.reset(nullptr);
     model().plates_custom_gcodes.clear();
 
@@ -26321,6 +25668,8 @@ void Plater::load_gcode(const wxString& filename)
         )
         return;
 
+    if (!p->check_helio_plate_switch())
+        return;
     m_last_loaded_gcode = filename;
 
     // BSS: create a new project when load_gcode, force close previous one
@@ -29201,18 +28550,21 @@ void Plater::reslice()
     record_slice_preset("slicing");
 }
 
-void Plater::stop_helio_process()
+bool Plater::stop_helio_process()
 {
-    if (p->helio_background_process.is_running()) {
-        p->helio_background_process.clear_helio_file_cache();
-        // Clear helio result for current plate when canceling
-        if (auto* plate = p->partplate_list.get_curr_plate()) {
-            plate->clear_helio_result();
-        }
-        p->helio_background_process.reset();
-        p->helio_background_process.stop_current_helio_action();
-        p->helio_background_process.stop();
-    }
+    auto& helio = p->helio_background_process;
+    const auto state = helio.get_state();
+    const bool running = state == HelioBackgroundProcess::STATE_STARTED || state == HelioBackgroundProcess::STATE_RUNNING;
+    // A finished worker can still have a completion event waiting on the UI thread.
+    if (!running && state != HelioBackgroundProcess::STATE_FINISHED)
+        return false;
+
+    helio.reset(); // Invalidate queued events before any server request.
+    if (helio.is_source_plate())
+        p->partplate_list.get_curr_plate()->restore_staged_helio_result();
+    if (running)
+        helio.stop_current_helio_action();
+    return true;
 }
 
 void Plater::feedback_helio_process(float rating, std::string commend)
@@ -30146,6 +29498,20 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     bool update_scheduled = false;
     bool bed_shape_changed = false;
     //bool print_sequence_changed = false;
+    const auto helio_state = p->helio_background_process.get_state();
+    if (helio_state == HelioBackgroundProcess::STATE_STARTED ||
+        helio_state == HelioBackgroundProcess::STATE_RUNNING ||
+        helio_state == HelioBackgroundProcess::STATE_FINISHED) {
+        const bool printer_changed = p->helio_background_process.has_printer_changed() ||
+            std::any_of(diff_keys.begin(), diff_keys.end(), [](const auto& key) {
+                return key == "printer_model" || key == "printer_variant" ||
+                       key == "printer_technology" || key == "nozzle_diameter";
+            });
+        if (printer_changed) {
+            stop_helio_process();
+            p->partplate_list.invalid_all_slice_result();
+        }
+    }
 
     size_t old_nozzle_size = 1, new_nozzle_size = 1;
     auto * opt_old = p->config->option<ConfigOptionFloatsNullable>("nozzle_diameter");
@@ -30762,6 +30128,14 @@ GLCanvas3D* Plater::get_current_canvas3D(bool exclude_preview)
 
 bool Plater::get_preview_min_max_value_of_option(int index, float &_min, float &_max) {
     return p->get_preview_min_max_value_of_option(index,_min,_max);
+}
+
+unsigned int Plater::get_sliced_layers_count() const
+{
+    auto* plate = p->partplate_list.get_curr_plate();
+    if (!plate || !plate->is_slice_result_valid()) return 0;
+    const auto* result = plate->get_gcode_result();
+    return result ? result->sliced_layer_count : 0;
 }
 
 int Plater::get_gcode_layers_count()
@@ -31409,9 +30783,32 @@ void Plater::apply_background_progress()
     }
 }
 
+// Plates stay locked while a Helio simulation or optimization runs: its result belongs to
+// the plate it was started on.
+bool Plater::priv::check_helio_plate_switch()
+{
+    if (!helio_background_process.is_running())
+        return true;
+
+    q->CallAfter([plater = q] {
+        if (!wxGetApp().is_closing()) {
+            MessageDialog(plater, _L("A Helio simulation or optimization task is in progress."), wxEmptyString, wxICON_NONE | wxOK).ShowModal();
+        }
+    });
+    return false;
+}
+
+bool Plater::can_select_plate(int plate_index)
+{
+    return plate_index == p->partplate_list.get_curr_plate_index() || p->check_helio_plate_switch();
+}
+
 //BBS: select Plate
 int Plater::select_plate(int plate_index, bool need_slice)
 {
+    if (!can_select_plate(plate_index))
+        return -1;
+
     int ret;
     BOOST_LOG_TRIVIAL(info) << boost::format("plate %1%, need_slice %2% ")%plate_index  %need_slice;
     take_snapshot("select partplate!");
@@ -31894,7 +31291,7 @@ bool Plater::force_ban_check_volume_bbox_state_with_extruder_area() {
 //BBS: select Plate by hover_id
 int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModidyPlateName, bool is_swap_plate)
 {
-    int ret;
+    int ret = 0; // callers now act on the result; orient/arrange can skip every assignment
     int action, plate_index;
 
     plate_index = hover_id / PartPlate::GRABBER_COUNT;
@@ -31906,6 +31303,8 @@ int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModi
     if (action == 0)
     {
         //select plate
+        if (!can_select_plate(plate_index))
+            return -1;
         ret = p->partplate_list.select_plate(plate_index);
         if (!ret) {
             SimpleEvent event(EVT_GLCANVAS_PLATE_SELECT);
@@ -32088,6 +31487,9 @@ int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModi
             ret = -1;
         }
     } else if (is_swap_plate) {
+        // moving a plate changes the plate order
+        if (!p->check_helio_plate_switch())
+            return -1;
         ret = select_plate(plate_index);
         if (!ret) {
             PlateMoveDialog dlg(this, wxID_ANY, _L("Move Plate"));
@@ -32131,6 +31533,8 @@ int Plater::delete_plate(int plate_index)
     if (plate_index == -1)
         index = p->partplate_list.get_curr_plate_index();
 
+    if (!p->check_helio_plate_switch())
+        return -1;
     take_snapshot("delete partplate");
     ret = p->partplate_list.delete_plate(index);
 

@@ -30,6 +30,7 @@
 #include <boost/dll.hpp>
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include <slic3r/Utils/Http.hpp>
+#include <slic3r/Utils/HelioDragon.hpp>
 #include <libslic3r/miniz_extension.hpp>
 #include <libslic3r/Utils.hpp>
 #include <tbb/parallel_for.h>
@@ -813,7 +814,12 @@ int GuideFrame::SaveProfile()
     else if (m_PrivacyUse == "false")
         m_MainPtr->app_config->set(std::string(m_SectionName.mb_str()), "privacyuse", false);
 
+    const bool region_changed = m_MainPtr->app_config->get("region") != m_Region;
     m_MainPtr->app_config->set("region", m_Region);
+    if (region_changed) {
+        // The Helio endpoint and token both follow the region.
+        Slic3r::HelioQuery::invalidate_account_scoped_caches();
+    }
     wxGetApp().update_log_sink_region();
 
     //finish

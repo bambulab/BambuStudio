@@ -2,6 +2,7 @@
 #define slic3r_HelioDragon_hpp_
 
 #include <string>
+#include <utility>
 #include <cstdint>
 #include <wx/string.h>
 #include <boost/optional.hpp>
@@ -19,6 +20,7 @@
 #include <chrono>
 
 #include "PrintHost.hpp"
+#include "libslic3r/ObjectID.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "nlohmann/json.hpp"
 #include "../GUI/BackgroundSlicingProcess.hpp"
@@ -212,7 +214,7 @@ public:
         float       progress{0.0f};
         std::string id;
         std::string name;
-        std::string url;
+        std::string thermal_index_gcode_url;
         std::string error;
         std::string trace_id;
         SimulationResult simulationResult;
@@ -226,7 +228,8 @@ public:
         float       progress{0.0f};
         std::string id;
         std::string name;
-        std::string url;
+        std::string optimized_gcode_url;
+        std::string optimized_gcode_with_thermal_indexes_url;
         std::string error;
         std::string trace_id;
         std::string qualityMeanImprovement;
@@ -248,6 +251,7 @@ public:
         std::string status;
         std::string gcode_url;
         std::string gcode_key;
+        std::string optimized_gcode_url;  // Printable optimized G-code, without preview annotations
         std::string optimized_gcode_with_thermal_indexes_url;  // Thermal index enhanced GCode URL
         std::string printer_id;
         std::string printer_name;
@@ -290,6 +294,11 @@ public:
 
     static std::string get_helio_api_url();
     static std::string get_helio_pat();
+    // URL of a Helio wiki page ("home", "FAQ", ...). The wiki has English and Chinese only:
+    // a Chinese UI language (zh_CN, zh_TW, ...) opens /zh/, every other language /en/.
+    static std::string wiki_url(const std::string& page, const std::string& language);
+    // Same, for the language the UI is shown in.
+    static std::string wiki_url(const std::string& page);
     static void set_helio_pat(std::string pat);
     static bool request_supported_data(const std::string& helio_api_url,
                                        const std::string& helio_api_key,
@@ -299,22 +308,14 @@ public:
     static void request_pat_token(std::function<void(std::string)> func);
     static void optimization_feedback(const std::string helio_api_url, const std::string helio_api_key, std::string optimization_id, float rating, std::string comment);
     static PresignedURLResult create_presigned_url(const std::string helio_api_url, const std::string helio_api_key);
-    static UploadFileResult   upload_file_to_presigned_url(const std::string file_path_string, const std::string upload_url);
+    static UploadFileResult   upload_file_to_presigned_url(const std::string file_path_string, const std::string upload_url,
+                                                               const std::function<bool()>& is_canceled = {});
 
     static PollResult poll_gcode_status(const std::string& helio_api_url,
                                         const std::string& helio_api_key,
                                         const std::string& gcode_id);
 
-    // V2: single material (used when feature flag helio_multimaterial_enabled is OFF)
-    static CreateGCodeResult  create_gcode(const std::string key,
-                                           const std::string helio_api_url,
-                                           const std::string helio_api_key,
-                                           const std::string printer_id,
-                                           const std::string filament_id,
-                                           const std::string idempotency_key = std::string(),
-                                           std::function<bool()> should_cancel = nullptr);
-
-    // V3: multi-material (used when feature flag helio_multimaterial_enabled is ON)
+    // createGcodeV3: per-slot materials, the only Helio request path
     static CreateGCodeResult  create_gcode_v3(const std::string key,
                                               const std::string helio_api_url,
                                               const std::string helio_api_key,
@@ -328,14 +329,19 @@ public:
         const std::string& helio_api_url,
         const std::string& helio_api_key,
         const std::string& material_id,
-        std::function<void(GetPrintPriorityOptionsResult)> callback
+        std::function<void(GetPrintPriorityOptionsResult)> callback,
+        bool is_multi_material
     );
 
     static std::vector<PrintPriorityOption> get_cached_print_priority_options(
-        const std::string& material_id
+        const std::string& material_id,
+        bool is_multi_material
     );
 
     static void clear_print_priority_cache();
+    // Token or region change: drops the cached printer/material data and print
+    // priorities at once, and revokes a support-data load in flight.
+    static void invalidate_account_scoped_caches();
 
     /*for helio simulation*/
     static CreateSimulationResult create_simulation(const std::string helio_api_url,
@@ -381,7 +387,8 @@ public:
                                                          float temperatureStabilizationHeight = -1, 
                                                          float airTemperatureAboveBuildPlate = -1,
                                                          float stabilizedAirTemperature = -1,
-                                                         const std::string& job_name = std::string());
+                                                         const std::string& job_name = std::string(),
+                                                         bool enableWarpingAnalysis = false);
 
     static std::string generate_optimization_graphql_query(const std::string& gcode_id,
                                                            const std::string& printPriority,
@@ -396,7 +403,8 @@ public:
                                                            double maxExtruderFlowRate = -1,
                                                            int layersToOptimizeStart = -1,
                                                            int layersToOptimizeEnd = -1,
-                                                           const std::string& job_name = std::string());
+                                                           const std::string& job_name = std::string(),
+                                                           bool enableWarpingAnalysis = false);
     static std::string generateTimestampedString()
     {
         // Get the current UTC time
@@ -409,7 +417,7 @@ public:
         return "BambuSlicer " + iso_datetime;
     }
 
-    static std::map<std::string, std::vector<PrintPriorityOption>> global_print_priority_cache;
+    static std::map<std::pair<std::string, int>, std::vector<PrintPriorityOption>> global_print_priority_cache;
     static std::string last_simulation_trace_id;
     static std::string last_optimization_trace_id;
     static double convert_speed(float mm_per_second);
@@ -428,6 +436,10 @@ public:
 struct HelioPlateResult {
     int action{-1};  // -1=none, 0=simulation, 1=optimization
 
+    // The annotated preview path is owned by GCodeProcessorResult::filename;
+    // this separate path is the annotation-free file for export and upload.
+    std::string printable_gcode_path;
+
     // Simulation data
     HelioQuery::SimulationResult simulation_result;
     int original_print_time_seconds{0};
@@ -441,6 +453,7 @@ struct HelioPlateResult {
 
     void clear() {
         action = -1;
+        printable_gcode_path.clear();
         simulation_result = HelioQuery::SimulationResult();
         original_print_time_seconds = 0;
         optimized_print_time_seconds = 0;
@@ -468,6 +481,18 @@ private:
     State         m_state { STATE_INITIAL };
     std::uint64_t m_action_generation { 0 };
     bool          m_worker_completed { true };
+
+    // Captured on the UI thread before the worker starts.
+    ObjectID      m_source_plate_id;
+    size_t        m_source_slice_epoch { 0 };
+    std::string   m_source_printer_preset;
+    Vec3d         m_source_origin { Vec3d::Zero() };
+    float         m_source_print_time { 0.f };
+    decltype(PrintEstimatedStatistics::Mode::roles_times) m_source_roles_times;
+    decltype(GCodeProcessorResult::nozzle_group_result) m_source_nozzle_group;
+    decltype(GCodeProcessorResult::used_filaments) m_source_filaments;
+    decltype(GCodeProcessorResult::filament_change_sequence) m_source_filament_changes;
+    decltype(GCodeProcessorResult::nozzle_change_sequence) m_source_nozzle_changes;
 public:
     std::mutex              m_mutex;
     std::condition_variable m_condition;
@@ -476,13 +501,9 @@ public:
     std::string             helio_api_key;
     std::string             helio_api_url;
     std::string             printer_id;
-    // V2 path (single material)
-    std::string             filament_id;
-    // V3 path (multi-material)
     std::vector<HelioQuery::MaterialInput> materials;
     bool                    is_multi_color{false};
     bool                    is_multi_material{false};
-    bool                    use_v3{false}; // true when V3 multi-material path is active
 
     int                     action{-1}; // 0=simulation, 1=optimization
 
@@ -518,6 +539,7 @@ public:
     HelioQuery::OptimizationInput       optimization_input_data;
 
     Slic3r::GCodeProcessorResult* m_gcode_result{nullptr};
+    std::string                   m_input_gcode_path;
     Slic3r::GCodeProcessor        m_gcode_processor;
     Slic3r::GUI::Preview*         m_preview;
     std::function<void()>         m_update_function;
@@ -550,6 +572,10 @@ public:
 
     bool was_canceled();
     bool is_action_current(std::uint64_t generation);
+    // UI-thread checks for queued results and printer changes.
+    bool is_source_plate() const;
+    bool has_printer_changed() const;
+    bool is_action_for_current_slice(std::uint64_t generation);
 
 
     void set_state(State state);
@@ -589,34 +615,7 @@ public:
         m_gcode_result = nullptr;
     }
 
-    // V2 init: single filament_id (used when feature flag is OFF)
-    bool init(std::string                   api_key,
-              std::string                   api_url,
-              std::string                   printer_id,
-              std::string                   filament_id,
-              Slic3r::GCodeProcessorResult* gcode_result,
-              Slic3r::GUI::Preview*         preview,
-              std::function<void()>         function)
-    {
-        if (!begin_action())
-            return false;
-        m_gcode_processor.reset();
-        helio_origin_key  = api_key;
-        helio_api_key     = "Bearer " + api_key;
-        helio_api_url     = api_url;
-        this->printer_id  = printer_id;
-        this->filament_id = filament_id;
-        this->use_v3      = false;
-        this->materials.clear();
-        this->is_multi_color    = false;
-        this->is_multi_material = false;
-        m_gcode_result    = gcode_result;
-        m_preview         = preview;
-        m_update_function = function;
-        return true;
-    }
-
-    // V3 init: multi-material (used when feature flag is ON)
+    // Per-slot materials (createGcodeV3)
     bool init(std::string                   api_key,
               std::string                   api_url,
               std::string                   printer_id,
@@ -624,6 +623,7 @@ public:
               bool                          is_multi_color,
               bool                          is_multi_material,
               Slic3r::GCodeProcessorResult* gcode_result,
+              std::string                   input_gcode_path,
               Slic3r::GUI::Preview*         preview,
               std::function<void()>         function)
     {
@@ -634,12 +634,11 @@ public:
         helio_api_key          = "Bearer " + api_key;
         helio_api_url          = api_url;
         this->printer_id       = printer_id;
-        this->filament_id.clear();
-        this->use_v3           = true;
         this->materials        = materials;
         this->is_multi_color   = is_multi_color;
         this->is_multi_material = is_multi_material;
         m_gcode_result         = gcode_result;
+        m_input_gcode_path     = std::move(input_gcode_path);
         m_preview              = preview;
         m_update_function      = function;
         return true;
@@ -666,11 +665,15 @@ public:
     void set_gcode_result(Slic3r::GCodeProcessorResult* gcode_result);
     void create_simulation_step(HelioQuery::CreateGCodeResult create_gcode_res, std::unique_ptr<GUI::NotificationManager>& notification_manager);
     void create_optimization_step(HelioQuery::CreateGCodeResult create_gcode_res, std::unique_ptr<GUI::NotificationManager>& notification_manager);
-    void save_downloaded_gcode_and_load_preview(std::string                                file_download_url,
-                                                std::string                                helio_gcode_path,
-                                                std::string                                tmp_path,
+    void save_downloaded_gcodes_and_load_preview(std::string                                preview_download_url,
+                                                 std::string                                preview_gcode_path,
+                                                 std::string                                printable_download_url,
+                                                 std::string                                printable_gcode_path,
+                                                 std::string                                tmp_path,
                                                 std::unique_ptr<GUI::NotificationManager>& notification_manager,
                                                 HelioQuery::RatingData                    rating_data);
+
+    std::string artifact_generation_suffix();
 
     std::string create_path_for_simulated_gcode(std::string unsimulated_gcode_path)
     {
@@ -681,7 +684,7 @@ public:
         }
 
         boost::filesystem::path parent       = p.parent_path();
-        std::string             new_filename = "simulated_" + p.filename().string();
+        std::string             new_filename = "simulated_" + artifact_generation_suffix() + "_" + p.filename().string();
 
         return (parent / new_filename).string();
     }
@@ -695,12 +698,21 @@ public:
         }
 
         boost::filesystem::path parent = p.parent_path();
-        std::string             new_filename = "optimized_" + p.filename().string();
+        std::string             new_filename = "optimized_" + artifact_generation_suffix() + "_" + p.filename().string();
 
         return (parent / new_filename).string();
     }
 
-    void load_helio_file_to_viwer(std::string file_path, std::string tmp_path, HelioQuery::RatingData rating_data);
+    std::string create_path_for_thermal_gcode(std::string printable_gcode_path)
+    {
+        boost::filesystem::path p(printable_gcode_path);
+        if (!p.has_filename())
+            throw std::runtime_error("Invalid path: No filename present.");
+        return (p.parent_path() / ("thermal_" + p.filename().string())).string();
+    }
+
+    void load_helio_file_to_viewer(std::string preview_path, std::string printable_path, std::string tmp_path,
+                                   HelioQuery::RatingData rating_data);
 };
 } // namespace Slic3r
 #endif

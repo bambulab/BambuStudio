@@ -24,6 +24,7 @@
 #include <wx/stdpaths.h>
 #include <wx/file.h>
 
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 #include <regex>
@@ -285,11 +286,11 @@ void HelioHistoryDialog::load_recent_runs()
         auto result = HelioQuery::get_recent_runs(helio_api_url, helio_pat);
 
         if (!result.success) {
-            // Error occurred - show empty state
-            BOOST_LOG_TRIVIAL(error) << "HelioHistoryDialog: Query failed - " << result.error;
+            BOOST_LOG_TRIVIAL(error) << "HelioHistoryDialog: Query failed - " << result.error
+                                     << " (HTTP " << result.status << ")";
             m_optimizations.clear();
             m_simulations.clear();
-            show_empty_state();
+            show_error_state(result.error);
             return;
         }
 
@@ -314,11 +315,10 @@ void HelioHistoryDialog::load_recent_runs()
             show_content();
         }
     } catch (const std::exception& e) {
-        // Catch any errors and show empty state
         BOOST_LOG_TRIVIAL(error) << "HelioHistoryDialog: Exception - " << e.what();
         m_optimizations.clear();
         m_simulations.clear();
-        show_empty_state();
+        show_error_state(e.what());
     }
 }
 
@@ -333,8 +333,48 @@ void HelioHistoryDialog::show_loading_state()
 void HelioHistoryDialog::show_empty_state()
 {
     if (m_loading_label) m_loading_label->Hide();
-    if (m_empty_state_panel) m_empty_state_panel->Show();
+    if (m_empty_state_panel) {
+        // show_error_state() reuses these labels, so restore the empty-state text.
+        for (auto* child : m_empty_state_panel->GetChildren()) {
+            if (auto* label = dynamic_cast<Label*>(child)) {
+                if (label->GetForegroundColour() == HELIO_TEXT) {
+                    label->SetLabel(_L("No Recent Runs Found"));
+                } else if (label->GetForegroundColour() == HELIO_MUTED) {
+                    label->SetLabel(_L("No completed simulations or optimizations found"));
+                }
+            }
+        }
+        m_empty_state_panel->Show();
+    }
     if (m_content_panel) m_content_panel->Hide();
+    Layout();
+}
+
+void HelioHistoryDialog::show_error_state(const std::string& error)
+{
+    if (m_loading_label) m_loading_label->Hide();
+    if (m_content_panel) m_content_panel->Hide();
+    if (m_empty_state_panel) {
+        // Server error text has no length limit. Cap and wrap it so it stays inside
+        // the empty-state panel (the scroll window has no horizontal scrolling).
+        constexpr size_t max_error_len = 200;
+        wxString display_error = wxString::FromUTF8(error);
+        if (display_error.length() > max_error_len) {
+            display_error = display_error.Left(max_error_len) + "...";
+        }
+        for (auto* child : m_empty_state_panel->GetChildren()) {
+            if (auto* label = dynamic_cast<Label*>(child)) {
+                if (label->GetForegroundColour() == HELIO_TEXT) {
+                    label->SetLabel(_L("Failed to Load History"));
+                } else if (label->GetForegroundColour() == HELIO_MUTED) {
+                    label->SetLabel(display_error);
+                    m_empty_state_panel->Layout();
+                    label->Wrap(std::max(FromDIP(200), m_empty_state_panel->GetClientSize().GetWidth() - FromDIP(40)));
+                }
+            }
+        }
+        m_empty_state_panel->Show();
+    }
     Layout();
 }
 
@@ -521,20 +561,12 @@ wxPanel* HelioHistoryDialog::create_run_card(wxWindow* parent, const HelioQuery:
     auto* button_row = new wxBoxSizer(wxHORIZONTAL);
 
     StateColor btn_bg(
+        std::pair<wxColour, int>(HELIO_CARD_HIGHLIGHT, StateColor::Disabled),
         std::pair<wxColour, int>(HELIO_BLUE, StateColor::Hovered),
         std::pair<wxColour, int>(theme.blue, StateColor::Normal));
-    StateColor btn_text(
-        std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Normal));
-
-    auto* download_btn = new Button(card, _L("Download GCode"));
-    download_btn->SetBackgroundColor(btn_bg);
-    download_btn->SetTextColor(btn_text);
-    download_btn->SetMinSize(wxSize(FromDIP(140), FromDIP(32)));
-    download_btn->SetCornerRadius(FromDIP(4));
-    download_btn->Bind(wxEVT_LEFT_DOWN, [this, run](wxMouseEvent&) {
-        // Use thermal index enhanced GCode URL for optimizations
-        on_download_gcode(run.optimized_gcode_with_thermal_indexes_url, run.name);
-    });
+    add_download_buttons(card, button_row, run.optimized_gcode_with_thermal_indexes_url,
+                         run.optimized_gcode_url, run.name, btn_bg,
+                         _L("Download the optimized G-code for printing."));
 
     StateColor view_btn_bg(
         std::pair<wxColour, int>(HELIO_CARD_HIGHLIGHT, StateColor::Hovered),
@@ -552,7 +584,6 @@ wxPanel* HelioHistoryDialog::create_run_card(wxWindow* parent, const HelioQuery:
         on_view_details_opt(run);
     });
 
-    button_row->Add(download_btn, 0, wxRIGHT, FromDIP(8));
     button_row->Add(view_btn, 0);
 
     card_sizer->Add(button_row, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
@@ -631,20 +662,12 @@ wxPanel* HelioHistoryDialog::create_run_card(wxWindow* parent, const HelioQuery:
     auto* button_row = new wxBoxSizer(wxHORIZONTAL);
 
     StateColor btn_bg(
+        std::pair<wxColour, int>(HELIO_CARD_HIGHLIGHT, StateColor::Disabled),
         std::pair<wxColour, int>(HELIO_PURPLE, StateColor::Hovered),
         std::pair<wxColour, int>(theme.purple, StateColor::Normal));
-    StateColor btn_text(
-        std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Normal));
-
-    auto* download_btn = new Button(card, _L("Download GCode"));
-    download_btn->SetBackgroundColor(btn_bg);
-    download_btn->SetTextColor(btn_text);
-    download_btn->SetMinSize(wxSize(FromDIP(140), FromDIP(32)));
-    download_btn->SetCornerRadius(FromDIP(4));
-    download_btn->Bind(wxEVT_LEFT_DOWN, [this, run](wxMouseEvent&) {
-        // Use thermal index enhanced GCode URL for simulations
-        on_download_gcode(run.thermal_index_gcode_url, run.name);
-    });
+    add_download_buttons(card, button_row, run.thermal_index_gcode_url,
+                         run.gcode_url, run.name, btn_bg,
+                         _L("Download the original G-code for printing. Simulation does not modify the print file."));
 
     StateColor view_btn_bg(
         std::pair<wxColour, int>(HELIO_CARD_HIGHLIGHT, StateColor::Hovered),
@@ -662,7 +685,6 @@ wxPanel* HelioHistoryDialog::create_run_card(wxWindow* parent, const HelioQuery:
         on_view_details_sim(run);
     });
 
-    button_row->Add(download_btn, 0, wxRIGHT, FromDIP(8));
     button_row->Add(view_btn, 0);
     card_sizer->Add(button_row, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
 
@@ -692,24 +714,56 @@ void HelioHistoryDialog::on_helio_completion(wxEvent& event)
     event.Skip();
 }
 
-void HelioHistoryDialog::on_download_gcode(const std::string& gcode_url, const std::string& run_name)
+void HelioHistoryDialog::add_download_buttons(wxWindow* parent, wxBoxSizer* row,
+                                              const std::string& preview_url, const std::string& print_url,
+                                              const std::string& run_name, const StateColor& background,
+                                              const wxString& print_tooltip)
+{
+    auto add_button = [&](const wxString& label, const std::string& url, bool for_print) {
+        auto* button = new Button(parent, label);
+        button->SetBackgroundColor(background);
+        button->SetTextColor(StateColor(
+            std::pair<wxColour, int>(HELIO_MUTED, StateColor::Disabled),
+            std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Normal)));
+        button->SetMinSize(wxSize(FromDIP(for_print ? 180 : 200), FromDIP(32)));
+        button->SetCornerRadius(FromDIP(4));
+        button->SetToolTip(for_print
+            ? print_tooltip
+            : _L("Download G-code with analysis data for preview only. Do not use it for printing."));
+        button->Enable(!url.empty());
+        button->Bind(wxEVT_LEFT_DOWN, [this, url, run_name, for_print](wxMouseEvent&) {
+            on_download_gcode(url, run_name, for_print);
+        });
+        row->Add(button, 0, wxRIGHT, FromDIP(8));
+    };
+    add_button(_L("Download Print G-code"), print_url, true);
+    add_button(_L("Download Preview G-code"), preview_url, false);
+}
+
+void HelioHistoryDialog::on_download_gcode(const std::string& gcode_url, const std::string& run_name, bool for_print)
 {
     if (gcode_url.empty()) {
         wxMessageBox(_L("GCode URL is not available"), _L("Download Error"), wxOK | wxICON_ERROR);
         return;
     }
 
+    // Open in the folder the user chose last time, if it still exists.
+    wxString start_dir = from_u8(wxGetApp().app_config->get("helio_history_download_dir"));
+    if (start_dir.empty() || !wxDirExists(start_dir))
+        start_dir = wxStandardPaths::Get().GetDocumentsDir();
+
     // Show file save dialog
     wxFileDialog save_dialog(this,
-        _L("Save GCode File"),
-        wxStandardPaths::Get().GetDocumentsDir(),
-        wxString(run_name) + ".gcode",
+        for_print ? _L("Save Print G-code") : _L("Save Preview G-code"),
+        start_dir,
+        wxString(run_name) + (for_print ? "_print.gcode" : "_preview.gcode"),
         "GCode files (*.gcode)|*.gcode",
         wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 
     if (save_dialog.ShowModal() == wxID_CANCEL) {
         return;
     }
+    wxGetApp().app_config->set("helio_history_download_dir", into_u8(save_dialog.GetDirectory()));
 
     std::string save_path = save_dialog.GetPath().ToStdString();
 
@@ -741,23 +795,42 @@ void HelioHistoryDialog::on_download_gcode(const std::string& gcode_url, const s
     if (download_success && !downloaded_content.empty()) {
         // Save the downloaded content to file
         try {
-            wxFile file(wxString::FromUTF8(save_path), wxFile::write);
-            if (file.IsOpened()) {
-                file.Write(downloaded_content.data(), downloaded_content.size());
-                file.Close();
-
-                wxMessageBox(
-                    wxString::Format(_L("GCode file downloaded successfully!\n\nSaved to: %s"), wxString(save_path)),
-                    _L("Download Complete"),
-                    wxOK | wxICON_INFORMATION);
-
-                BOOST_LOG_TRIVIAL(info) << "GCode file saved successfully: " << save_path;
-            } else {
+            // Write "<path>.part" and rename it into place only when every byte is on disk. A failed save then
+            // leaves no partial G-code (it would print and stop midway) and keeps any file already at the path.
+            const std::string part_path = save_path + ".part";
+            wxFile file(wxString::FromUTF8(part_path), wxFile::write);
+            if (!file.IsOpened()) {
                 wxMessageBox(
                     wxString::Format(_L("Failed to open file for writing:\n%s"), wxString(save_path)),
                     _L("Download Error"),
                     wxOK | wxICON_ERROR);
-                BOOST_LOG_TRIVIAL(error) << "Failed to open file for writing: " << save_path;
+                BOOST_LOG_TRIVIAL(error) << "Failed to open file for writing: " << part_path;
+            } else {
+                // None of these throws, so the try/catch does not cover them. Flush() reports a failed
+                // writeback, and Close() runs even when Flush() fails, so the descriptor is always released.
+                const bool written = file.Write(downloaded_content.data(), downloaded_content.size()) == downloaded_content.size();
+                const bool flushed = file.Flush();
+                const bool closed  = file.Close();
+                const bool renamed = written && flushed && closed && !rename_file(part_path, save_path);
+
+                if (renamed) {
+                    wxMessageBox(
+                        wxString::Format(_L("GCode file downloaded successfully!\n\nSaved to: %s"), wxString(save_path)),
+                        _L("Download Complete"),
+                        wxOK | wxICON_INFORMATION);
+
+                    BOOST_LOG_TRIVIAL(info) << "GCode file saved successfully: " << save_path;
+                } else {
+                    wxRemoveFile(wxString::FromUTF8(part_path));
+                    wxMessageBox(
+                        wxString::Format(_L("Failed to save the GCode file.\n\nCheck the available disk space and try again.\n\n%s"),
+                                         wxString(save_path)),
+                        _L("Download Error"),
+                        wxOK | wxICON_ERROR);
+
+                    BOOST_LOG_TRIVIAL(error) << "Could not save GCode file to " << save_path << " (write ok: " << written
+                                             << ", flush ok: " << flushed << ", close ok: " << closed << ")";
+                }
             }
         } catch (const std::exception& e) {
             wxMessageBox(

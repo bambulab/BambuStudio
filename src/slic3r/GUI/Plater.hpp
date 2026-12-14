@@ -640,7 +640,8 @@ public:
     bool has_toolpaths_to_export() const;
     void export_toolpaths_to_obj() const;
     void reslice();
-    void stop_helio_process();
+    // Returns true when a running action or a finished result was dropped.
+    bool stop_helio_process();
     void feedback_helio_process(float rating, std::string commend);
     void record_slice_preset(std::string action);
     void reslice_SLA_supports(const ModelObject &object, bool postpone_error_messages = false);
@@ -768,6 +769,7 @@ public:
     GLCanvas3D* get_current_canvas3D(bool exclude_preview = false);
     bool        get_preview_min_max_value_of_option(int index, float &_min, float &_max);
     int         get_gcode_layers_count();
+    unsigned int get_sliced_layers_count() const;
     GLCanvas3D* get_view3D_canvas3D();
     GLCanvas3D* get_preview_canvas3D();
     GLCanvas3D* get_assmeble_canvas3D();
@@ -925,6 +927,8 @@ public:
     PartPlateList& get_partplate_list();
     void validate_current_plate(bool& model_fits, bool& validate_error);
     //BBS: select the plate by index
+    // false while a Helio task runs and plate_index is not the current plate (the user is told why)
+    bool can_select_plate(int plate_index);
     int select_plate(int plate_index, bool need_slice = false);
     //BBS: update progress result
     void apply_background_progress();
