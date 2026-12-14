@@ -110,6 +110,16 @@
             }
         },
         {
+            "name": "fuzz-macos",
+            "inherits": "asan-macos",
+            "displayName": "libFuzzer harnesses, ASan + UBSan (macOS)",
+            "binaryDir": "${sourceDir}/build/arm64-fuzz",
+            "cacheVariables": {
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/arm64-fuzz/BambuStudio",
+                "SLIC3R_FUZZ": "ON"
+            }
+        },
+        {
             "name": "asan-linux",
             "displayName": "Linux ASan + UBSan + hardened stdlib",
             "description": "Instrumented build for tests, CLI slicing and manual app checks. Override CMAKE_PREFIX_PATH with -D if your deps live elsewhere.",

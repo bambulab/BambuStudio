@@ -52,6 +52,7 @@ option(SLIC3R_PERL_XS           "Compile XS Perl module and enable Perl unit and
 option(SLIC3R_ASAN              "Enable ASan on Clang and GCC" 0)
 option(SLIC3R_UBSAN             "Enable UBSan on Clang and GCC; any report aborts" 0)
 option(SLIC3R_HARDENED_STDLIB   "Enable the standard library's bounds and precondition checks (libc++ hardening, _GLIBCXX_ASSERTIONS)" 0)
+option(SLIC3R_FUZZ              "Build the libFuzzer harnesses in tests/fuzz (Clang only; instruments every target for coverage)" 0)
 option(SLIC3R_ENABLE_OPENMESHCRAFT_BOOLEAN "Enable experimental OpenMeshCraft mesh boolean backend" 1)
 option(SLIC3R_ALLOW_MCUT_BOOLEAN "Allow compiling mesh boolean with MCUT only (no OpenMeshCraft)" 0)
 option(LINUX_CLI_COMPILE "Linux CLI build: skip prebuilt OpenMeshCraft lib (ABI mismatch vs server libstdc+), use MCUT/stub path" 0)
@@ -373,6 +374,15 @@ if (SLIC3R_UBSAN AND NOT MSVC)
     endif ()
     add_compile_options(${_slic3r_ubsan_flags})
     add_link_options(${_slic3r_ubsan_flags})
+endif ()
+
+if (SLIC3R_FUZZ)
+    if (NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "SLIC3R_FUZZ needs Clang: libFuzzer is part of LLVM")
+    endif ()
+    # Coverage instrumentation everywhere, so libFuzzer is guided by the loaders' own branches;
+    # only the harnesses link the libFuzzer runtime (tests/fuzz).
+    add_compile_options(-fsanitize=fuzzer-no-link)
 endif ()
 
 if (SLIC3R_HARDENED_STDLIB AND NOT MSVC)

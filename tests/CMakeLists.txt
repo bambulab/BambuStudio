@@ -71,3 +71,7 @@ add_subdirectory(cpp17 EXCLUDE_FROM_ALL)    # does not have to be built all the 
 # add_subdirectory(example)
 
 add_subdirectory(material_color_label)
+
+if (SLIC3R_FUZZ)
+    add_subdirectory(fuzz)
+endif ()
