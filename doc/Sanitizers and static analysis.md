@@ -79,6 +79,8 @@ annotations that the instrumented code expects. Add `detect_container_overflow=0
 `ASAN_OPTIONS` when you test that gizmo.
 
 On Linux, LeakSanitizer is on as well, so memory still allocated at exit fails the run.
+ASan's stack-use-after-return check is off on Linux: oneTBB is compiled with ASan at the app's
+link there, and the check breaks its work-stealing, so slicing hangs (see `env.sh`).
 With GCC, UBSan's `vptr` check (downcast to the wrong dynamic type) is off; see the comment in
 `CMakeLists.txt`. When the CLI hits a UBSan report in a GCC build, ASan can crash while handling
 the abort ("nested bug in the same thread"), but UBSan's own stack trace prints first.
