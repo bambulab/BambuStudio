@@ -1,5 +1,8 @@
 #include "WipeTower.hpp"
+#include "libslic3r/Exception.hpp"
+#include "libslic3r/I18N.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/format.hpp"
 
 #include <cassert>
 #include <iostream>
@@ -695,11 +698,12 @@ Polygon generate_rectange_polygon(const Vec2f &wt_box_min ,const Vec2f & wt_box_
 class WipeTowerWriter
 {
 public:
-	WipeTowerWriter(float layer_height, float line_width, GCodeFlavor flavor, const std::vector<WipeTower::FilamentParameters>& filament_parameters, bool enable_arc_fitting) :
+    WipeTowerWriter(const WipeTower &tower, float layer_height, float line_width) :
 		m_current_pos(std::numeric_limits<float>::max(), std::numeric_limits<float>::max()),
 		m_current_z(0.f),
 		m_current_feedrate(0.f),
 		m_layer_height(layer_height),
+        m_physical_layer_height(layer_height),
         m_line_width(line_width),
 		m_extrusion_flow(0.f),
 		m_preview_suppressed(false),
@@ -707,9 +711,10 @@ public:
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
         m_default_analyzer_line_width(line_width),
 #endif // ENABLE_GCODE_VIEWER_DATA_CHECKING
-        m_gcode_flavor(flavor),
-        m_enable_arc_fitting(enable_arc_fitting),
-        m_filpar(filament_parameters)
+        m_tower(tower),
+        m_gcode_flavor(tower.m_gcode_flavor),
+        m_enable_arc_fitting(tower.m_enable_arc_fitting),
+        m_filpar(tower.m_filpar)
         {
             // adds tag for analyzer:
             std::ostringstream str;
@@ -763,6 +768,8 @@ public:
 
 	WipeTowerWriter& 			 set_extrusion_flow(float flow)
 		{ m_extrusion_flow = flow; return *this; }
+
+    WipeTowerWriter& set_physical_layer_height(float height) { m_physical_layer_height = height; return *this; }
 
 	WipeTowerWriter&				 set_line_width(float line_width)
 		{ m_line_width = line_width; return *this; }
@@ -838,6 +845,7 @@ public:
 		Vec2f rot(this->rotate(Vec2f(x,y)));                               // this is where we want to go
 
         if (! m_preview_suppressed && e > 0.f && len > 0.f) {
+            validate_deposition_height();
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
             change_analyzer_mm3_per_mm(len, e);
 #endif // ENABLE_GCODE_VIEWER_DATA_CHECKING
@@ -905,6 +913,7 @@ public:
         Vec2f rot(this->rotate(Vec2f(x, y))); // this is where we want to go
 
         if (!m_preview_suppressed && e > 0.f && len > 0.f) {
+            validate_deposition_height();
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
             change_analyzer_mm3_per_mm(len, e);
 #endif // ENABLE_GCODE_VIEWER_DATA_CHECKING
@@ -1589,6 +1598,7 @@ private:
 	float 	  	  m_current_feedrate;
     size_t        m_current_tool;
 	float 		  m_layer_height;
+    float         m_physical_layer_height;
     float         m_line_width;
 	float 	  	  m_extrusion_flow;
 	bool		  m_preview_suppressed;
@@ -1605,9 +1615,35 @@ private:
     const float   m_default_analyzer_line_width;
 #endif // ENABLE_GCODE_VIEWER_DATA_CHECKING
     float         m_used_filament_length = 0.f;
+    const WipeTower &m_tower;
     GCodeFlavor   m_gcode_flavor;
     bool          m_enable_arc_fitting = true;
     const std::vector<WipeTower::FilamentParameters>& m_filpar;
+
+    void validate_deposition_height() const
+    {
+        if (!m_tower.has_multiple_nozzle_diameters() || m_tower.layer_dropped_by_compaction(m_layer_id))
+            return;
+
+        const int filament = int(m_current_tool);
+        if (m_tower.filament_can_print_height(filament, m_physical_layer_height))
+            return;
+
+        std::string message = Slic3r::format(
+            _u8L("At Z = %.3f mm, the prime tower requires a %.3f mm layer. The %.2f mm nozzle for filament %d "
+                 "can print layers from %.3f to %.3f mm. Adjust the layer heights or use a different nozzle combination."),
+            m_tower.printed_layer_z(m_layer_id), m_physical_layer_height, m_filpar[filament].nozzle_diameter, filament + 1,
+            m_tower.min_layer_height_for_filament(filament), m_tower.max_layer_height_for_filament(filament));
+        if (m_tower.m_enable_wrapping_detection)
+            message += "\n" + _u8L("Clumping detection prevents the prime tower from merging layers.");
+        if (m_tower.m_enable_timelapse_print)
+            message += "\n" + _u8L("Smooth timelapse prevents the prime tower from merging layers.");
+        if (m_tower.m_sparse_layers_skipped)
+            message += "\n" + Slic3r::format(
+                _u8L("The model is at Z = %.3f mm. \"No sparse layers\" prevents the prime tower from merging layers."),
+                m_tower.m_z_pos);
+        throw Slic3r::SlicingError(message);
+    }
 
 	std::string   set_format_X(float x)
     {
@@ -2298,7 +2334,7 @@ WipeTower::ToolChangeResult WipeTower::tool_change(size_t tool, bool extrude_per
         (tool != (unsigned int)(-1) ? wipe_depth + m_depth_traversed - m_perimeter_width
                                     : m_wipe_tower_depth - m_perimeter_width));
 
-	WipeTowerWriter writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+	WipeTowerWriter writer(*this, m_layer_height, m_perimeter_width);
 	writer.set_extrusion_flow(m_extrusion_flow)
 		.set_z(m_z_pos)
 		.set_initial_tool(m_current_tool)
@@ -2459,7 +2495,7 @@ WipeTower::NozzleChangeResult WipeTower::nozzle_change(int old_filament_id, int 
         nozzle_change_speed *= 0.25;
     }
 
-    WipeTowerWriter writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+    WipeTowerWriter writer(*this, m_layer_height, m_perimeter_width);
     writer.set_extrusion_flow(m_extrusion_flow)
         .set_z(m_z_pos)
         .set_initial_tool(m_current_tool)
@@ -2923,7 +2959,7 @@ WipeTower::ToolChangeResult WipeTower::finish_layer(bool extrude_perimeter, bool
 
     size_t old_tool = m_current_tool;
 
-	WipeTowerWriter writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+	WipeTowerWriter writer(*this, m_layer_height, m_perimeter_width);
 	writer.set_extrusion_flow(m_extrusion_flow)
 		.set_z(m_z_pos)
 		.set_initial_tool(m_current_tool)
@@ -3606,7 +3642,7 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     m_extrusion_flow      = extrusion_flow_for(slab_height, new_tool_width);
     box_coordinates cleaning_box(Vec2f(new_tool_width, block->cur_depth), m_wipe_tower_width - 2 * new_tool_width, wipe_depth-nozzle_change_depth);
 
-    WipeTowerWriter writer(slab_height, new_tool_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+    WipeTowerWriter writer(*this, slab_height, new_tool_width);
     writer.set_extrusion_flow(m_extrusion_flow)
         .set_z(m_z_pos)
         .set_initial_tool(m_current_tool)
@@ -3766,7 +3802,7 @@ WipeTower::NozzleChangeResult WipeTower::ramming(int old_filament_id, int new_fi
     // The ramming lands in the outgoing filament's band, which carries its own merged slab height.
     const float ramming_slab_height = slab_height_for(old_filament_id, m_cur_layer_id, m_layer_height);
     float nz_extrusion_flow = extrusion_flow_for(ramming_slab_height, nc_width);
-    WipeTowerWriter writer(ramming_slab_height, nc_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+    WipeTowerWriter writer(*this, ramming_slab_height, nc_width);
     writer.set_extrusion_flow(nz_extrusion_flow)
         .set_z(m_z_pos)
         .set_initial_tool(m_current_tool)
@@ -4003,7 +4039,7 @@ WipeTower::NozzleChangeResult WipeTower::idle_travel_cooling(int old_filament_id
         }
     }
 
-    WipeTowerWriter writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+    WipeTowerWriter writer(*this, m_layer_height, m_perimeter_width);
     writer.set_extrusion_flow(m_extrusion_flow)
         .set_z(m_z_pos)
         .set_initial_tool(m_current_tool)
@@ -4089,7 +4125,7 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
     const float wall_width = filament_perimeter_width(m_current_tool);
     const float wall_flow  = extrusion_flow_for(m_layer_height, wall_width);
 
-    WipeTowerWriter writer(m_layer_height, wall_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+    WipeTowerWriter writer(*this, m_layer_height, wall_width);
     writer.set_extrusion_flow(wall_flow)
         .set_z(m_z_pos)
         .set_initial_tool(m_current_tool)
@@ -4228,7 +4264,7 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
     // The fill above follows the tower slab. The outer wall has its own Z merge plan across consecutive
     // tool-change layers, so switch flow only for the perimeter.
     const float perimeter_flow = extrusion_flow_for(wall_height, wall_width);
-    writer.set_extrusion_flow(perimeter_flow);
+    writer.set_physical_layer_height(wall_height).set_extrusion_flow(perimeter_flow);
     if (extrude_perimeter && std::abs(wall_height - m_layer_height) > WT_EPSILON)
         writer.change_analyzer_layer_height(wall_height);
     // A merged wall reaching down to the bed is the tower's anchor, so it carries the brim and the first
@@ -4407,7 +4443,7 @@ WipeTower::ToolChangeResult WipeTower::finish_block(const WipeTowerBlock &block,
     const float slab_height = block.layer_heights.empty() ? m_layer_height : block.layer_heights[m_cur_layer_id];
     float filament_e_flow = slab_height * (fill_width - slab_height * (1.f - float(M_PI) / 4.f)) / m_filpar[filament_id].filament_area;
 
-    WipeTowerWriter writer(slab_height, fill_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+    WipeTowerWriter writer(*this, slab_height, fill_width);
     writer.set_extrusion_flow(filament_e_flow)
         .set_z(m_z_pos)
         .set_initial_tool(filament_id)
@@ -4559,8 +4595,9 @@ WipeTower::ToolChangeResult WipeTower::finish_block_solid(const WipeTowerBlock &
         e_flow = e_flow_02;
     }
 
-    WipeTowerWriter writer(extrusion_height, fill_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
-    writer.set_extrusion_flow(e_flow)
+    WipeTowerWriter writer(*this, extrusion_height, fill_width);
+    writer.set_physical_layer_height(slab_height)
+        .set_extrusion_flow(e_flow)
         .set_z(m_z_pos)
         .set_initial_tool(filament_id)
         .set_y_shift(m_y_shift - (m_current_shape == SHAPE_REVERSED ? m_layer_info->toolchanges_depth() : 0.f));
@@ -5249,8 +5286,8 @@ float WipeTower::max_layer_height_for_filament(int filament_id) const
 
 bool WipeTower::filament_can_print_height(int filament_id, float height) const
 {
-    return height + WT_EPSILON >= min_layer_height_for_filament(filament_id) &&
-           height <= max_layer_height_for_filament(filament_id) + WT_EPSILON;
+    const AdaptiveLayerHeightRange range{min_layer_height_for_filament(filament_id), max_layer_height_for_filament(filament_id)};
+    return range.contains(height);
 }
 
 size_t WipeTower::preferred_band_size_for_filament(int filament_id) const
@@ -7536,7 +7573,7 @@ int WipeTower::get_wall_filament_for_layer(const WipeTowerInfo &layer, int layer
     if (layer_id >= 0 && size_t(layer_id) < m_wall_filament.size() && m_wall_filament[layer_id] >= 0)
         return m_wall_filament[layer_id];
 
-    const bool enforce_height_window = merged_fill_active();
+    const bool enforce_height_window = has_multiple_nozzle_diameters();
     auto fits_this_layer = [this, &layer, layer_id, enforce_height_window](int filament_id) {
         return !enforce_height_window ||
                filament_can_print_height(filament_id, layer_slab_height(layer_id, layer.height));
@@ -7545,7 +7582,7 @@ int WipeTower::get_wall_filament_for_layer(const WipeTowerInfo &layer, int layer
     int candidate_id = -1;
     for (size_t idx = 0; idx < layer.tool_changes.size(); ++ idx) {
         if (idx == 0) {
-            if (layer.tool_changes[idx].old_tool == wall_filament &&
+            if (layer.tool_changes[idx].old_tool == wall_filament && fits_this_layer(wall_filament) &&
                 is_valid_last_layer(int(layer.tool_changes[idx].old_tool), layer_id, layer.z))
                 return wall_filament;
             if (m_filpar[layer.tool_changes[idx].old_tool].category == m_filpar[wall_filament].category &&
@@ -7648,14 +7685,6 @@ int WipeTower::get_block_fill_filament(
             if (can_take_over(int(tool_change.old_tool)))
                 return int(tool_change.old_tool);
         }
-        // Nothing on this layer covers the planned height. Extruding it anyway is the least bad option left
-        // this late - dropping the band would leave a void the tower cannot recover from - but the plan that
-        // got here is wrong, so say so instead of laying it down silently.
-        BOOST_LOG_TRIVIAL(error)
-            << "WipeTower: band " << block.block_key << " on layer " << layer_id << " is planned " << height
-            << " mm high, which no filament visiting that layer can extrude; filament " << fill_filament
-            << " lays it down outside its " << min_layer_height_for_filament(fill_filament) << ".."
-            << max_layer_height_for_filament(fill_filament) << " mm window";
     }
     return fill_filament;
 }
@@ -7921,10 +7950,6 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
         const float wall_height = size_t(m_cur_layer_id) < m_wall_slab_height.size() &&
                                   m_wall_slab_height[m_cur_layer_id] > 0.f ?
                                   m_wall_slab_height[m_cur_layer_id] : m_layer_height;
-        if (wall_idx != -1 && m_merged_slabs_active &&
-            ! filament_can_print_height(wall_idx, wall_height))
-            BOOST_LOG_TRIVIAL(warning) << "WipeTower: no nozzle on layer " << m_cur_layer_id
-                                       << " covers the wall layer height, drawing the wall with filament " << wall_idx;
 
         // this layer has no tool_change
         if (wall_idx == -1) {
@@ -8090,10 +8115,6 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
                         continue;
                     finish_layer_filament = fallback;
                 }
-                if (! filament_can_print_height(finish_layer_filament, block.layer_heights[m_cur_layer_id]))
-                    BOOST_LOG_TRIVIAL(warning) << "WipeTower: filament " << finish_layer_filament << " fills band "
-                                               << block.block_key << " on layer " << m_cur_layer_id << " at "
-                                               << block.layer_heights[m_cur_layer_id] << " mm, outside its nozzle window";
                 // Cancel the block of the last layer
                 if (!is_valid_last_layer(finish_layer_filament, m_cur_layer_id, layer.z)) continue;
                 ToolChangeResult finish_block_tcr;
@@ -8320,7 +8341,7 @@ WipeTower::ToolChangeResult WipeTower::only_generate_out_wall(bool is_new_mode)
     m_out_wall_only_z     = m_z_pos;
     m_out_wall_only_width = wall_width;
 
-    WipeTowerWriter writer(m_layer_height, wall_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting);
+    WipeTowerWriter writer(*this, m_layer_height, wall_width);
     writer.set_extrusion_flow(wall_flow)
         .set_z(m_z_pos)
         .set_initial_tool(m_current_tool)
