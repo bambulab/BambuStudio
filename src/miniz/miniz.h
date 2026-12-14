@@ -534,7 +534,14 @@ typedef struct mz_dummy_time_t_tag
 #define MZ_MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define MZ_CLEAR_OBJ(obj) memset(&(obj), 0, sizeof(obj))
 
-#if MINIZ_USE_UNALIGNED_LOADS_AND_STORES && MINIZ_LITTLE_ENDIAN
+#if MINIZ_USE_UNALIGNED_LOADS_AND_STORES && MINIZ_LITTLE_ENDIAN && defined(MINIZ_UNALIGNED_USE_MEMCPY)
+/* Dereferencing a misaligned mz_uint32* is undefined behavior even on x86 (UBSan reports it when the
+   central directory scan reads a ZIP at an odd offset); memcpy compiles to the same single load. */
+static inline mz_uint16 mz_read_le16_unaligned(const void *p) { mz_uint16 v; memcpy(&v, p, sizeof(v)); return v; }
+static inline mz_uint32 mz_read_le32_unaligned(const void *p) { mz_uint32 v; memcpy(&v, p, sizeof(v)); return v; }
+#define MZ_READ_LE16(p) mz_read_le16_unaligned(p)
+#define MZ_READ_LE32(p) mz_read_le32_unaligned(p)
+#elif MINIZ_USE_UNALIGNED_LOADS_AND_STORES && MINIZ_LITTLE_ENDIAN
 #define MZ_READ_LE16(p) *((const mz_uint16 *)(p))
 #define MZ_READ_LE32(p) *((const mz_uint32 *)(p))
 #else
