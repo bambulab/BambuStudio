@@ -1634,8 +1634,8 @@ private:
                  "can print layers from %.3f to %.3f mm. Adjust the layer heights or use a different nozzle combination."),
             m_tower.printed_layer_z(m_layer_id), m_physical_layer_height, m_filpar[filament].nozzle_diameter, filament + 1,
             m_tower.min_layer_height_for_filament(filament), m_tower.max_layer_height_for_filament(filament));
-        if (m_tower.m_enable_wrapping_detection)
-            message += "\n" + _u8L("Clumping detection prevents the prime tower from merging layers.");
+        if (m_tower.m_enable_wrapping_detection && m_layer_id < m_tower.m_wrapping_detection_layers)
+            message += "\n" + _u8L("Clumping detection requires a prime tower on each layer in the probing range.");
         if (m_tower.m_enable_timelapse_print)
             message += "\n" + _u8L("Smooth timelapse prevents the prime tower from merging layers.");
         if (m_tower.m_sparse_layers_skipped)
@@ -1933,7 +1933,7 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     //wipe_volumes(flush_matrix)
     m_enable_timelapse_print(config.timelapse_type.value == TimelapseType::tlSmooth),
     m_enable_wrapping_detection(config.enable_wrapping_detection),
-    m_wrapping_detection_layers(config.wrapping_detection_layers.value && (config.wrapping_exclude_area.values.size() > 2)),
+    m_wrapping_detection_layers(config.wrapping_detection_layers.value),
     m_slice_used_filaments(slice_used_filaments.size()),
     m_is_multi_extruder(config.nozzle_diameter.size() > 1),
     m_use_gap_wall(config.prime_tower_skip_points.value),
@@ -5748,53 +5748,35 @@ void WipeTower::generate_wipe_tower_blocks(bool add_solid_flag)
             }
             return slab_touches_bed(layer_id, height);
         };
+        // The dense floor and contact layers need actual neighbors. Compaction removes sparse
+        // layers, and post-probe merges can combine several grid steps into one tower layer.
+        std::vector<int> fill_layers;
+        fill_layers.reserve(m_plan.size());
+        for (int i = 0; i < int(m_plan.size()); ++i) {
+            if ((m_sparse_layers_skipped && m_plan[i].tool_changes.empty()) ||
+                (m_enable_wrapping_detection && layer_is_skipped(i)))
+                continue;
+            fill_layers.push_back(i);
+        }
         for (WipeTowerBlock &block : m_wipe_tower_blocks) {
             const int block_category = decode_block_category(block.block_key);
             auto      solid_has_band = [&](int layer_id) {
                 return merged_fill ? layers_used_categories[layer_id].count(block_category) > 0 :
                                      layers_used_tools[layer_id].count(block.block_key) > 0;
             };
-            for (int layer_id = 0; layer_id < all_layer_category_to_depth.size(); ++layer_id) {
-                std::unordered_map<int, float> &category_to_depth = all_layer_category_to_depth[layer_id];
-                if (m_sparse_layers_skipped) {
-                    // A compacted tower drops every layer without a tool change, so the dense floor has to go on
-                    // a layer that prints, and the bands above it are the next printed layers, not planned ones.
-                    if (!m_plan[layer_id].tool_changes.empty() &&
-                        category_to_depth[block.block_key] < block.layer_depths[layer_id] - m_perimeter_width) {
-                        const bool cur_has_category = solid_has_band(layer_id);
-                        int        printed_above    = 0;
-                        for (int up = layer_id + 1; up < int(all_layer_category_to_depth.size()) && printed_above < solid_infill_layer_low; ++up) {
-                            if (m_plan[up].tool_changes.empty())
-                                continue;
-                            ++printed_above;
-                            if (cur_has_category != solid_has_band(up)) {
-                                block.layers_type[layer_id] = WipeTowerLayerType::Solid;
-                                break;
-                            }
-                        }
-                    }
-                } else if (category_to_depth[block.block_key] < block.layer_depths[layer_id] - m_perimeter_width) {
+            for (int step = 0; step < int(fill_layers.size()); ++step) {
+                const int layer_id = fill_layers[step];
+                if (all_layer_category_to_depth[layer_id][block.block_key] < block.layer_depths[layer_id] - m_perimeter_width) {
                     const bool cur_has_category = solid_has_band(layer_id);
-                    for (int layer_count = solid_infill_layer_low; layer_count > 0; --layer_count) {
-                        if (layer_id + layer_count >= int(all_layer_category_to_depth.size()))
-                            continue;
-                        const bool up_has_category = solid_has_band(layer_id + layer_count);
-                        if (cur_has_category != up_has_category) {
+                    for (int up = step + 1; up < int(fill_layers.size()) && up <= step + solid_infill_layer_low; ++up) {
+                        if (cur_has_category != solid_has_band(fill_layers[up])) {
                             block.layers_type[layer_id] = WipeTowerLayerType::Solid;
                             break;
                         }
                     }
                 }
-                // A compacted tower only prints the layers carrying a tool change, so a band lands on the last
-                // of those, or on the bed when there is none, never on the planned layer right below.
-                int prev_layer = layer_id - 1;
-                if (m_sparse_layers_skipped) {
-                    if (m_plan[layer_id].tool_changes.empty())
-                        continue;
-                    while (prev_layer >= 0 && m_plan[prev_layer].tool_changes.empty())
-                        --prev_layer;
-                }
-                if (prev_layer >= 0) {
+                if (step > 0) {
+                    const int prev_layer = fill_layers[step - 1];
                     bool cur_has_block_category = layers_used_categories[layer_id].count(block_category);
                     bool pre_has_block_category = layers_used_categories[prev_layer].count(block_category);
                     // A merged slab reaching down to the bed lands on nothing, whatever the layers it spans held.
@@ -5976,9 +5958,10 @@ void WipeTower::plan_tower_ladder()
 
     // With one diameter every layer is printable by whatever fills it, so leave the tower untouched.
     // Skipping sparse layers collapses the tower's z ladder after the fact (see
-    // compute_compacted_wipe_tower_z); that ladder and this one cannot both be applied. Smooth timelapse
-    // and wrapping detection both need the tower present on every single layer, so they rule dropping out.
-    if (!merged_fill_active())
+    // compute_compacted_wipe_tower_z); that ladder and this one cannot both be applied.
+    if (!has_multiple_nozzle_diameters() || m_sparse_layers_skipped || m_enable_timelapse_print)
+        return;
+    if (m_enable_wrapping_detection && (m_slice_used_filaments <= 1 || m_wrapping_detection_layers <= 0))
         return;
 
     std::vector<int> loaded_filament(layer_count, -1);
@@ -5998,8 +5981,14 @@ void WipeTower::plan_tower_ladder()
         heights.push_back(info.height);
 
     int run_begin = m_foundation_required ? first_layer + 1 : first_layer;
+    // ToolOrdering reserves the first wrapping_detection_layers for post-probe wiping.
+    // Keep those visits intact. Only merge whole layers later, never individual walls or bands.
+    if (m_enable_wrapping_detection)
+        run_begin = std::max(run_begin, m_wrapping_detection_layers);
     while (run_begin < layer_count) {
-        while (run_begin < layer_count && !m_plan[run_begin].tool_changes.empty())
+        while (run_begin < layer_count &&
+               (!m_plan[run_begin].tool_changes.empty() ||
+                (m_enable_wrapping_detection && filament_can_print_height(loaded_filament[run_begin], m_plan[run_begin].height))))
             ++run_begin;
         if (run_begin >= layer_count)
             break;

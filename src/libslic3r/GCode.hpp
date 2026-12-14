@@ -104,6 +104,7 @@ public:
 
     std::string prime(GCode &gcodegen);
     void next_layer() { ++ m_layer_idx; m_tool_change_idx = 0; }
+    bool current_layer_is_empty() const { return size_t(m_layer_idx) < m_tool_changes.size() && m_tool_changes[m_layer_idx].empty(); }
     std::string tool_change(GCode &gcodegen, int extruder_id, bool finish_layer);
     bool is_empty_wipe_tower_gcode(GCode &gcodegen, int extruder_id, bool finish_layer);
     std::string finalize(GCode &gcodegen);
