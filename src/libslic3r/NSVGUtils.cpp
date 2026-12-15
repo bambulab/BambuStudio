@@ -596,6 +596,22 @@ using namespace Slic3r; // Polygon + Vec2f
 
 Point::coord_type to_coor(float val, double scale) { return static_cast<Point::coord_type>(std::round(val * scale)); }
 
+// Largest scaled coordinate, and largest stroke reach, an SVG may produce: 2^28 units, about 2.7 m.
+// coord_t is 32 bit, and Clipper adds and offsets coordinates in it (Area(), DoMiter()), so a
+// file with huge numbers would overflow there. Keeping coordinates and reach each under 2^28
+// leaves room for that arithmetic. Nothing printable comes close.
+constexpr double max_svg_coord = double(1 << 28);
+
+// A path that would not fit is dropped, as are NaN coordinates. Bounds are NanoSVG's tight
+// bounds of the curve, which hold every point flattening emits.
+bool fits_coord_range(const NSVGpath &path, double scale)
+{
+    for (float b : path.bounds)
+        if (!(std::abs(b * scale) <= max_svg_coord))
+            return false;
+    return true;
+}
+
 bool need_flattening(float tessTol, const Vec2f &p1, const Vec2f &p2, const Vec2f &p3, const Vec2f &p4) {
     // f .. first
     // s .. second
@@ -673,6 +689,8 @@ LinesPath linearize_path(NSVGpath *first_path, const NSVGLineParams &param)
     // multiple use of allocated memmory for points between paths
     Points points;
     for (NSVGpath *path = first_path; path != NULL; path = path->next) {
+        if (!fits_coord_range(*path, param.scale))
+            continue;
         // Flatten path
         Point::coord_type x = to_coor(path->pts[0], param.scale);
         Point::coord_type y = to_coor(path->pts[1], param.scale);
@@ -849,13 +867,19 @@ HealedExPolygons stroke_to_expolygons(const LinesPath &lines_path, const NSVGsha
     case NSVGlineJoin::NSVG_JOIN_ROUND: join_type = ClipperLib::JoinType::jtRound; break;
     }
 
-    double mitter = shape.miterLimit * param.scale;
+    float stroke_width = static_cast<float>(shape.strokeWidth * param.scale);
+    if (!(stroke_width / 2 <= max_svg_coord))
+        return {};
+
+    // SVG's miterlimit and Clipper's MiterLimit are the same ratio: how far the miter tip may reach,
+    // in half stroke widths. It is not a length, so it is not scaled. Capped so the tip stays in
+    // range however sharp the corner.
+    double mitter = std::min<double>(shape.miterLimit, max_svg_coord / std::max(stroke_width / 2, 1.f));
     if (join_type == ClipperLib::JoinType::jtRound) {
         // mitter is used as ArcTolerance
         // http://www.angusj.com/delphi/clipper/documentation/Docs/Units/ClipperLib/Classes/ClipperOffset/Properties/ArcTolerance.htm
         mitter = std::pow(param.tesselation_tolerance, 1/3.);
     }
-    float stroke_width = static_cast<float>(shape.strokeWidth * param.scale);
 
     ClipperLib::EndType end_type = ClipperLib::EndType::etOpenButt;
     switch (static_cast<NSVGlineCap>(shape.strokeLineCap)) {
