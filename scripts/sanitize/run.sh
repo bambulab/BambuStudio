@@ -57,8 +57,8 @@ if [[ -d /proc ]] && command -v gdb >/dev/null; then
 fi
 trap '[[ -n "$WATCHDOG" ]] && kill "$WATCHDOG"; [[ -n "$OUT" ]] && rm -rf "$OUT"' EXIT
 
-# These suites are EXCLUDE_FROM_ALL because they no longer compile (see their CMakeLists.txt).
-NOT_BUILT='^(fff_print_tests|libnest2d_tests|libslic3r_tests|libslic3r_cut_mesh_tests|libslic3r_meshboolean_tests|sla_print_tests)$'
+# This suite is EXCLUDE_FROM_ALL because it no longer compiles (see its CMakeLists.txt).
+NOT_BUILT='^(fff_print_tests)$'
 
 echo "== ctest ($BUILD)"
 ctest --test-dir "$BUILD" --output-on-failure -E "$NOT_BUILT" || failures+=("ctest")

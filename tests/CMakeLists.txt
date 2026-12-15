@@ -61,11 +61,11 @@ add_subdirectory(nozzle_inventory)
 add_subdirectory(libslic3r_utils)
 add_subdirectory(alert_dialog_gallery EXCLUDE_FROM_ALL) # interactive, build explicitly
 
-# These suites were not kept in sync with libslic3r after the fork and no longer compile.
-# They are left out of the default build; build a target explicitly to work on reviving it.
-add_subdirectory(libnest2d EXCLUDE_FROM_ALL)
-add_subdirectory(libslic3r EXCLUDE_FROM_ALL)
-add_subdirectory(sla_print EXCLUDE_FROM_ALL)
+# Suites inherited from PrusaSlicer. Cases that test behavior Bambu changed on purpose are tagged
+# [NotWorking], with the reason beside each, and their ctest runs exclude that tag.
+add_subdirectory(libnest2d)
+add_subdirectory(libslic3r)
+add_subdirectory(sla_print)
 
 add_subdirectory(cpp17 EXCLUDE_FROM_ALL)    # does not have to be built all the time
 # add_subdirectory(example)
