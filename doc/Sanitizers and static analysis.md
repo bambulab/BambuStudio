@@ -1,11 +1,13 @@
 # Sanitizers and static analysis
 
-Two tools catch memory and lifetime bugs before users hit them:
+Three tools catch memory, lifetime and threading bugs before users hit them:
 
 - **ASan + UBSan** (runtime). They catch use-after-free, double free, buffer overflows, use of a
   stack object after it goes out of scope, and undefined behavior such as signed overflow, bad
   casts and misaligned access. They only see code that runs, so run the app and the CLI, not
   just the tests.
+- **TSan** (runtime). It catches data races between threads, which in the slicer usually means
+  between TBB tasks.
 - **clang-tidy** (static). It runs the clang static analyzer and a few `bugprone` checks
   (use-after-move, dangling handles and similar) on the lines a branch changes. It analyzes one
   file at a time, so it misses a null pointer that comes from another file.
@@ -89,6 +91,31 @@ On aarch64 Linux the instrumented app is larger than GNU ld's branch range and f
 (`-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld`). oneTBB builds with GCC's `-flto`, which lld cannot
 read, so first rebuild the TBB dep with `-DTBB_STRICT=OFF -DCMAKE_CXX_FLAGS=-ffat-lto-objects
 -DCMAKE_C_FLAGS=-ffat-lto-objects`. x86_64 does not need either.
+
+## ThreadSanitizer
+
+Slicing runs almost entirely on TBB, so data races there change output from run to run or crash
+rarely. TSan finds them, but it cannot be combined with ASan, so it has its own preset and build
+directory. It also needs TBB's own synchronization instrumented, or it reports every hand-off
+between tasks as a race. Build a TSan copy of the oneTBB dep first, from the source the deps
+build downloaded:
+
+```shell
+cmake -S deps/build/arm64/dep_TBB-prefix/src/dep_TBB -B build/tsan-tbb/build -G Ninja \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DTBB_TEST=OFF \
+    -DTBB_BUILD_SHARED=OFF -DBUILD_SHARED_LIBS=OFF -DTBB_SANITIZE=thread \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_INSTALL_PREFIX=$PWD/build/tsan-tbb/usr/local
+cmake --build build/tsan-tbb/build --target install
+cmake --preset tsan-macos      # finds TBB in build/tsan-tbb first
+cmake --build build/arm64-tsan --target BambuStudio
+```
+
+Then slice with the CLI as `run.sh` does, after `source scripts/sanitize/env.sh`. TSan prints
+each race and keeps going; a run with any report ends with an error. `scripts/sanitize/tsan.supp`
+hides one family of false reports from oneTBB's Mach semaphores on macOS; its comment explains
+them. A report whose two stacks are both in our code is worth reading even when the output
+looks right: the result of a race depends on timing.
 
 ## clang-tidy on your change
 

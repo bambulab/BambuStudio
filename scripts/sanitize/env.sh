@@ -1,4 +1,4 @@
-# Sanitizer runtime options for the asan-* presets. Source this before running the
+# Sanitizer runtime options for the asan-* and tsan-* presets. Source this before running the
 # instrumented app by hand:
 #   source scripts/sanitize/env.sh
 #   build/arm64-asan/src/BambuStudio.app/Contents/MacOS/BambuStudio
@@ -22,5 +22,9 @@ fi
 
 export ASAN_OPTIONS="abort_on_error=1:halt_on_error=1:handle_abort=1:detect_leaks=${_detect_leaks}:check_initialization_order=1:detect_stack_use_after_return=${_use_after_return}"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+# ThreadSanitizer: every report is printed and the run goes on, since one slice can race in
+# several places; a run with any report still exits with an error. See tsan.supp for the
+# suppressions.
+export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:suppressions=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/tsan.supp"
 
 unset _detect_leaks _use_after_return
