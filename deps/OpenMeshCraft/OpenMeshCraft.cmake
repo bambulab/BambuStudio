@@ -293,6 +293,7 @@ bambustudio_add_cmake_project(OpenMeshCraft
   COMMAND git apply ${OMC_DIRECTORY_FLAG} --verbose --ignore-space-change --whitespace=fix
     ${_OMC_DIR}/0001-OpenMeshCraft-coplanar-crash-fix.patch
     ${_OMC_DIR}/0002-OpenMeshCraft-coincident-winding-labels-export.patch
+    ${_OMC_DIR}/0003-windows-headers-global-namespace.patch
   CMAKE_ARGS
     -DOMC_BUILD_TEST=OFF
     -DOMC_MASTER_PROJECT=OFF
@@ -305,3 +306,4 @@ bambustudio_add_cmake_project(OpenMeshCraft
 if(MSVC)
   add_debug_dep(dep_OpenMeshCraft)
 endif()
+

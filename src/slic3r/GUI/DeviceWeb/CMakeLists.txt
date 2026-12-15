@@ -96,24 +96,11 @@ function(prepare_node_env)
         endif()
 
         message(STATUS "Extracting Node.js...")
-        if(WIN32)
-            execute_process(
-                COMMAND powershell -NoProfile -Command
-                        "Expand-Archive -Path '${NODE_CACHE_DIR}/${NODE_ARCHIVE_NAME}' -DestinationPath '${NODE_CACHE_DIR}' -Force"
-                WORKING_DIRECTORY "${NODE_CACHE_DIR}"
-                RESULT_VARIABLE extract_result
-                OUTPUT_VARIABLE extract_output
-                ERROR_VARIABLE extract_error
-            )
-        else()
-            execute_process(
-                COMMAND tar -xf "${NODE_ARCHIVE_NAME}"
-                WORKING_DIRECTORY "${NODE_CACHE_DIR}"
-                RESULT_VARIABLE extract_result
-                OUTPUT_VARIABLE extract_output
-                ERROR_VARIABLE extract_error
-            )
-        endif()
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E tar xf "${NODE_CACHE_DIR}/${NODE_ARCHIVE_NAME}"
+            WORKING_DIRECTORY "${NODE_CACHE_DIR}"
+            RESULT_VARIABLE extract_result
+            ERROR_VARIABLE extract_error)
 
         if(NOT extract_result EQUAL 0)
             message(FATAL_ERROR "Failed to extract Node.js archive: ${extract_error}")
@@ -421,3 +408,4 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/DeviceWeb/ViewModels/PrintQueue/PrintQueueVM.hpp
 )
 set(SLIC3R_GUI_SOURCES ${SLIC3R_GUI_SOURCES} PARENT_SCOPE)
+
