@@ -373,6 +373,11 @@ if (SLIC3R_UBSAN AND NOT MSVC)
     endif ()
     add_compile_options(${_slic3r_ubsan_flags})
     add_link_options(${_slic3r_ubsan_flags})
+    if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # Harmless UB inside third-party headers that a run-time suppression cannot reach under
+        # -fno-sanitize-recover; each entry says why (oneTBB's hash map marker pointer, for one).
+        add_compile_options("-fsanitize-ignorelist=${CMAKE_SOURCE_DIR}/scripts/sanitize/ubsan_ignorelist.txt")
+    endif ()
 endif ()
 
 if (SLIC3R_HARDENED_STDLIB AND NOT MSVC)
