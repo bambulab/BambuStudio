@@ -90,6 +90,32 @@ On aarch64 Linux the instrumented app is larger than GNU ld's branch range and f
 read, so first rebuild the TBB dep with `-DTBB_STRICT=OFF -DCMAKE_CXX_FLAGS=-ffat-lto-objects
 -DCMAKE_C_FLAGS=-ffat-lto-objects`. x86_64 does not need either.
 
+## Fuzzing the file loaders
+
+The loaders read files people download from anywhere, so they should survive any input.
+libFuzzer feeds each one generated files, guided by which branches the previous inputs reached,
+and ASan and UBSan report what goes wrong. `tests/fuzz` has a harness for STL, OBJ, 3MF and SVG
+import, each calling the loader the way the app does.
+
+```shell
+brew install llvm                     # macOS: Apple's clang has no libFuzzer runtime
+cmake --preset fuzz-macos             # writes build/arm64-fuzz; every target gets coverage
+cmake --build build/arm64-fuzz --target fuzz_stl fuzz_obj fuzz_3mf fuzz_svg
+scripts/sanitize/fuzz.sh stl 3600     # format, seconds to run
+```
+
+The corpus starts from the matching files in `tests/data` and `resources/images` and grows in
+`build/arm64-fuzz/fuzz-corpus`; keep it between runs to pick up where the last one stopped.
+Findings are written to `build/arm64-fuzz/fuzz-crashes/<format>`, and the run keeps going after
+one. Replay a finding to get its report again:
+
+```shell
+source scripts/sanitize/env.sh
+build/arm64-fuzz/tests/fuzz/fuzz_stl build/arm64-fuzz/fuzz-crashes/stl/<file>
+```
+
+A fixed finding makes a good regression test: add the input to `tests/data`.
+
 ## clang-tidy on your change
 
 ```shell
