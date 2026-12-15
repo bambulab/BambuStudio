@@ -309,3 +309,21 @@ TEST_CASE("Simplified cube should not be empty.", "[its]")
     its_quadric_edge_collapse(its, wanted_count, &max_error);
     CHECK(!its.indices.empty());
 }
+
+TEST_CASE("Face neighbors of an edge shared by three faces", "[its]")
+{
+    // Faces 0, 1 and 2 share the edge (0, 1). Face 0 runs it 0 -> 1, faces 1 and 2 run it
+    // 1 -> 0, so either could pair with face 0. The index pairs it with the lower one, face 1,
+    // and leaves face 2's edge open, whether it is built in parallel or not.
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.5f, 1.f, 0.f}, {0.5f, -1.f, 0.f}, {0.5f, 0.f, 1.f}};
+    its.indices  = {{0, 1, 2}, {1, 0, 3}, {1, 0, 4}};
+
+    const std::vector<Vec3i> seq = its_face_neighbors(its);
+    const std::vector<Vec3i> par = its_face_neighbors_par(its);
+    CHECK(par == seq);
+
+    CHECK(seq[0] == Vec3i(1, -1, -1));
+    CHECK(seq[1] == Vec3i(0, -1, -1));
+    CHECK(seq[2] == Vec3i(-1, -1, -1));
+}
