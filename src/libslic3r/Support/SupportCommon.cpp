@@ -127,8 +127,25 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             return nullptr;
         };
         const bool istree = is_tree(config.support_type);
+        // Match each intermediate layer to the precomputed (Organic) top interface layers at its height
+        // here, in order, not in the parallel loop. insert_layer() writes into the matched layer,
+        // print_z included, and a search from another task reading those print_z at the same time
+        // was a data race.
+        auto resolve_same_layers = [&intermediate_layers](const SupportGeneratorLayersPtr &layers) {
+            std::vector<SupportGeneratorLayer*> out(intermediate_layers.size(), nullptr);
+            int idx = -1;
+            for (size_t i = 0; i < intermediate_layers.size() && ! layers.empty(); ++ i) {
+                const coordf_t print_z = intermediate_layers[i]->print_z;
+                idx = idx_higher_or_equal(layers, idx, [print_z](const SupportGeneratorLayer *layer) { return layer->print_z > print_z - EPSILON; });
+                if (idx < int(layers.size()) && layers[idx]->print_z < print_z + EPSILON)
+                    out[i] = layers[idx];
+            }
+            return out;
+        };
+        const std::vector<SupportGeneratorLayer*> top_interface_same_layer      = resolve_same_layers(top_interface_layers);
+        const std::vector<SupportGeneratorLayer*> top_base_interface_same_layer = resolve_same_layers(top_base_interface_layers);
         tbb::parallel_for(tbb::blocked_range<int>(0, int(intermediate_layers.size())),
-            [&bottom_contacts, &top_contacts, &top_interface_layers, &top_base_interface_layers, &intermediate_layers, &insert_layer, &support_params,
+            [&bottom_contacts, &top_contacts, &top_interface_same_layer, &top_base_interface_same_layer, &intermediate_layers, &insert_layer, &support_params,
              snug_supports, &interface_layers, &base_interface_layers, &istree](const tbb::blocked_range<int>& range) {
                 // Gather the top / bottom contact layers intersecting with num_interface_layers resp. num_interface_layers_only intermediate layers above / below
                 // this intermediate layer.
@@ -136,10 +153,6 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                 auto idx_top_contact_first        = -1;
                 // Index of the first bottom contact layer intersecting the current intermediate layer.
                 auto idx_bottom_contact_first     = -1;
-                // Index of the first top interface layer intersecting the current intermediate layer.
-                auto idx_top_interface_first      = -1;
-                // Index of the first top contact interface layer intersecting the current intermediate layer.
-                auto idx_top_base_interface_first = -1;
                 auto num_intermediate = int(intermediate_layers.size());
                 for (int idx_intermediate_layer = range.begin(); idx_intermediate_layer < range.end(); ++ idx_intermediate_layer) {
                     SupportGeneratorLayer &intermediate_layer = *intermediate_layers[idx_intermediate_layer];
@@ -219,16 +232,8 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                             polygons_append(bottom_contact_layer.print_z - EPSILON > bottom_interface_z ? polygons_bottom_contact_projected_interface : polygons_bottom_contact_projected_base, bottom_contact_layer.polygons);
                         }
                     }
-                    auto resolve_same_layer = [](SupportGeneratorLayersPtr &layers, int &idx, coordf_t print_z) -> SupportGeneratorLayer* {
-                        if (! layers.empty()) {
-                            idx = idx_higher_or_equal(layers, idx, [print_z](const SupportGeneratorLayer *layer) { return layer->print_z > print_z - EPSILON; });
-                            if (idx < int(layers.size()) && layers[idx]->print_z < print_z + EPSILON)
-                                return layers[idx];
-                        }
-                        return nullptr;
-                    };
-                    SupportGeneratorLayer *top_interface_layer      = resolve_same_layer(top_interface_layers, idx_top_interface_first, intermediate_layer.print_z);
-                    SupportGeneratorLayer *top_base_interface_layer = resolve_same_layer(top_base_interface_layers, idx_top_base_interface_first, intermediate_layer.print_z);
+                    SupportGeneratorLayer *top_interface_layer      = top_interface_same_layer[idx_intermediate_layer];
+                    SupportGeneratorLayer *top_base_interface_layer = top_base_interface_same_layer[idx_intermediate_layer];
                     SupportGeneratorLayer *interface_layer          = nullptr;
                     if (! polygons_bottom_contact_projected_interface.empty() || ! polygons_top_contact_projected_interface.empty() ||
                         (top_interface_layer && ! top_interface_layer->polygons.empty())) {
