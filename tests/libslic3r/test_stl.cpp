@@ -55,3 +55,19 @@ SCENARIO("Reading an STL file", "[stl]") {
 		}
 	}
 }
+
+// Inputs the STL fuzzer (tests/fuzz) found. Loading them may fail, but must not crash or run into
+// undefined behavior, which the sanitizer builds turn into a crash.
+TEST_CASE("Broken STL files load without crashing", "[stl]")
+{
+	SECTION("repair removes every facet") {
+		// Volume was computed from facet 0 of an empty mesh.
+		Slic3r::Model model;
+		Slic3r::load_stl(stl_path("broken/all-facets-removed.stl").c_str(), &model);
+	}
+	SECTION("a vertex far from the rest") {
+		// Its cell in the grid for joining nearby edges did not fit an int.
+		Slic3r::Model model;
+		REQUIRE(Slic3r::load_stl(stl_path("broken/far-vertex.stl").c_str(), &model));
+	}
+}
