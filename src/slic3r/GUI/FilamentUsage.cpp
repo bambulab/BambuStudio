@@ -135,9 +135,9 @@ double PrintRecord::fraction() const
     case Printing: return 0; // counted once it ends
     case Failed:
     case Cancelled:
-        // The history has no progress, only times. A print that has just
-        // finished is also reported as 4 for a while: it is then close to 1
-        // and becomes exact on the next refresh.
+        // The history has no progress, only times. A print that is running or
+        // has just finished can also be reported as 4, with an end shortly
+        // after the start: it becomes exact on a later refresh.
         if (estimate <= 0 || start <= 0 || end < start) return 1;
         return std::min(1.0, static_cast<double>(end - start) / static_cast<double>(estimate));
     default: return 1;
@@ -209,7 +209,7 @@ void FilamentLedger::from_json(const json& j)
         r.full_grams = get_number(s, "full_grams", 1000);
         r.tare_grams = get_number(s, "tare_grams");
         r.archived   = s.value("archived", false);
-        for (const json& w : s.at("weighings")) r.weighings.push_back({get_int(w, "time"), get_number(w, "grams")});
+        for (const json& w : s.at("weighings")) r.weighings.push_back({get_int(w, "time"), get_number(w, "grams"), static_cast<int>(get_int(w, "running"))});
         l.m_spools.push_back(std::move(r));
     }
     for (const json& m : j.at("loads"))
@@ -237,7 +237,11 @@ json FilamentLedger::to_json() const
         json s = {{"id", r.id},       {"name", r.name},             {"material", r.material},     {"color", r.color},
                   {"price", r.price}, {"full_grams", r.full_grams}, {"tare_grams", r.tare_grams}, {"archived", r.archived},
                   {"weighings", json::array()}};
-        for (const SpoolWeighing& w : r.weighings) s["weighings"].push_back({{"time", w.time}, {"grams", w.grams}});
+        for (const SpoolWeighing& w : r.weighings) {
+            json weighing = {{"time", w.time}, {"grams", w.grams}};
+            if (w.running != SpoolWeighing::Prorate) weighing["running"] = w.running;
+            s["weighings"].push_back(std::move(weighing));
+        }
         j["spools"].push_back(std::move(s));
     }
     for (const SpoolLoad& m : m_loads)
@@ -381,10 +385,10 @@ void FilamentLedger::load_spool(const std::string& dev_id, const std::string& sl
     m_loads = std::move(loads);
 }
 
-void FilamentLedger::weigh_spool(const std::string& spool_id, int64_t time, double grams)
+void FilamentLedger::weigh_spool(const std::string& spool_id, int64_t time, double grams, int running)
 {
     if (SpoolRecord* s = find_spool(spool_id)) {
-        s->weighings.push_back({time, grams});
+        s->weighings.push_back({time, grams, running});
         std::stable_sort(s->weighings.begin(), s->weighings.end(),
                          [](const SpoolWeighing& a, const SpoolWeighing& b) { return a.time < b.time; });
     }
@@ -437,14 +441,42 @@ UsageTotals FilamentLedger::spool_totals(const std::string& spool_id) const
     return t;
 }
 
+const PrintRecord* FilamentLedger::running_print(const std::string& spool_id, int64_t now) const
+{
+    for (const PrintRecord& p : m_prints) { // newest first, and only the newest one can be running
+        if (p.is_manual() || p.start <= 0 || p.start > now) continue;
+        for (const FilamentUse& u : p.uses) {
+            const SpoolRecord* s = spool_of(p, u);
+            if (!s || s->id != spool_id) continue;
+            if (p.status == PrintRecord::Printing) return &p;
+            // See fraction(): 4 does not tell a cancelled print from a running one.
+            return p.status == PrintRecord::Cancelled && now - p.start < p.estimate + p.estimate / 2 ? &p : nullptr;
+        }
+    }
+    return nullptr;
+}
+
+// Part of the print that came off the spool after the weighing, 0..1.
+static double share_after(const PrintRecord& p, const SpoolWeighing& w)
+{
+    if (p.start >= w.time) return 1;
+    if (p.start <= 0 || p.end <= w.time) return 0;
+    switch (w.running) {
+    case SpoolWeighing::Subtract: return 1;
+    case SpoolWeighing::Included: return 0;
+    default: return static_cast<double>(p.end - w.time) / static_cast<double>(p.end - p.start);
+    }
+}
+
 double FilamentLedger::remaining_grams(const SpoolRecord& spool) const
 {
     const SpoolWeighing base = spool.weighings.empty() ? SpoolWeighing{0, spool.full_grams} : spool.weighings.back();
     double              left = base.grams;
     for (const PrintRecord& p : m_prints) {
-        if (p.start < base.time) continue;
+        const double share = share_after(p, base);
+        if (share <= 0) continue;
         for (const FilamentUse& u : p.uses)
-            if (spool_of(p, u) == &spool) left -= p.grams(u);
+            if (spool_of(p, u) == &spool) left -= p.grams(u) * share;
     }
     return left;
 }

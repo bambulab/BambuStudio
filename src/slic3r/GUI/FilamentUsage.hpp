@@ -56,8 +56,16 @@ struct PrintRecord
 
 struct SpoolWeighing
 {
+    // What a print that was running at that moment still takes off the weight.
+    enum Running {
+        Prorate  = 0, // the part printed afterwards: the spool was on a scale
+        Subtract = 1, // all of it: the weight does not know about the print
+        Included = 2  // nothing: the weight already has the whole print taken off
+    };
+
     int64_t time{0};
     double  grams{0}; // filament only, without the empty spool
+    int     running{Prorate};
 };
 
 struct SpoolRecord
@@ -124,7 +132,7 @@ public:
     std::string add_spool(SpoolRecord spool); // returns the new id
     void        remove_spool(const std::string& id);
     void        load_spool(const std::string& dev_id, const std::string& slot, const std::string& spool_id, int64_t from);
-    void        weigh_spool(const std::string& spool_id, int64_t time, double grams);
+    void        weigh_spool(const std::string& spool_id, int64_t time, double grams, int running = SpoolWeighing::Prorate);
 
     // Spool that fed this use: the hand-picked one, else whatever was loaded
     // in the slot when the print started. Null when unknown.
@@ -132,7 +140,9 @@ public:
     // Slot the spool sits in now. False when it is not loaded.
     bool               current_slot(const std::string& spool_id, std::string& dev_id, std::string& slot) const;
     UsageTotals        spool_totals(const std::string& spool_id) const;
-    // Last weighing minus the prints started after it. Negative when the
+    // The print that is, or may be, using the spool right now. Null when there is none.
+    const PrintRecord* running_print(const std::string& spool_id, int64_t now) const;
+    // Last weighing minus what was printed after it. Negative when the
     // prints used more than the spool was said to have.
     double             remaining_grams(const SpoolRecord& spool) const;
 

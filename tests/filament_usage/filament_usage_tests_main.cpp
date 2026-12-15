@@ -164,6 +164,48 @@ TEST_CASE("Weighing a spool restarts its count", "[FilamentUsage]")
     REQUIRE(l.spool_totals(a).grams == Approx(60));
 }
 
+TEST_CASE("A weight entered during a print still counts that print", "[FilamentUsage]")
+{
+    // As the cloud reports it: cancelled after 34 s while it runs, finished later.
+    const json     running  = task(9, "2026-12-15T14:50:20Z", "2026-12-15T14:50:54Z", 4, 54, 10290);
+    const json     finished = task(9, "2026-12-15T14:50:00Z", "2026-12-15T17:30:00Z", 2, 54, 10290);
+    const int64_t  weighed  = utc("2026-12-15T16:10:00Z"); // half way
+    FilamentLedger l;
+    const auto     a = l.add_spool(spool("A", 1000, utc("2026-12-10T00:00:00Z")));
+    l.load_spool(DEV, "ext:255", a, utc("2026-12-10T00:00:00Z"));
+    l.merge_cloud_tasks(reply({running}));
+    REQUIRE(l.running_print(a, weighed) == l.find_print("9"));
+
+    auto left_at_the_end = [&](int mode) {
+        l.weigh_spool(a, weighed, 728, mode);
+        REQUIRE(l.remaining_grams(*l.find_spool(a)) == Approx(728));
+        FilamentLedger copy;
+        copy.from_json(json::parse(l.to_json().dump()));
+        copy.merge_cloud_tasks(reply({finished}));
+        REQUIRE(copy.running_print(a, weighed) == nullptr);
+        return copy.remaining_grams(*copy.find_spool(a));
+    };
+    SECTION("on a scale, only the rest of it") { REQUIRE(left_at_the_end(SpoolWeighing::Prorate) == Approx(701)); }
+    SECTION("all of it") { REQUIRE(left_at_the_end(SpoolWeighing::Subtract) == Approx(674)); }
+    SECTION("nothing when the weight has it already") { REQUIRE(left_at_the_end(SpoolWeighing::Included) == Approx(728)); }
+}
+
+TEST_CASE("Only a recent unfinished print can be running", "[FilamentUsage]")
+{
+    FilamentLedger l;
+    const auto     a = l.add_spool(spool("A", 1000, utc("2026-12-01T00:00:00Z")));
+    l.load_spool(DEV, "ext:255", a, utc("2026-12-01T00:00:00Z"));
+    REQUIRE(l.running_print(a, utc("2026-12-01T00:00:00Z")) == nullptr);
+    l.merge_cloud_tasks(reply({task(1, "2026-12-01T10:00:00Z", "", 1, 10, 3600)}));
+    REQUIRE(l.running_print(a, utc("2026-12-01T10:30:00Z")) != nullptr);
+    REQUIRE(l.running_print("spool-99", utc("2026-12-01T10:30:00Z")) == nullptr);
+
+    // A newer print on the same spool means that the older one is over.
+    l.merge_cloud_tasks(reply({task(2, "2026-12-02T10:00:00Z", "2026-12-02T10:05:00Z", 4, 10, 3600)}));
+    REQUIRE(l.running_print(a, utc("2026-12-02T10:30:00Z")) == l.find_print("2"));
+    REQUIRE(l.running_print(a, utc("2026-12-02T12:00:00Z")) == nullptr);
+}
+
 TEST_CASE("A measured print weight replaces the sliced one and survives a refresh", "[FilamentUsage]")
 {
     FilamentLedger l                      = three_prints();

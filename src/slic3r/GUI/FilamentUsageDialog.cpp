@@ -239,13 +239,13 @@ wxWindow* FilamentUsageDialog::create_prints_page(wxWindow* parent)
     wxBoxSizer* buttons = nullptr;
     wxPanel*    page    = create_list_page(parent, m_print_list, buttons);
     add_column(m_print_list, _L("Date"), 125);
-    add_column(m_print_list, _L("Print"), 285);
-    add_column(m_print_list, _L("Status"), 80);
-    add_column(m_print_list, _L("Slot"), 115);
-    add_column(m_print_list, _L("Material"), 70);
-    add_column(m_print_list, _L("Spool"), 120);
-    add_column(m_print_list, _L("Filament"), 85, wxALIGN_RIGHT);
-    add_column(m_print_list, _L("Cost"), 60, wxALIGN_RIGHT);
+    add_column(m_print_list, _L("Print"), 210);
+    add_column(m_print_list, _L("Status"), 75);
+    add_column(m_print_list, _L("Slot"), 95);
+    add_column(m_print_list, _L("Material"), 60);
+    add_column(m_print_list, _L("Spool"), 95);
+    add_column(m_print_list, _L("Filament"), 75, wxALIGN_RIGHT);
+    add_column(m_print_list, _L("Cost"), 55, wxALIGN_RIGHT);
 
     auto add = [&](const wxString& label, void (FilamentUsageDialog::*handler)()) {
         auto* b = new wxButton(page, wxID_ANY, label);
@@ -263,7 +263,7 @@ wxWindow* FilamentUsageDialog::create_spools_page(wxWindow* parent)
 {
     wxBoxSizer* buttons = nullptr;
     wxPanel*    page    = create_list_page(parent, m_spool_list, buttons);
-    m_spool_list->AppendIconTextColumn(_L("Spool"), wxDATAVIEW_CELL_INERT, FromDIP(220), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
+    m_spool_list->AppendIconTextColumn(_L("Spool"), wxDATAVIEW_CELL_INERT, FromDIP(190), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
     add_column(m_spool_list, _L("Material"), 80);
     add_column(m_spool_list, _L("Loaded in"), 190);
     add_column(m_spool_list, _L("Remaining"), 130, wxALIGN_RIGHT);
@@ -637,6 +637,16 @@ void FilamentUsageDialog::on_edit_spool()
     wxTextCtrl* full     = form.add_text(_L("Filament on a full spool (g)"), wxString::FromCDouble(s->full_grams, 0));
     const double shown   = std::max(0.0, m_ledger.remaining_grams(*s));
     wxTextCtrl* left     = form.add_text(_L("Filament left now (g)"), wxString::FromCDouble(shown, 0));
+    wxChoice*    running = nullptr;
+    if (const PrintRecord* p = m_ledger.running_print(s->id, now_utc())) {
+        wxArrayString modes; // in the order of SpoolWeighing::Subtract and Included
+        modes.Add(_L("Subtract it when it ends"));
+        modes.Add(_L("Already subtracted"));
+        running = form.add_choice(_L("Print in progress"), modes, 0);
+        form.add_note(format_wxstr(_L("%1% may still be printing. If you change the filament left, choose whether that print still has to be "
+                                      "subtracted from it."),
+                                   from_u8(p->title)));
+    }
     form.add_note(_L("The full spool is only used for the cost and the percentage. Change the filament left to correct what remains."));
 
     double price_v = 0, full_v = 0, left_v = 0;
@@ -653,7 +663,11 @@ void FilamentUsageDialog::on_edit_spool()
     s->color      = into_u8(color->GetColour().GetAsString(wxC2S_HTML_SYNTAX));
     s->price      = price_v;
     s->full_grams = full_v;
-    if (is_changed(shown, left_v)) m_ledger.weigh_spool(s->id, now_utc(), left_v);
+    if (is_changed(shown, left_v))
+        m_ledger.weigh_spool(s->id, now_utc(), left_v,
+                             !running                     ? SpoolWeighing::Prorate :
+                             running->GetSelection() == 1 ? SpoolWeighing::Included :
+                                                            SpoolWeighing::Subtract);
     commit();
 }
 
@@ -704,6 +718,8 @@ void FilamentUsageDialog::on_weigh_spool()
     form.add_note(format_wxstr(_L("By the print history there should be %1% of filament on it. The weight you enter replaces that, and "
                                   "later prints are subtracted from it."),
                                format_grams(expected)));
+    if (const PrintRecord* p = m_ledger.running_print(s->id, now_utc()))
+        form.add_note(format_wxstr(_L("%1% may still be printing. Only what it prints from now on is subtracted."), from_u8(p->title)));
 
     double gross_v = 0, tare_v = 0;
     if (!form.run([&]() -> wxString {
