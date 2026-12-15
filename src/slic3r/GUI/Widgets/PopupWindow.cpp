@@ -119,6 +119,25 @@ void PopupWindow::SetHovered(wxWindow *win)
 
 void PopupWindow::ClearHovered() { SetHovered(this); }
 
+bool PopupWindow::ProcessLeftDown(wxMouseEvent &event)
+{
+    auto *source = dynamic_cast<wxWindow *>(event.GetEventObject());
+    if (source == nullptr || source->HitTest(event.GetPosition()) != wxHT_WINDOW_OUTSIDE)
+        return false;
+
+    const wxPoint screen = source->ClientToScreen(event.GetPosition());
+    DismissAndNotify();
+
+    // wx would post this press to the window underneath, where it can land after its own release.
+    if (wxWindow *under = wxFindWindowAtPoint(screen)) {
+        wxMouseEvent down(event);
+        down.SetPosition(under->ScreenToClient(screen));
+        down.SetEventObject(under);
+        under->GetEventHandler()->ProcessEvent(down);
+    }
+    return true;
+}
+
 void PopupWindow::OnMouseEvent2(wxMouseEvent &evt)
 {
     auto *child = ::HitTest(this, evt);
