@@ -1,15 +1,10 @@
 diff --git a/src/OpenMeshCraft/Utils/Logger.cpp b/src/OpenMeshCraft/Utils/Logger.cpp
 --- a/src/OpenMeshCraft/Utils/Logger.cpp
 +++ b/src/OpenMeshCraft/Utils/Logger.cpp
-@@ -2,6 +2,11 @@
- 
- #include <iostream>
- 
+@@ -5,1 +5,6 @@
 +#ifdef _MSC_VER
 +#include <windows.h>
 +#include <psapi.h>
 +#endif
 +
  namespace OMC {
- 
- void Logger::trace(OMC_UNUSED const std::string &msg)

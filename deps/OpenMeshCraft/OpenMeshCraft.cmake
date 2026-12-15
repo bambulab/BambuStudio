@@ -306,4 +306,3 @@ bambustudio_add_cmake_project(OpenMeshCraft
 if(MSVC)
   add_debug_dep(dep_OpenMeshCraft)
 endif()
-

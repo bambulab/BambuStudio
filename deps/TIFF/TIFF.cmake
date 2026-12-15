@@ -13,4 +13,3 @@ bambustudio_add_cmake_project(TIFF
         -Dzstd:BOOL=OFF
         -Dpixarlog:BOOL=OFF
 )
-
