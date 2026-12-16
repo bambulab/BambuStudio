@@ -1338,7 +1338,8 @@ private:
         this->set_material_id(other.material_id());
     }
     // Providing a new mesh, therefore this volume will get a new unique ID assigned.
-    ModelVolume(ModelObject *object, const ModelVolume &other, const TriangleMesh &&mesh) :
+    // Not const: std::move of a const rvalue copies, so the mesh was duplicated instead of moved.
+    ModelVolume(ModelObject *object, const ModelVolume &other, TriangleMesh &&mesh) :
         name(other.name), source(other.source), m_mesh(new TriangleMesh(std::move(mesh))), config(other.config), m_type(other.m_type), object(object), m_transformation(other.m_transformation),
         m_assemble_transformation(other.m_assemble_transformation),
         m_assemble_initialized(other.m_assemble_initialized),
@@ -1360,7 +1361,8 @@ private:
         assert(this->config.id() == other.config.id());
         this->set_material_id(other.material_id());
         this->config.set_new_unique_id();
-        if (mesh.facets_count() > 1)
+        // `mesh` was moved into m_mesh above.
+        if (m_mesh->facets_count() > 1)
             calculate_convex_hull();
 		assert(this->config.id().valid());
         assert(this->config.id() != other.config.id());
