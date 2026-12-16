@@ -904,7 +904,13 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     FIND_LIBRARY(WAYLAND_EGL_LIBRARIES    NAMES wayland-egl)
     FIND_LIBRARY(WAYLAND_CLIENT_LIBRARIES NAMES wayland-client)
     find_package(CURL REQUIRED)
-    target_link_libraries(libslic3r_gui ${DBUS_LIBRARIES} OSMesa)
+    target_link_libraries(libslic3r_gui ${DBUS_LIBRARIES})
+    # OSMesa is only used through GLFW (GLFW_OSMESA_CONTEXT_API), which dlopen()s it at runtime,
+    # and Mesa 25.1+ no longer ships libOSMesa (e.g. current Arch Linux). Link it only if present.
+    FIND_LIBRARY(OSMESA_LIBRARY NAMES OSMesa)
+    if (OSMESA_LIBRARY)
+        target_link_libraries(libslic3r_gui ${OSMESA_LIBRARY})
+    endif ()
     target_link_libraries(libslic3r_gui
         OpenGL::EGL
         ${WAYLAND_SERVER_LIBRARIES}
