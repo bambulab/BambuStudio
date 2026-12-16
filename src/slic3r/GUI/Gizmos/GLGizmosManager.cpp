@@ -1219,6 +1219,23 @@ bool GLGizmosManager::on_char(wxKeyEvent& evt)
         }
     }
 
+    // MainFrame sends plain letters to the canvas as wxEVT_CHAR with no key-down, so the painter tool keys are read here too.
+    if (!processed && !evt.HasModifiers()) {
+        const int key = (keyCode >= 'a' && keyCode <= 'z') ? keyCode - 'a' + 'A' : keyCode;
+        if (m_current == MmuSegmentation)
+            processed = dynamic_cast<GLGizmoMmuSegmentation*>(get_current())->on_key_down_select_tool_type(key);
+        else if (m_current == FuzzySkin)
+            processed = dynamic_cast<GLGizmoFuzzySkin*>(get_current())->on_key_down_select_tool_type(key);
+        else if (m_current == FdmSupports)
+            processed = dynamic_cast<GLGizmoFdmSupports*>(get_current())->on_key_down_select_tool_type(key);
+        else if (m_current == Seam)
+            processed = dynamic_cast<GLGizmoSeam*>(get_current())->on_key_down_select_tool_type(key);
+        if (processed) {
+            // force extra frame to automatically update window size
+            wxGetApp().imgui()->set_requires_extra_frame();
+        }
+    }
+
     if (!processed && !evt.HasModifiers() && !evt.ShiftDown())//single key shortcut
     {
         if (handle_shortcut(keyCode))
