@@ -7141,7 +7141,8 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Cross-part color penetration");
     def->category = L("Strength");
     def->tooltip  = L("Allow top and bottom surface color penetration from a part to cross into adjacent parts. "
-                      "When disabled, color penetration is kept inside the part itself.");
+                      "When disabled, color penetration is kept inside the part itself, and painted top and bottom "
+                      "surfaces are preserved beneath other parts, including clear covers.");
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
