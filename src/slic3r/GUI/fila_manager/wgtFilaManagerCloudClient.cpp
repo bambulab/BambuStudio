@@ -253,9 +253,11 @@ void wgtFilaManagerCloudClient::sync_ams(
 {
     if (!check_login(on_err)) return;
 
+    // Built before the call: the request lambda moves params, and argument evaluation order is unspecified.
+    nlohmann::json detail = {{"method", "POST"}, {"dev_id", params.devId},
+                            {"item_count", (int) params.items.size()}};
     dispatch_agent_request("sync_ams",
-                           {{"method", "POST"}, {"dev_id", params.devId},
-                            {"item_count", (int) params.items.size()}},
+                           detail,
                            [params = std::move(params)](NetworkAgent* agent,
                                                         std::string& response_body) mutable {
                                return agent->sync_ams_filaments(params, &response_body);
@@ -268,9 +270,11 @@ void wgtFilaManagerCloudClient::sync_slot_mappings(
 {
     if (!check_login(on_err)) return;
 
+    // Built before the call: the request lambda moves params, and argument evaluation order is unspecified.
+    nlohmann::json detail = {{"method", "POST"}, {"dev_id", params.devId},
+                            {"mapping_count", (int) params.mappings.size()}};
     dispatch_agent_request("sync_slot_mappings",
-                           {{"method", "POST"}, {"dev_id", params.devId},
-                            {"mapping_count", (int) params.mappings.size()}},
+                           detail,
                            [params = std::move(params)](NetworkAgent* agent,
                                                         std::string& response_body) mutable {
                                return agent->sync_slot_mappings(params, &response_body);
@@ -283,8 +287,10 @@ void wgtFilaManagerCloudClient::get_soft_match_pending(
 {
     if (!check_login(on_err)) return;
 
+    // Built before the call: the request lambda moves params, and argument evaluation order is unspecified.
+    nlohmann::json detail = {{"method", "GET"}, {"devId", params.devId}, {"amsSn", params.amsSn}};
     dispatch_agent_request("get_soft_match_pending",
-                           {{"method", "GET"}, {"devId", params.devId}, {"amsSn", params.amsSn}},
+                           detail,
                            [params = std::move(params)](NetworkAgent* agent,
                                                         std::string& response_body) mutable {
                                return agent->get_soft_match_pending(params, &response_body);
@@ -297,10 +303,12 @@ void wgtFilaManagerCloudClient::post_soft_match_pending(
 {
     if (!check_login(on_err)) return;
 
-    dispatch_agent_request("post_soft_match_pending",
-                           {{"method", "POST"}, {"action", params.action},
+    // Built before the call: the request lambda moves params, and argument evaluation order is unspecified.
+    nlohmann::json detail = {{"method", "POST"}, {"action", params.action},
                             {"spoolId", params.spoolId},
-                            {"targetSpoolId", params.targetSpoolId}},
+                            {"targetSpoolId", params.targetSpoolId}};
+    dispatch_agent_request("post_soft_match_pending",
+                           detail,
                            [params = std::move(params)](NetworkAgent* agent,
                                                         std::string& response_body) mutable {
                                return agent->post_soft_match_pending(params, &response_body);
