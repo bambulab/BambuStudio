@@ -39,6 +39,22 @@ Following platforms are currently supported to compile:
 # Report issue
 You can add an issue to the [github tracker](https://github.com/bambulab/BambuStudio/issues) if **it isn't already present.**
 
+## Network plug-in startup error on Apple silicon
+
+If Bambu Studio shows `libbambu_networking.dylib Initialization error 1` at startup, try opening the Intel version with Rosetta.
+
+1. Quit Bambu Studio.
+2. In Finder, open **Applications**, select **BambuStudio.app**, and choose **File > Get Info**.
+3. Select **Open using Rosetta** and reopen Bambu Studio.
+
+For a one-time launch, quit Bambu Studio and run this command in Terminal.
+
+```sh
+open --arch x86_64 -a /Applications/BambuStudio.app
+```
+
+See [issue #11771](https://github.com/bambulab/BambuStudio/issues/11771) for affected versions and [Apple's Rosetta instructions](https://support.apple.com/en-us/102527) for setup.
+
 # License
 Bambu Studio is licensed under the GNU Affero General Public License, version 3. Bambu Studio is based on PrusaSlicer by PrusaResearch.
 
