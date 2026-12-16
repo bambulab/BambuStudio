@@ -433,6 +433,7 @@ public:
     std::string     get_local_models_path();
     bool            OnInit() override;
     int             OnExit() override;
+    int             FilterEvent(wxEvent& event) override;
     bool            initialized() const { return m_initialized; }
     bool            plater_on_config_change_suspended() const { return m_plater_on_config_change_suspended; }
     inline bool     is_enable_multi_machine() { return this->app_config&& this->app_config->get("enable_multi_machine") == "true"; }
