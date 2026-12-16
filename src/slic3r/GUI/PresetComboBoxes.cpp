@@ -88,6 +88,17 @@ wxBitmap *tray_color_icon(const DynamicPrintConfig &tray, const std::string &nam
     return (multi_color.size() > 1) ? get_extruder_color_icon(multi_color, ctype_str == "0", name, icon_width, 16) : get_extruder_color_icon(color, name, icon_width, 16);
 }
 
+// The named colour picker looks colours up by filament_id. A preset that carries its own
+// filament_id (a system preset, or a user preset created as a custom filament) can have its
+// own colour list, so offer the picker for it as well as for "Bambu ..." presets. When no
+// colours exist for the id, FilamentPickerDialog::IsDataLoaded() falls back to the system dialog.
+static bool use_named_color_picker(const PresetCollection& filaments, const std::string& fila_type, const Preset* preset)
+{
+    if (boost::algorithm::starts_with(fila_type, "Bambu"))
+        return true;
+    return preset != nullptr && filaments.is_base_preset(*preset);
+}
+
 static bool supports_multi_nozzle_diameter_mode(const PresetCollection& printers, const Preset& preset)
 {
     const Preset* base = printers.get_preset_base(preset);
@@ -1411,13 +1422,10 @@ PlaterPresetComboBox::PlaterPresetComboBox(wxWindow *parent, Preset::Type preset
         clr_picker->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
         clr_picker->SetToolTip(_L("Click to pick filament color"));
         clr_picker->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) {
-            // Check if it's an official filament
             auto fila_type = Preset::remove_suffix_modified(GetValue().ToUTF8().data());
-            bool is_official = boost::algorithm::starts_with(fila_type, "Bambu");
-            if (is_official) {
-                // Get filament_id from filament_presets
-                const std::string& preset_name = m_preset_bundle->filament_presets[m_filament_idx];
-                const Preset* selected_preset = m_collection->find_preset(preset_name);
+            const std::string& preset_name = m_preset_bundle->filament_presets[m_filament_idx];
+            const Preset* selected_preset = m_collection->find_preset(preset_name);
+            if (use_named_color_picker(*m_collection, fila_type, selected_preset)) {
                 wxString fila_id = selected_preset ? wxString::FromUTF8(selected_preset->filament_id) : "GFA00";
                 FilamentColor fila_color = get_cur_color_info();
 
@@ -2747,8 +2755,8 @@ void GUI::VirtualFilamentComboBox::update_color_chip()
 
 void GUI::VirtualFilamentComboBox::pick_color()
 {
-    const std::string fila_type   = Preset::remove_suffix_modified(GetValue().ToUTF8().data());
-    const bool        is_official = boost::algorithm::starts_with(fila_type, "Bambu");
+    const std::string fila_type = Preset::remove_suffix_modified(GetValue().ToUTF8().data());
+    const Preset     *preset    = m_collection->find_preset(m_preset_name);
     std::string       new_color;
 
     auto pick_from_system_dialog = [this, &new_color]() {
@@ -2763,8 +2771,7 @@ void GUI::VirtualFilamentComboBox::pick_color()
         }
     };
 
-    if (is_official) {
-        const Preset *preset  = m_collection->find_preset(m_preset_name);
+    if (use_named_color_picker(*m_collection, fila_type, preset)) {
         wxString      fila_id = preset ? wxString::FromUTF8(preset->filament_id) : "GFA00";
         FilamentColor fila_color;
         wxColour      current_clr(m_color_hex);
