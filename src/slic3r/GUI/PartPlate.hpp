@@ -779,6 +779,7 @@ public:
             unsigned int vbo_id;
             std::string filename;
             GLTexture* texture { nullptr };
+            bool texture_load_attempted { false };
             Vec2d offset;
             GLModel*    buffer{nullptr};
             TexturePart(float xx, float yy, float ww, float hh, std::string file){
@@ -786,6 +787,7 @@ public:
                 w = ww; h = hh;
                 filename = file;
                 texture = nullptr;
+                texture_load_attempted = false;
                 buffer = nullptr;
                 vbo_id = 0;
                 offset = Vec2d(0, 0);
@@ -800,6 +802,7 @@ public:
                 this->buffer    = part.buffer;
                 this->filename  = part.filename;
                 this->texture   = part.texture;
+                this->texture_load_attempted = part.texture_load_attempted;
                 this->vbo_id    = part.vbo_id;
             }
 
@@ -1110,7 +1113,9 @@ public:
     void init_bed_type_info(const VendorProfile::PrinterModel *printer_model = nullptr, int current_extruder_count = 0);
     bool init_extruder_only_area_info();
     void load_bedtype_textures(const VendorProfile::PrinterModel *printer_model = nullptr, int current_extruder_count = 0);
+    void ensure_bedtype_textures_loaded(int bed_type_idx);
     void load_extruder_only_area_textures();
+    void ensure_extruder_only_area_textures_loaded(int language_idx);
 
     void show_cali_texture(bool show = true);
     void init_cali_texture_info();

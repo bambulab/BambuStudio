@@ -3101,6 +3101,10 @@ void GLCanvas3D::render(bool only_init)
             // regular picking pass
             _picking_pass();
     }
+    const bool is_d3d12 = OpenGLManager::is_d3d12_mapping_layer();
+    if (is_d3d12)
+        glsafe(::glFlush());
+
     glsafe(::glViewport(viewport[0], viewport[1], viewport[2], viewport[3]));
     EPickingEffect picking_effect = wxGetApp().get_picking_effect();
     if (EPickingEffect::Disabled != picking_effect) {
@@ -3116,6 +3120,8 @@ void GLCanvas3D::render(bool only_init)
 
     if (m_picking_enabled && EPickingEffect::Silhouette == picking_effect) {
         _render_silhouette_effect();
+        if (is_d3d12)
+            glsafe(::glFlush());
     }
 
     std::string write_to_framebuffer_name{};
@@ -3164,6 +3170,8 @@ void GLCanvas3D::render(bool only_init)
     if (m_canvas_type == ECanvasType::CanvasView3D) {
         //BBS: add outline logic
         _render_objects(m_volumes,GLVolumeCollection::ERenderType::Opaque, b_with_stencil_outline);
+        if (is_d3d12)
+            glsafe(::glFlush());
         if (!m_paint_outline_volumes.empty()) {
             _render_objects(m_paint_outline_volumes, GLVolumeCollection::ERenderType::Opaque, b_with_stencil_outline,true);
         }
@@ -3179,6 +3187,8 @@ void GLCanvas3D::render(bool only_init)
     /* preview render */
     else if (m_canvas_type == ECanvasType::CanvasPreview && m_render_preview) {
         _render_objects(m_volumes, GLVolumeCollection::ERenderType::Opaque, b_with_stencil_outline);
+        if (is_d3d12)
+            glsafe(::glFlush());
         _render_sla_slices();
         _render_selection();
         _render_bed(!camera.is_looking_downward(), show_axes);
@@ -3201,6 +3211,8 @@ void GLCanvas3D::render(bool only_init)
             m_world_grid.render();
         }
         _render_objects(m_volumes, GLVolumeCollection::ERenderType::Opaque, b_with_stencil_outline);
+        if (is_d3d12)
+            glsafe(::glFlush());
         //_render_bed(!camera.is_looking_downward(), show_axes);
         _render_plane();
         _render_bvh_primary_bounds();
@@ -3237,6 +3249,8 @@ void GLCanvas3D::render(bool only_init)
         m_rectangle_selection.render(*this);
 
     // draw overlays
+    if (is_d3d12)
+        glsafe(::glFlush());
     _render_overlays();
 
     if (wxGetApp().plater()->is_render_statistic_dialog_visible()) {
@@ -8541,6 +8555,7 @@ bool GLCanvas3D::_update_assembly_view_thumbnail()
         thumbnail_params.use_plate_box           = false;
         thumbnail_params.background_color        = Vec4f(0.0f, 0.0f, 0.0f, 0.0f);
         thumbnail_params.post_processing_enabled = b_fxaa_enabled;
+        thumbnail_params.disable_msaa            = OpenGLManager::is_d3d12_mapping_layer();
         GLint prev_fbo = 0;
         GLint prev_viewport[4] = {};
         glsafe(::glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo));
@@ -8560,6 +8575,8 @@ bool GLCanvas3D::_update_assembly_view_thumbnail()
 
         glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo));
         glsafe(::glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]));
+        if (OpenGLManager::is_d3d12_mapping_layer())
+            glsafe(::glFlush());
         //debug_output_thumbnail(thumbnail_assembly_view_data, "D:/thumbnail_assembly_view_data.png");
 
         const bool create_new_item = m_assembly_view_thumbnail.m_items.empty();
@@ -12220,8 +12237,9 @@ void GLCanvas3D::_render_silhouette_effect()
     ogl_manager.get_viewport_size(viewport_width, viewport_height);
     viewport_width = viewport_width * t_viewport_scale;
     viewport_height = viewport_height * t_viewport_scale;
+    const EMSAAType silhouette_msaa = select_silhouette_msaa(ogl_manager.get_msaa_type(), OpenGLManager::is_d3d12_mapping_layer());
     {
-        OpenGLManager::FrameBufferModifier frame_buffer_modifier(ogl_manager, "silhouette", EMSAAType::X4);
+        OpenGLManager::FrameBufferModifier frame_buffer_modifier(ogl_manager, "silhouette", silhouette_msaa);
         frame_buffer_modifier.set_width(viewport_width)
             .set_height(viewport_height);
     }

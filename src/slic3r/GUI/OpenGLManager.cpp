@@ -173,6 +173,14 @@ const std::string& OpenGLManager::GLInfo::get_renderer() const
     return m_renderer;
 }
 
+bool OpenGLManager::GLInfo::is_d3d12_mapping_layer() const
+{
+    if (!m_detected)
+        detect();
+
+    return m_is_d3d12_mapping_layer;
+}
+
 int OpenGLManager::GLInfo::get_max_tex_size() const
 {
     if (!m_detected)
@@ -208,6 +216,11 @@ void OpenGLManager::GLInfo::detect() const
                             << KV(log_key::glsl_version, m_glsl_version)
                             << KV(log_key::gpu_vendor, m_vendor)
                             << KV(log_key::gpu, m_renderer);
+
+    *const_cast<bool*>(&m_is_d3d12_mapping_layer) = is_d3d12_renderer(m_vendor, m_renderer);
+    if (m_is_d3d12_mapping_layer) {
+        BOOST_LOG_TRIVIAL(info) << "Detected OpenGL-on-D3D12 mapping layer; enabling GPU TDR mitigations";
+    }
 
     int* max_tex_size = const_cast<int*>(&m_max_tex_size);
     glsafe(::glGetIntegerv(GL_MAX_TEXTURE_SIZE, max_tex_size));
