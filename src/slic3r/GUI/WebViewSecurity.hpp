@@ -75,9 +75,10 @@ inline bool IsAllowedCommand(WebRequestSource source, std::string_view command)
         "makerworld_model_open",
         "homepage_login_or_register",
     };
-    // The remote print-history page is not in this repository. It currently uses the
-    // same bridge commands as MakerWorld; rejection logs identify any command that needs
-    // to be added after the web page is confirmed.
+    // The remote print-history page is not in this repository. It uses these MakerWorld
+    // bridge commands, plus modelmall_model_open to open a model detail by id.
+    // MakerWorld itself must not gain that command. Rejection logs identify any further
+    // command that needs to be added after the web page is confirmed.
     static constexpr std::array<std::string_view, 5> makerworld_allowed = {
         "makerworld_model_open",
         "common_openurl",
@@ -95,8 +96,10 @@ inline bool IsAllowedCommand(WebRequestSource source, std::string_view command)
     case WebRequestSource::MakerLab:
         return std::find(makerlab_allowed.begin(), makerlab_allowed.end(), command) != makerlab_allowed.end();
     case WebRequestSource::MakerWorld:
-    case WebRequestSource::PrintHistory:
         return std::find(makerworld_allowed.begin(), makerworld_allowed.end(), command) != makerworld_allowed.end();
+    case WebRequestSource::PrintHistory:
+        return command == "modelmall_model_open" ||
+               std::find(makerworld_allowed.begin(), makerworld_allowed.end(), command) != makerworld_allowed.end();
     case WebRequestSource::DisconnectPage:
         return std::find(disconnect_page_allowed.begin(), disconnect_page_allowed.end(), command) !=
                disconnect_page_allowed.end();

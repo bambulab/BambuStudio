@@ -1309,7 +1309,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode) const
 	return plate_extruders;
 }
 
-std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, DynamicPrintConfig& full_config) const
+std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, const DynamicPrintConfig& full_config) const
 {
     std::vector<int> plate_extruders;
 
@@ -2374,7 +2374,7 @@ bool PartPlate::check_single_extruder_mixed_filament_risk(const DynamicPrintConf
     return wipe_tower_size;
 }*/
 
-Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, const double w, const double wipe_volume, int extruder_count, int plate_extruder_size, bool use_global_objects, bool enable_wrapping_detection, bool legacy_behavior, int hotend_as_extruder_override) const
+Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, const double w, const double wipe_volume, int extruder_count, int plate_extruder_size, bool use_global_objects, bool enable_wrapping_detection, bool legacy_behavior, int hotend_as_extruder_override, const std::vector<int>* staged_filaments) const
 {
     Vec3d wipe_tower_size = Vec3d::Zero();
     // empty plate
@@ -2388,8 +2388,8 @@ Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, con
 
     // Nozzles of the filaments already on this plate. CLI has no preset bundle, so it reads the
     // plate through get_extruders_under_cli; the argument is only read.
-    const std::vector<int> nozzle_filaments = legacy_behavior ?
-                                                   get_extruders_under_cli(true, const_cast<DynamicPrintConfig &>(config)) :
+    const std::vector<int> nozzle_filaments = staged_filaments ? *staged_filaments : legacy_behavior ?
+                                                   get_extruders_under_cli(true, config) :
                                                    get_extruders(true);
 
     double max_height = 0.;
@@ -2491,7 +2491,7 @@ Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, con
     return wipe_tower_size;
 }
 
-arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int extruder_count, int plate_extruder_size, bool use_global_objects, bool legacy_behavior) const
+arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int extruder_count, int plate_extruder_size, bool use_global_objects, bool legacy_behavior, const std::vector<int>* staged_filaments) const
 {
 	const ConfigOptionFloats* wtx_opt = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_x"));
 	const ConfigOptionFloats* wty_opt = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_y"));
@@ -2519,7 +2519,7 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 	}
     const ConfigOptionBool * wrapping_opt = dynamic_cast<const ConfigOptionBool *>(config.option("enable_wrapping_detection"));
 	bool enable_wrapping = (wrapping_opt != nullptr) && wrapping_opt->value;
-	wt_size = estimate_wipe_tower_size(config, w, get_max_element(v), extruder_count, plate_extruder_size, use_global_objects, enable_wrapping, legacy_behavior);
+	wt_size = estimate_wipe_tower_size(config, w, get_max_element(v), extruder_count, plate_extruder_size, use_global_objects, enable_wrapping, legacy_behavior, -1, staged_filaments);
 	if (!legacy_behavior)
 		w = (float) wt_size(0); // rib-wall towers are square (width == depth), not prime_tower_width
 	int plate_width=m_width, plate_depth=m_depth;
@@ -2531,6 +2531,9 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
         if (wp_brim_width < 0) wp_brim_width = WipeTower::get_auto_brim_by_height((float) wt_size.z());
 		BOOST_LOG_TRIVIAL(info) << boost::format("arrange wipe_tower: wp_brim_width %1%") % wp_brim_width;
 	}
+
+    if (staged_filaments && (w + 2 * margin > plate_width || depth + 2 * margin > plate_depth))
+        return {}; // No legal corner for this proposed palette on the destination plate.
 
 	if (legacy_behavior) {
 		// Legal range pre-subtracts the brim width.
@@ -2584,6 +2587,52 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 	wipe_tower_ap.is_wipe_tower = true;
 
 	return wipe_tower_ap;
+}
+
+// A detached plate shares the destination geometry and indexes only the instances in
+// the prospective model. Sizing and first-time seating can then follow normal preview.
+std::unique_ptr<PartPlate> PartPlate::make_tower_preview(Model& model) const
+{
+    auto preview = std::make_unique<PartPlate>(m_partplate_list, m_origin, m_width, m_depth, m_height, nullptr, &model, true, printer_technology);
+    preview->m_plate_index = m_plate_index;
+    preview->m_raw_shape = m_raw_shape;
+    preview->m_shape = m_shape;
+    preview->m_bounding_box = m_bounding_box;
+    preview->m_exclude_bounding_box = m_exclude_bounding_box;
+    preview->m_extruder_areas = m_extruder_areas;
+    for (size_t i = 0; i < model.objects.size(); ++i)
+        for (size_t j = 0; j < model.objects[i]->instances.size(); ++j)
+            preview->obj_to_instance_set.emplace(int(i), int(j));
+    return preview;
+}
+
+Vec2d PartPlate::initial_wipe_tower_position(const DynamicPrintConfig& config, const Vec3d& size, const Vec2d& avoided) const
+{
+    if (wipe_tower_optimal_pos_enabled()) {
+        Vec2d optimal;
+        return compute_optimal_wipe_tower_pos(config, size, optimal) ? optimal : avoided;
+    }
+    return pull_back_wipe_tower_position(config, size, m_partplate_list->get_machine_default_wipe_tower_pos());
+}
+
+Vec2d PartPlate::pull_back_wipe_tower_position(const DynamicPrintConfig& config, const Vec3d& size, const Vec2d& local) const
+{
+    float x = float(local.x() + m_origin.x());
+    float y = float(local.y() + m_origin.y());
+    std::vector<ForbiddenRect2d> forbidden;
+    for (const BoundingBoxf3& b : get_exclude_areas())
+        forbidden.push_back({b.min.x(), b.min.y(), b.max.x(), b.max.y()});
+    if (config.opt_bool("enable_wrapping_detection") && m_partplate_list) {
+        const Pointfs wrap = m_partplate_list->get_wrapping_exclude_area();
+        if (!wrap.empty()) {
+            const BoundingBoxf b(wrap);
+            forbidden.push_back({b.min.x() + m_origin.x(), b.min.y() + m_origin.y(),
+                                 b.max.x() + m_origin.x(), b.max.y() + m_origin.y()});
+        }
+    }
+    wipe_tower_pullback_then_avoid(x, y, to_2d(size), get_build_volume(true), wipe_tower_brim_width(config, size.z()),
+                                  wipe_tower_line_width(config), forbidden);
+    return Vec2d(x - m_origin.x(), y - m_origin.y());
 }
 
 bool PartPlate::compute_optimal_wipe_tower_pos(const DynamicPrintConfig &config, const Vec3d &wt_size, Vec2d &out_pos) const
@@ -2643,30 +2692,7 @@ bool PartPlate::compute_optimal_wipe_tower_pos(const DynamicPrintConfig &config,
 
     // 3. Tower-only post-pass: pull back into the reachable area then clear forbidden regions.
     //    Overlapping a part is fine here, overlapping a forbidden region is not.
-    float x = (float) optimal_min_world.x();
-    float y = (float) optimal_min_world.y();
-
-    const ConfigOptionBool *wrapping_opt = dynamic_cast<const ConfigOptionBool *>(config.option("enable_wrapping_detection"));
-    const bool enable_wrapping = (wrapping_opt != nullptr) && wrapping_opt->value;
-
-    std::vector<ForbiddenRect2d> forbidden;
-    for (const BoundingBoxf3 &b : get_exclude_areas())
-        forbidden.push_back({b.min.x(), b.min.y(), b.max.x(), b.max.y()});
-    if (enable_wrapping && m_partplate_list) {
-        const Pointfs wrap_pts = m_partplate_list->get_wrapping_exclude_area();
-        if (!wrap_pts.empty()) {
-            BoundingBoxf wrap_bb(wrap_pts);
-            forbidden.push_back({wrap_bb.min.x() + m_origin(0), wrap_bb.min.y() + m_origin(1),
-                                 wrap_bb.max.x() + m_origin(0), wrap_bb.max.y() + m_origin(1)});
-        }
-    }
-
-    const double brim = wipe_tower_brim_width(config, wt_size.z());
-    wipe_tower_pullback_then_avoid(x, y, tower_size, get_build_volume(true), brim,
-                                   wipe_tower_line_width(config), forbidden);
-
-    // First-time seating: commit the pulled hug even if still overlapping forbidden.
-    out_pos = Vec2d(x - m_origin(0), y - m_origin(1));
+    out_pos = pull_back_wipe_tower_position(config, wt_size, optimal_min_world - to_2d(m_origin));
     return true;
 }
 
@@ -2728,7 +2754,7 @@ void PartPlate::set_pos_and_size(Vec3d& origin, int width, int depth, int height
 
 			//move this instance into the new plate's same position
 			Vec3d offset = instance->get_transformation().get_offset();
-			int off_x, off_y;
+			double off_x, off_y;
 
 			if (size_changed)
 			{
@@ -3349,6 +3375,19 @@ void PartPlate::update_object_index(int obj_idx_removed, int obj_idx_max)
 
 }
 
+bool PartPlate::is_object_config_compatible_with_spiral_vase(const ModelObject& object)
+{
+    const DynamicPrintConfig& config = object.config.get();
+    return config.has("wall_loops") && config.opt_int("wall_loops") == 1 &&
+           config.has("top_shell_layers") && config.opt_int("top_shell_layers") == 0 &&
+           config.has("sparse_infill_density") && config.option<ConfigOptionPercent>("sparse_infill_density")->value == 0 &&
+           config.has("enable_support") && !config.opt_bool("enable_support") &&
+           config.has("enforce_support_layers") && config.opt_int("enforce_support_layers") == 0 &&
+           config.has("ensure_vertical_shell_thickness") && config.opt_enum<EnsureVerticalThicknessLevel>("ensure_vertical_shell_thickness") == EnsureVerticalThicknessLevel::evtEnabled &&
+           config.has("detect_thin_wall") && !config.opt_bool("detect_thin_wall") &&
+           config.has("timelapse_type") && config.opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlTraditional;
+}
+
 void PartPlate::set_vase_mode_related_object_config(int obj_id) {
 	ModelObjectPtrs obj_ptrs;
 	if (obj_id != -1) {
@@ -3406,7 +3445,7 @@ int PartPlate::printable_instance_size()
         ModelObject *  object   = m_model->objects[obj_id];
         ModelInstance *instance = object->instances[instance_id];
 
-        if ((instance->printable) && (instance_outside_set.find(std::pair(obj_id, instance_id)) == instance_outside_set.end())) {
+        if (object->printable && instance->printable && instance_outside_set.find(*it) == instance_outside_set.end()) {
             size++;
         }
     }
@@ -3762,7 +3801,11 @@ BoundingBoxf3 PartPlate::get_build_volume(bool use_share) const
     const auto eps = Slic3r::BuildVolume::SceneEpsilon;
     Vec3d up_point(m_origin.x() + m_width + eps, m_origin.y() + m_depth + eps, m_origin.z() + m_height + eps);
     Vec3d low_point(m_origin.x() - eps, m_origin.y() - eps, m_origin.z() - eps);
-    if (!m_raw_shape.empty()) {
+    if (m_bounding_box.defined && !m_shape.empty() && m_shape.front() != to_2d(m_bounding_box.min)) {
+        // A circular or custom profile need not start at the lower-left corner of its bounds.
+        up_point.head<2>() = m_bounding_box.max.head<2>().array() + eps;
+        low_point.head<2>() = m_bounding_box.min.head<2>().array() - eps;
+    } else if (!m_raw_shape.empty()) {
         up_point.x() += m_raw_shape[0].x();
         up_point.y() += m_raw_shape[0].y();
         low_point.x() += m_raw_shape[0].x();
@@ -4407,14 +4450,50 @@ void PartPlate::clear_filament_map_mode()
         m_config.erase("filament_map_mode");
 }
 
+static constexpr std::pair<const char*, int> plate_filament_map_defaults[] = {
+    {"filament_map", 1},
+    {"filament_nozzle_map", 0},
+    {"filament_volume_map", static_cast<int>(NozzleVolumeType::nvtStandard)}
+};
+
+void PartPlate::apply_slicing_config(DynamicPrintConfig& config) const
+{
+    auto keys = m_config.keys();
+    // Present but empty maps inherit the effective assignments already in config.
+    for (const auto& map : plate_filament_map_defaults)
+        if (const auto* option = m_config.option<ConfigOptionInts>(map.first); option && option->values.empty())
+            keys.erase(std::remove(keys.begin(), keys.end(), map.first), keys.end());
+    config.apply_only(m_config, keys);
+}
+
+static FilamentMapMode default_plate_filament_map_mode(const ConfigBase* printer_config)
+{
+    // Single-extruder multi-nozzle printers default to nozzle matching.
+    return printer_config && is_single_ext_multi_nozzle(*printer_config) ? fmmAutoForMatch : fmmAutoForFlush;
+}
+
 void PartPlate::reset_default_filament_map_mode(const ConfigBase* printer_config)
 {
-    // 单挤出机多喷嘴机型默认使用便捷分组模式，其余机型默认使用省料模式
-    const FilamentMapMode default_mode =
-        (printer_config && is_single_ext_multi_nozzle(*printer_config))
-            ? FilamentMapMode::fmmAutoForMatch
-            : FilamentMapMode::fmmAutoForFlush;
-    m_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = default_mode;
+    m_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value =
+        default_plate_filament_map_mode(printer_config);
+}
+
+bool PartPlate::has_default_settings_for_paste() const
+{
+    if (m_wipe_tower_placed)
+        return false;
+
+    const PresetBundle* bundle = m_plater ? wxGetApp().preset_bundle : nullptr;
+    const ConfigBase* printer_config = bundle ? &bundle->printers.get_edited_preset().config : nullptr;
+    DynamicPrintConfig defaults;
+    defaults.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value =
+        default_plate_filament_map_mode(printer_config);
+
+    DynamicPrintConfig settings = m_config;
+    for (const auto& map : plate_filament_map_defaults)
+        if (const auto* option = settings.option<ConfigOptionInts>(map.first); option && option->values.empty())
+            settings.erase(map.first);
+    return settings == defaults;
 }
 
 void PartPlate::on_extruder_count_changed(int extruder_count)
@@ -4434,61 +4513,84 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
 
 void PartPlate::set_filament_count(int filament_count)
 {
-    if (m_config.has("filament_map")) {
-        std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
-        filament_maps.resize(filament_count, 1);
+    // Missing and empty maps both inherit the project assignment.
+    for (const auto& [key, default_value] : plate_filament_map_defaults)
+        if (auto* option = m_config.option<ConfigOptionInts>(key); option && !option->values.empty())
+            option->values.resize(filament_count, default_value);
+}
+
+void PartPlate::remap_filament_slots(const std::vector<int>& old_to_new, const DynamicPrintConfig& project, size_t new_count)
+{
+    for (const auto& [key, default_value] : plate_filament_map_defaults) {
+        auto* option = m_config.option<ConfigOptionInts>(key);
+        if (!option || option->values.empty())
+            continue;
+
+        std::vector<int> entries;
+        if (const auto* inherited = project.option<ConfigOptionInts>(key))
+            entries = inherited->values;
+        entries.resize(new_count, default_value);
+        for (size_t slot = 0; slot < std::min(option->values.size(), old_to_new.size()); ++slot) {
+            const int new_id = old_to_new[slot];
+            if (new_id > 0 && size_t(new_id) <= new_count)
+                entries[new_id - 1] = option->values[slot];
+        }
+        option->values = std::move(entries);
     }
 
-	if(m_config.has("filament_nozzle_map")){
-		std::vector<int>& filament_nozzle_map = m_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
-		filament_nozzle_map.resize(filament_count, 0);
-	}
-	if (m_config.has("filament_volume_map")) {
-		std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
-		filament_volume_map.resize(filament_count, static_cast<int>(NozzleVolumeType::nvtStandard));
-	}
-
+    const auto remap_order = [&](std::vector<int>& order) {
+        std::vector<int> remapped;
+        remapped.reserve(new_count);
+        std::vector<bool> placed(new_count, false);
+        for (int old_id : order) {
+            if (old_id <= 0 || size_t(old_id) > old_to_new.size())
+                continue;
+            const int new_id = old_to_new[old_id - 1];
+            if (new_id > 0 && size_t(new_id) <= new_count && !placed[new_id - 1]) {
+                remapped.push_back(new_id);
+                placed[new_id - 1] = true;
+            }
+        }
+        for (size_t slot = 0; slot < new_count; ++slot)
+            if (!placed[slot])
+                remapped.push_back(int(slot + 1));
+        order = std::move(remapped);
+    };
+    if (auto* first = m_config.option<ConfigOptionInts>("first_layer_print_sequence");
+        first && !first->values.empty() && first->values.front() > 0)
+        remap_order(first->values);
+    auto later_layers = get_other_layers_print_sequence();
+    if (!later_layers.empty()) {
+        for (auto& layer : later_layers)
+            remap_order(layer.second);
+        set_other_layers_print_sequence(later_layers);
+    }
 }
 
 void PartPlate::on_filament_added()
 {
-    if (m_config.has("filament_map")) {
-        std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
-        filament_maps.push_back(1);
-    }
+    if (auto* option = m_config.option<ConfigOptionInts>("filament_map"); option && !option->values.empty())
+        option->values.push_back(1);
 
-	if(m_config.has("filament_nozzle_map")){
-		std::vector<int>& filament_nozzle_map = m_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
-		filament_nozzle_map.push_back(0);
-	}
+    if (auto* option = m_config.option<ConfigOptionInts>("filament_nozzle_map"); option && !option->values.empty())
+        option->values.push_back(0);
 
-	if(m_config.has("filament_volume_map")){
-		std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
-		int volume_type = 0;
-		auto nozzle_volumes = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (auto* option = m_config.option<ConfigOptionInts>("filament_volume_map"); option && !option->values.empty()) {
+        int volume_type = 0;
+        auto nozzle_volumes = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
         if (nozzle_volumes && !nozzle_volumes->values.empty())
-			volume_type = nozzle_volumes->values[0];
+            volume_type = nozzle_volumes->values[0];
 
-		filament_volume_map.push_back(volume_type);
-	}
+        option->values.push_back(volume_type);
+    }
 }
 
 void PartPlate::on_filament_deleted(int filament_count, int filament_id)
 {
-    if (m_config.has("filament_map")) {
-        std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
-        filament_maps.erase(filament_maps.begin() + filament_id);
-    }
-
-	if(m_config.has("filament_nozzle_map")){
-		std::vector<int>& filament_nozzle_map = m_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
-		filament_nozzle_map.erase(filament_nozzle_map.begin() + filament_id);
-	}
-
-	if(m_config.has("filament_volume_map")){
-		std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
-		filament_volume_map.erase(filament_volume_map.begin() + filament_id);
-	}
+    for (const auto& map : plate_filament_map_defaults)
+        if (auto* option = m_config.option<ConfigOptionInts>(map.first);
+            option && filament_id >= 0 && size_t(filament_id) < option->values.size())
+            option->values.erase(option->values.begin() + filament_id);
 
     update_first_layer_print_sequence_when_delete_filament(filament_id);
 }
@@ -5284,6 +5386,9 @@ void PartPlateList::reset_size(int width, int depth, int height, bool reload_obj
 //clear all the instances in the plate, but keep the plates
 void PartPlateList::clear(bool delete_plates, bool release_print_list, bool except_locked, int plate_index)
 {
+	if (delete_plates)
+		++m_plate_reset_generation;
+
 	for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
 	{
 		PartPlate* plate = m_plate_list[i];
@@ -5387,7 +5492,7 @@ void PartPlateList::update_plates()
 /*basic plate operations*/
 //create an empty plate, and return its index
 //these model instances which are not in any plates should not be affected also
-int PartPlateList::create_plate(bool adjust_position)
+int PartPlateList::create_plate(bool adjust_position, bool locate_unassigned_instances)
 {
 	PartPlate* plate = NULL;
 	Vec3d origin;
@@ -5425,7 +5530,7 @@ int PartPlateList::create_plate(bool adjust_position)
 	{
 		BOOST_LOG_TRIVIAL(debug) << boost::format("old_cols %1% -> new_cols %2%") % old_cols % cols;
 		//update the origin of each plate
-		update_all_plates_pos_and_size(adjust_position, false);
+		update_all_plates_pos_and_size(adjust_position, !locate_unassigned_instances);
 		set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
 
 		if (m_plater) {
@@ -5438,7 +5543,7 @@ int PartPlateList::create_plate(bool adjust_position)
 		BOOST_LOG_TRIVIAL(debug) << boost::format("the same cols %1%") % old_cols;
 		Vec3d origin2 = compute_origin_for_unprintable();
 		// do_clear=false: relocating must not wipe inst_set used by reload_all_objects.
-		unprintable_plate.set_pos_and_size(origin2, m_plate_width, m_plate_depth, m_plate_height, false, false);
+		unprintable_plate.set_pos_and_size(origin2, m_plate_width, m_plate_depth, m_plate_height, !locate_unassigned_instances, false);
 
 		//update bounding_boxes
 		calc_bounding_boxes();
@@ -5453,7 +5558,7 @@ int PartPlateList::create_plate(bool adjust_position)
 	unprintable_plate.set_index(new_index+1);
 
 	//reload all objects here
-	if (adjust_position)
+	if (adjust_position && locate_unassigned_instances)
 		construct_objects_list_for_new_plate(new_index);
 
 	if (m_plater) {
@@ -5463,6 +5568,16 @@ int PartPlateList::create_plate(bool adjust_position)
 
 	BOOST_LOG_TRIVIAL(debug) << boost::format("created a new plate %1%") % new_index;
 	return new_index;
+}
+
+std::unique_ptr<PartPlate> PartPlateList::make_empty_plate_for_paste()
+{
+    auto plate = std::make_unique<PartPlate>(this, Vec3d::Zero(), m_plate_width, m_plate_depth, m_plate_height,
+                                            nullptr, nullptr, true, printer_technology);
+    plate->m_plate_index = 0;
+    plate->reset_default_filament_map_mode(&wxGetApp().preset_bundle->printers.get_edited_preset().config);
+    plate->set_shape(m_shape, m_exclude_areas, m_extruder_areas, m_extruder_heights, Vec2d::Zero(), m_height_to_lid, m_height_to_rod);
+    return plate;
 }
 
 //destroy print's objects and results
@@ -5995,7 +6110,7 @@ int PartPlateList::find_instance_belongs(int obj_id, int instance_id)
 
 //notify instance's update, need to refresh the instance in plates
 //newly added or modified
-int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_new)
+int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_new, bool update_spiral_vase_settings, int destination_plate)
 {
 	int ret = 0, index;
 	PartPlate* plate = NULL;
@@ -6082,34 +6197,22 @@ int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_n
 		}
 	}
 
-	auto is_object_config_compatible_with_spiral_vase = [](ModelObject* object) {
-		const DynamicPrintConfig& config = object->config.get();
-		if (config.has("wall_loops") && config.opt_int("wall_loops") == 1 &&
-			config.has("top_shell_layers") && config.opt_int("top_shell_layers") == 0 &&
-			config.has("sparse_infill_density") && config.option<ConfigOptionPercent>("sparse_infill_density")->value == 0 &&
-			config.has("enable_support") && !config.opt_bool("enable_support") &&
-			config.has("enforce_support_layers") && config.opt_int("enforce_support_layers") == 0 &&
-			config.has("ensure_vertical_shell_thickness") && config.opt_enum<EnsureVerticalThicknessLevel>("ensure_vertical_shell_thickness") == EnsureVerticalThicknessLevel::evtEnabled &&
-			config.has("detect_thin_wall") && !config.opt_bool("detect_thin_wall") &&
-			config.has("timelapse_type") && config.opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlTraditional)
-			return true;
-		else
-			return false;
-	};
-
-	//try to find a new plate
-	for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
+	// A validated paste has an explicit destination, otherwise find an intersecting plate.
+	const unsigned int first = destination_plate < 0 ? 0 : destination_plate;
+	const unsigned int end = destination_plate < 0 ? m_plate_list.size() : std::min<size_t>(m_plate_list.size(), size_t(destination_plate) + 1);
+	for (unsigned int i = first; i < end; ++i)
 	{
 		PartPlate* plate = m_plate_list[i];
 		assert(plate != NULL);
 
-		if (plate->intersect_instance(obj_id, instance_id, &boundingbox))
+		if (destination_plate >= 0 || plate->intersect_instance(obj_id, instance_id, &boundingbox))
 		{
 			//found a new plate, add it to plate
 			plate->add_instance(obj_id, instance_id, false, &boundingbox);
 
 			// spiral mode, update object setting
-			if (plate->config()->has("spiral_mode") && plate->config()->opt_bool("spiral_mode") && !is_object_config_compatible_with_spiral_vase(object)) {
+			if (update_spiral_vase_settings && plate->config()->has("spiral_mode") && plate->config()->opt_bool("spiral_mode") &&
+			    !PartPlate::is_object_config_compatible_with_spiral_vase(*object)) {
 				if (!is_new) {
 					auto answer = static_cast<TabPrintPlate*>(wxGetApp().plate_tab)->show_spiral_mode_settings_dialog(true);
 					if (answer == wxID_YES) {
@@ -6131,6 +6234,9 @@ int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_n
 			return 0;
 		}
 	}
+
+	if (destination_plate >= 0)
+		return -1;
 
 	if (unprintable_plate.intersect_instance(obj_id, instance_id, &boundingbox))
 	{
