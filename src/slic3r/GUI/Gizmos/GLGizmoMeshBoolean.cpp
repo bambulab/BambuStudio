@@ -1209,16 +1209,21 @@ std::optional<TriangleMesh> BooleanOperationEngine::execute_boolean_on_operands_
         sub_progress = [&progress_cb](float p) { progress_cb(std::clamp(p, 0.f, 100.f) / 100.f); };
 
     std::vector<TriangleMesh> result_meshes;
+    bool backend_failed = false;
     try {
-        Slic3r::MeshBoolean::make_boolean(operands, result_meshes, operation, cancel_cb, sub_progress);
+        Slic3r::MeshBoolean::make_boolean(operands, result_meshes, operation, cancel_cb, sub_progress,
+                                          [&backend_failed]() { backend_failed = true; });
     } catch (const std::exception &e) {
         BOOST_LOG_TRIVIAL(warning) << "[Mesh Boolean] Executing boolean on meshes failed: " << e.what();
         return std::nullopt;
     }
     if (cancel_cb && cancel_cb())
         return std::nullopt;
-    if (result_meshes.empty())
+    if (backend_failed)
         return std::nullopt;
+    // A boolean that succeeds with an empty result adds no mesh, e.g. operands that do not touch.
+    if (result_meshes.empty())
+        return TriangleMesh();
 
     TriangleMesh result = std::move(result_meshes.front());
     // An empty intersection is a valid answer of the backend; the caller reports it.
@@ -3117,14 +3122,13 @@ BooleanOperationResult GLGizmoMeshBoolean::perform_boolean_operation_async(
                 auto opt_result = m_boolean_engine.execute_boolean_on_operands_async(
                     operands, MeshBooleanConfig::OP_DIFFERENCE, data.cancel_cb, progress_for_a);
 
-                if (!opt_result.has_value()) {
+                // Results pair with volumes_a by index, so an A part that B removes entirely cannot be skipped.
+                if (!opt_result.has_value() || opt_result->empty()) {
                     result.error_message = canceled() ? MeshBooleanWarnings::JOB_CANCELED : MeshBooleanWarnings::JOB_FAILED;
                     return result;
                 }
-                if (!opt_result->empty()) {
-                    result.result_meshes.push_back(std::move(*opt_result));
-                    result.source_transforms.push_back(data.volumes_a[a_idx].transformation);
-                }
+                result.result_meshes.push_back(std::move(*opt_result));
+                result.source_transforms.push_back(data.volumes_a[a_idx].transformation);
                 data.current_step = static_cast<int>(a_idx + 1);
             }
 
