@@ -782,11 +782,12 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 else
                     extrusion_loop.make_clockwise();
 
+                // Clipping the loop against the lower layer can leave its pieces a few units apart.
                 for (auto it = std::next(extrusion_loop.paths.begin()); it != extrusion_loop.paths.end(); ++it) {
                     assert(it->polyline.points.size() >= 2);
-                    assert(std::prev(it)->polyline.last_point() == it->polyline.first_point());
+                    assert((std::prev(it)->polyline.last_point() - it->polyline.first_point()).cast<double>().norm() <= SCALED_EPSILON);
                 }
-                assert(extrusion_loop.paths.front().first_point() == extrusion_loop.paths.back().last_point());
+                assert((extrusion_loop.paths.front().first_point() - extrusion_loop.paths.back().last_point()).cast<double>().norm() <= SCALED_EPSILON);
 
                 if (apply_hole_compensation) {
                     for (auto& path : extrusion_loop.paths)
@@ -797,13 +798,7 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
             }
             else {
                 // Because we are processing one ExtrusionLine all ExtrusionPaths should form one connected path.
-                // But there is possibility that due to numerical issue there is poss
-                assert([&paths = std::as_const(paths)]() -> bool {
-                    for (auto it = std::next(paths.begin()); it != paths.end(); ++it)
-                        if (std::prev(it)->polyline.last_point() != it->polyline.first_point())
-                            return false;
-                    return true;
-                }());
+                // But numerical issues can leave a gap between two of them, so start a new multi-path at each gap.
                 ExtrusionMultiPath multi_path;
                 multi_path.paths.emplace_back(std::move(paths.front()));
 
