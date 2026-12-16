@@ -996,7 +996,15 @@ void BackgroundSlicingProcess::prepare_upload()
 
 	m_upload_job.upload_data.source_path = std::move(source_path);
 
-	GUI::wxGetApp().printhost_job_queue().enqueue(std::move(m_upload_job));
+	// This runs on the background slicing thread. The print host queue dialog is created lazily
+	// by the first enqueue(), and a window must be created on the UI thread: on macOS AppKit throws
+	// otherwise, which surfaces as "Unknown C++ exception." and the upload never starts.
+	const boost::filesystem::path enqueued_source = m_upload_job.upload_data.source_path;
+	if (! this->execute_ui_task([this]() { GUI::wxGetApp().printhost_job_queue().enqueue(std::move(m_upload_job)); })) {
+		// Canceled before the job was handed over to the queue, nobody else will remove the temp file.
+		boost::system::error_code ec;
+		boost::filesystem::remove(enqueued_source, ec);
+	}
 }
 // Executed by the background thread, to start a task on the UI thread.
 ThumbnailsList BackgroundSlicingProcess::render_thumbnails(const ThumbnailsParams &params)
