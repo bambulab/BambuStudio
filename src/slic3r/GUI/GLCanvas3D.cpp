@@ -67,6 +67,7 @@
 #include <wx/tooltip.h>
 #include <wx/debug.h>
 #include <wx/fontutil.h>
+#include <wx/utils.h>
 // Print now includes tbb, and tbb includes Windows. This breaks compilation of wxWidgets if included before wx.
 #include "libslic3r/Print.hpp"
 #include "libslic3r/SLAPrint.hpp"
@@ -5766,6 +5767,20 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 #endif
     // BBS: single snapshot
     Plater::SingleSnapshot single(wxGetApp().plater());
+
+#ifdef __WXMAC__
+    // macOS mouse-enter and mouse-leave events omit the held buttons. ImGui
+    // treats that as a release and drops the active slider drag.
+    // Preserve button state supplied by wx, including Ctrl+left as right drag.
+    if (!evt.ButtonIsDown(wxMOUSE_BTN_ANY)) {
+        const auto state = wxGetMouseState();
+        evt.SetLeftDown(state.LeftIsDown());
+        evt.SetMiddleDown(state.MiddleIsDown());
+        evt.SetRightDown(state.RightIsDown());
+        evt.SetAux1Down(state.Aux1IsDown());
+        evt.SetAux2Down(state.Aux2IsDown());
+    }
+#endif
 
 #if ENABLE_RETINA_GL
     const float scale = m_retina_helper->get_scale_factor();
