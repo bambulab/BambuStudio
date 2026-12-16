@@ -5512,7 +5512,10 @@ GCode::LayerResult GCode::process_layer(
     if (m_wipe_tower)
         m_wipe_tower->set_is_first_print(true);
 
-    auto insert_wrapping_detection_gcode = [this, &print, &print_z, &most_used_extruder]() -> std::string {
+    // A merged tower layer keeps its empty slot. A nonempty slot may still be waiting for a later extruder.
+    const bool empty_tower_slot = has_wipe_tower && multi_diameter && print.config().enable_wrapping_detection &&
+                                  m_wipe_tower->current_layer_is_empty();
+    auto insert_wrapping_detection_gcode = [this, &print, &print_z, &most_used_extruder, empty_tower_slot]() -> std::string {
         std::string wrapping_gcode;
         if (print.config().enable_wrapping_detection && !print.config().wrapping_detection_gcode.value.empty()) {
             DynamicConfig config;
@@ -5522,6 +5525,15 @@ GCode::LayerResult GCode::process_layer(
             config.set_key_value("most_used_physical_extruder_id", new ConfigOptionInt(m_config.physical_extruder_map.get_at(most_used_extruder)));
             config.set_key_value("curr_physical_extruder_id", new ConfigOptionInt(m_config.physical_extruder_map.get_at(m_writer.filament()->extruder_id())));
             wrapping_gcode = this->placeholder_parser_process("wrapping_detection_gcode", print.config().wrapping_detection_gcode.value, m_writer.filament()->id(), &config) +"\n";
+            if (empty_tower_slot) {
+                GCodeReader reader;
+                reader.parse_buffer(wrapping_gcode, [this](GCodeReader &, const GCodeReader::GCodeLine &line) {
+                    if (line.cmd_is("G39") || line.cmd_is("g39"))
+                        throw Slic3r::SlicingError(Slic3r::format(
+                            _(L("Clumping detection needs a prime tower for G39 on layer %1%. Increase wrapping_detection_layers or adjust the custom G-code.")),
+                            m_layer_index + 1));
+                });
+            }
         }
         m_writer.set_current_position_clear(false);
 
@@ -5595,7 +5607,7 @@ GCode::LayerResult GCode::process_layer(
 
         has_insert_timelapse_gcode |= m_farthest_point_timelapse.inserted_this_layer;
 
-        if (has_wipe_tower) {
+        if (has_wipe_tower && !empty_tower_slot) {
             if (!m_wipe_tower->is_empty_wipe_tower_gcode(*this, extruder_id, extruder_id == layer_tools.extruders.back())) {
                 if (need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode
                     && !(m_farthest_point_timelapse.enabled && m_farthest_point_timelapse.farthest_is_photo_head)) {
@@ -5618,12 +5630,12 @@ GCode::LayerResult GCode::process_layer(
                     }
                 }
 
+                m_placeholder_parser.set("has_wipe_tower_this_layer", new ConfigOptionBool(true));
                 if (print.config().enable_wrapping_detection && !has_insert_wrapping_detection_gcode) {
                     gcode += this->retract(false, false, auto_lift_type, true);
                     gcode += insert_wrapping_detection_gcode();
                     has_insert_wrapping_detection_gcode = true;
                 }
-                m_placeholder_parser.set("has_wipe_tower_this_layer", new ConfigOptionBool(true));
                 gcode += m_wipe_tower->tool_change(*this, extruder_id, extruder_id == layer_tools.extruders.back());
             }
         } else {
@@ -5645,12 +5657,12 @@ GCode::LayerResult GCode::process_layer(
                 }
             }
 
+            m_placeholder_parser.set("has_wipe_tower_this_layer", new ConfigOptionBool(false));
             if (print.config().enable_wrapping_detection && !has_insert_wrapping_detection_gcode) {
                 gcode += this->retract(false, false, auto_lift_type, true);
                 gcode += insert_wrapping_detection_gcode();
                 has_insert_wrapping_detection_gcode = true;
             }
-            m_placeholder_parser.set("has_wipe_tower_this_layer", new ConfigOptionBool(false));
             gcode += this->set_extruder(extruder_id, print_z);
         }
 
