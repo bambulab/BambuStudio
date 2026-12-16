@@ -1184,16 +1184,13 @@ std::string GenerateRandomString(int length)
 
 bool WebViewPanel::SaveBase64ToLocal(std::string Base64Buf, std::string FileName, std::string FileTail, wxString &download_path, wxString &download_file)
 {
-    int   nSize  = wxBase64DecodedSize(Base64Buf.length());
-    char *DstBuf = new char[nSize + 1];
-    if (!DstBuf)
-    {
-        BOOST_LOG_TRIVIAL(trace) << "New Failed. Memory Not Enough";
+    // Owned by a vector: this used new[] and freed it with delete, which is undefined behavior.
+    std::vector<char> DstBuf(wxBase64DecodedSize(Base64Buf.length()) + 1, 0);
+    const size_t nWrite = wxBase64Decode(DstBuf.data(), DstBuf.size(), Base64Buf.c_str(), Base64Buf.length());
+    if (nWrite == wxCONV_FAILED) {
+        BOOST_LOG_TRIVIAL(error) << "Invalid base64 data, nothing saved.";
         return false;
     }
-    memset(DstBuf, 0, nSize + 1);
-
-    int nWrite = wxBase64Decode(DstBuf, nSize + 1, Base64Buf.c_str(), Base64Buf.length());
 
     // Format Time String
     std::time_t currentTime = std::time(nullptr);
@@ -1223,18 +1220,15 @@ bool WebViewPanel::SaveBase64ToLocal(std::string Base64Buf, std::string FileName
 
     std::ofstream outFile(download_file.ToStdString(), std::ios::binary);
     if (!outFile) {
-        delete DstBuf;
         BOOST_LOG_TRIVIAL(error) << "Error opening file for writing.";
         return false;
     }
-    outFile.write(DstBuf, nWrite);
+    outFile.write(DstBuf.data(), std::streamsize(nWrite));
     if (!outFile) {
-        delete DstBuf;
         BOOST_LOG_TRIVIAL(error) << "Error writing to file.";
         return false;
     }
 
-    delete DstBuf;
     outFile.close();
     BOOST_LOG_TRIVIAL(info) << "Data written to file successfully.";
     wxLogMessage("Makerlab Binary Write to %s", download_file.ToStdString());
