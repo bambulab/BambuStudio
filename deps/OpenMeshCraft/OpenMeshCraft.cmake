@@ -75,9 +75,11 @@ function(omc_fetch_zip url sha256 out_dir strip_prefix marker_file)
 endfunction()
 
 # Zip only has empty submodule placeholders for these; never pull CGAL.
+# Use the GitHub mirror for Eigen: GitLab's archive endpoint can require a
+# browser challenge, which prevents unattended dependency builds.
 omc_fetch_zip(
-  "https://gitlab.com/libeigen/eigen/-/archive/68f4e58cfacc686583d16cff90361f0b43bc2c1b/eigen-68f4e58cfacc686583d16cff90361f0b43bc2c1b.zip"
-  "41D12F1FC8E18606F39312681C6E1B957A4746ED97676C576E23E73554C6A662"
+  "https://github.com/eigen-mirror/eigen/archive/68f4e58cfacc686583d16cff90361f0b43bc2c1b.zip"
+  "36D34F46C3D8EABA460E39AA5E2D0DB91DDB99C4A8D7741508939E6CB8F62E08"
   "${OMC_SOURCE_DIR}/external/eigen"
   "eigen-68f4e58cfacc686583d16cff90361f0b43bc2c1b"
   "CMakeLists.txt")
