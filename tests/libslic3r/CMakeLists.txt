@@ -19,6 +19,7 @@ add_executable(${_TEST_NAME}_tests
 	test_timeutils.cpp
 	test_voronoi.cpp
     test_optimizers.cpp
+    test_outer_wall_inset_beading.cpp
     test_png_io.cpp
     test_timeutils.cpp
     test_indexed_triangle_set.cpp
@@ -59,6 +60,12 @@ if (MSVC)
     target_link_options(libslic3r_cut_mesh_tests PRIVATE /FORCE:UNRESOLVED)
 endif()
 add_test(libslic3r_cut_mesh_tests libslic3r_cut_mesh_tests ${CATCH_EXTRA_ARGS})
+
+# Precise wall beading checks, also runnable without the legacy full suite.
+add_executable(libslic3r_outer_wall_inset_tests cut_mesh_catch_main.cpp test_outer_wall_inset_beading.cpp)
+target_link_libraries(libslic3r_outer_wall_inset_tests PRIVATE test_common libslic3r)
+set_property(TARGET libslic3r_outer_wall_inset_tests PROPERTY FOLDER "tests")
+add_test(NAME libslic3r_outer_wall_inset_tests COMMAND libslic3r_outer_wall_inset_tests "[OuterWallInsetBeading]" ${CATCH_EXTRA_ARGS})
 
 # Keep the mesh boolean regressions runnable without the legacy full suite.
 add_executable(libslic3r_meshboolean_tests cut_mesh_catch_main.cpp test_meshboolean.cpp)
