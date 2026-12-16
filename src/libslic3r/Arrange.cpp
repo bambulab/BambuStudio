@@ -1215,8 +1215,16 @@ void arrange(ArrangePolygons &      arrangables,
     std::vector<Item> items, fixeditems;
     items.reserve(arrangables.size());
 
-    for (ArrangePolygon &arrangeable : arrangables)
-        process_arrangeable(arrangeable, items);
+    // process_arrangeable() skips an outline with fewer than 3 points (an object seen edge-on
+    // from above), so items[i] need not come from arrangables[i]. Remember where each came from.
+    std::vector<size_t> source;
+    source.reserve(arrangables.size());
+    for (size_t i = 0; i < arrangables.size(); ++i) {
+        const size_t n = items.size();
+        process_arrangeable(arrangables[i], items);
+        if (items.size() > n)
+            source.push_back(i);
+    }
 
     for (const ArrangePolygon &fixed: excludes)
         process_arrangeable(fixed, fixeditems);
@@ -1226,11 +1234,12 @@ void arrange(ArrangePolygons &      arrangables,
     _arrange(items, fixeditems, to_nestbin(bed), params, params.progressind, params.stopcondition);
 
     for(size_t i = 0; i < items.size(); ++i) {
+        ArrangePolygon &arrangeable = arrangables[source[i]];
         Point tr = items[i].translation();
-        arrangables[i].translation = {coord_t(tr.x()), coord_t(tr.y())};
-        arrangables[i].rotation    = items[i].rotation();
-        arrangables[i].bed_idx     = items[i].binId();
-        arrangables[i].itemid      = items[i].itemId();  // arrange order is useful for sequential printing
+        arrangeable.translation = {coord_t(tr.x()), coord_t(tr.y())};
+        arrangeable.rotation    = items[i].rotation();
+        arrangeable.bed_idx     = items[i].binId();
+        arrangeable.itemid      = items[i].itemId();  // arrange order is useful for sequential printing
     }
 }
 
