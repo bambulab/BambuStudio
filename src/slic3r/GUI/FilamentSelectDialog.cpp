@@ -1,5 +1,7 @@
 #include "FilamentSelectDialog.hpp"
 #include "AMSMaterialsSetting.hpp"  // AMS_MATERIALS_SETTING_GREY* colour constants
+#include "EncodedFilament.hpp"
+#include "fila_manager/wgtFilaManagerSpoolColors.h"  // spool_color_label
 #include "FilamentBitmapUtils.hpp"
 #include "DeviceCore/DevDefs.h"  // DevAmsType
 #include "GUI_App.hpp"
@@ -579,11 +581,17 @@ void FilamentSelectDialog::fill_manager_tab()
     if (store) {
         for (const auto& id : store->all_spool_ids()) {
             const FilamentSpool* sp = store->get_spool(id);
-            if (!sp) {
-                continue;
+            if (!sp) continue;
+            bool has_preset = false;
+            const std::string filament_id = spool_filament_id(*sp);
+            if (bundle && !filament_id.empty()) {
+                for (const auto& printer_name : m_printer_names) {
+                    if (bundle->get_filament_by_filament_id(filament_id, printer_name).has_value()) {
+                        has_preset = true;
+                        break;
+                    }
+                }
             }
-
-            bool has_preset = bundle && bundle->get_filament_by_filament_id(sp->filament_id).has_value();
             if (has_preset) {
                 const wxString b = sp->brand.empty() ? other : wxString::FromUTF8(sp->brand);
                 brand_to_spools[b].push_back(*sp);
@@ -934,7 +942,10 @@ wxWindow* FilamentSelectDialog::make_spool_row(wxWindow* parent, const FilamentS
         else                                name = _L("Filament");
     } else {
         name = spool_display_name(sp);
-        if (!sp.color_name.empty()) name += " " + wxString::FromUTF8(sp.color_name);
+        // Third-party spools rarely carry a colour name, so fall back to the
+        // colour code; without it several same-type spools render identically.
+        const std::string colour = spool_color_label(sp);
+        if (!colour.empty()) name += " " + wxString::FromUTF8(colour);
     }
     auto* name_lbl = new Label(row, name, wxST_ELLIPSIZE_END);
     name_lbl->SetFont(Label::Body_14);
