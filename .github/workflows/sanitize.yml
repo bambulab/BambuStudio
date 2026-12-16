@@ -66,10 +66,14 @@ jobs:
       # Instrumented compiles and links need a lot of memory, and the runner has 16 GB. At
       # ninja's default of 6 jobs the out-of-memory killer stopped the build. Each test binary
       # pulls in libslic3r_gui, and oneTBB's LTO objects are compiled again at every link,
-      # so links run one at a time.
+      # so links run one at a time. -g1 keeps the function names and line numbers that
+      # sanitizer reports and gdb stacks need; with the preset's full -g the compiles were
+      # about 25% slower, and the runner was lost twice partway through libslic3r_gui.
       - name: Configure
         run: >
           cmake --preset asan-linux
+          "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O1 -g1 -DNDEBUG"
+          "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O1 -g1 -DNDEBUG"
           "-DCMAKE_JOB_POOLS=compile=3;link=1"
           -DCMAKE_JOB_POOL_COMPILE=compile
           -DCMAKE_JOB_POOL_LINK=link
