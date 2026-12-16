@@ -23,6 +23,7 @@
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/Point.hpp"
 #include "GLEnums.hpp"
+#include "PrintFollower.hpp"
 
 #include <float.h>
 
@@ -677,6 +678,10 @@ private:
     bool m_initialized;
     //BBS: add flag to controll rendering
     bool m_render_preview{ true };
+    // Keeps the Preview layer slider on the layer the selected printer is printing.
+    PrintFollower m_print_follower;
+    // Width of the plate list on the left of the Preview (0 when hidden), as last rendered.
+    float m_sel_plate_toolbar_width{ 0.0f };
     bool m_enable_render { true };
     bool m_apply_zoom_to_volumes_filter;
     bool m_picking_enabled;
