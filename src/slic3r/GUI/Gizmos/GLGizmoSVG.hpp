@@ -36,6 +36,8 @@ public:
     void        on_enable_grabber(unsigned int id) override;
     void        on_disable_grabber(unsigned int id) override;
     bool        wants_enter_leave_snapshots() const override { return true; }
+    std::string get_gizmo_entering_text() const override { return "Entering SVG gizmo"; }
+    std::string get_gizmo_leaving_text() const override { return "Leaving SVG gizmo"; }
      /// <summary>
     /// Create new text without given position
     /// </summary>

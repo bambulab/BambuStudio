@@ -40,8 +40,8 @@ protected:
     void show_tooltip_information(float caption_max, float x, float y);
     wxString handle_snapshot_action_name(bool shift_down, Button button_down) const override;
 
-    std::string get_gizmo_entering_text() const override { return "Entering Paint-on supports"; }
-    std::string get_gizmo_leaving_text() const override { return "Leaving Paint-on supports"; }
+    std::string get_gizmo_entering_text() const override { return "Entering Fuzzy skin painting"; }
+    std::string get_gizmo_leaving_text() const override { return "Leaving Fuzzy skin painting"; }
     std::string get_action_snapshot_name() override { return "Paint-on supports editing"; }
     EnforcerBlockerType get_left_button_state_type() const override { return EnforcerBlockerType::FUZZY_SKIN; }
     EnforcerBlockerType get_right_button_state_type() const override;
