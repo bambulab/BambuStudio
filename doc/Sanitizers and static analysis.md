@@ -6,8 +6,9 @@ Two tools catch memory and lifetime bugs before users hit them:
   stack object after it goes out of scope, and undefined behavior such as signed overflow, bad
   casts and misaligned access. They only see code that runs, so run the app and the CLI, not
   just the tests.
-- **clang-tidy** (static). It runs the clang static analyzer and a few `bugprone` checks
-  (use-after-move, dangling handles and similar) on the lines a branch changes. It analyzes one
+- **clang-tidy** (static). It runs the clang static analyzer, a few `bugprone` checks
+  (use-after-move, dangling handles and similar) and the compiler's warnings for uninitialized
+  variables and dangling pointers on the lines a branch changes. It analyzes one
   file at a time, so it misses a null pointer that comes from another file.
 
 Valgrind does not run on Apple Silicon. ASan replaces it, and it is much faster.
