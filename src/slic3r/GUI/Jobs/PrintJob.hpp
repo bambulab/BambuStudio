@@ -44,6 +44,7 @@ class PrintJob : public PlaterJob
     std::function<void()> m_success_fun{nullptr};
     std::string         m_dev_id;
     bool                m_job_finished{ false };
+    bool                m_lan_publish_failed{ false };
     int                 m_print_job_completed_id = 0;
     int                 m_print_stage = 0;
     wxString            m_completed_evt_data;
@@ -129,6 +130,12 @@ public:
     }
 
     bool is_finished() { return m_job_finished;  }
+    // Called on the UI thread after join(), once the failure panel is dismissed.
+    bool take_lan_publish_failure(const std::string& selected_id) {
+        const bool recover = m_lan_publish_failed && selected_id == m_dev_id;
+        m_lan_publish_failed = false;
+        return recover;
+    }
     int  get_print_stage() const { return m_print_stage;}
     void reset_print_stage() { m_print_stage = 0; }
 

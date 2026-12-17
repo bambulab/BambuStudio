@@ -42,6 +42,7 @@ public:
 
     MachineObject* get_selected_machine();
     bool set_selected_machine(std::string dev_id);
+    void select_machine_for_send(MachineObject& machine);
     void load_last_machine();
 
     // local machine
