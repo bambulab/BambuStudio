@@ -57,11 +57,8 @@ if [[ -d /proc ]] && command -v gdb >/dev/null; then
 fi
 trap '[[ -n "$WATCHDOG" ]] && kill "$WATCHDOG"; [[ -n "$OUT" ]] && rm -rf "$OUT"' EXIT
 
-# This suite is EXCLUDE_FROM_ALL because it no longer compiles (see its CMakeLists.txt).
-NOT_BUILT='^(fff_print_tests)$'
-
 echo "== ctest ($BUILD)"
-ctest --test-dir "$BUILD" --output-on-failure -E "$NOT_BUILT" || failures+=("ctest")
+ctest --test-dir "$BUILD" --output-on-failure || failures+=("ctest")
 
 if [[ -x "$BUILD/src/BambuStudio.app/Contents/MacOS/BambuStudio" ]]; then
     APP="$BUILD/src/BambuStudio.app/Contents/MacOS/BambuStudio"

@@ -89,7 +89,9 @@ SpiralRaftGCodeResult spiral_raft_gcode_result(const std::string &change_filamen
 
 } // namespace
 
-SCENARIO( "PrintGCode basic functionality", "[PrintGCode]") {
+// Expects PrusaSlicer's G-code comments and sets PrusaSlicer options (first_layer_height,
+// first_layer_extrusion_width) that Bambu's config doesn't have.
+SCENARIO( "PrintGCode basic functionality", "[PrintGCode][NotWorking]") {
     GIVEN("A default configuration and a print test object") {
         WHEN("the output is executed with no support material") {
             Slic3r::Print print;
@@ -344,7 +346,10 @@ SCENARIO( "PrintGCode basic functionality", "[PrintGCode]") {
     }
 }
 
-TEST_CASE("Spiral vase restores object layer Z after a raft tool change", "[PrintGCode][SpiralVase]")
+// Assigns extruders with PrusaSlicer options (support_material_extruder, perimeter_extruder) that Bambu's
+// config silently ignores, so the raft never changes tool. Added while this suite was excluded from the
+// build, so it had never run.
+TEST_CASE("Spiral vase restores object layer Z after a raft tool change", "[PrintGCode][SpiralVase][NotWorking]")
 {
     SECTION("tool change ends at an elevated clearance Z") {
         SpiralRaftGCodeResult result = spiral_raft_gcode_result("G1 X5 F12000\nG1 Z{max_layer_z + 3.0} F1200\nT[next_extruder]\n");

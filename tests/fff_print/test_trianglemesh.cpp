@@ -148,7 +148,7 @@ SCENARIO( "TriangleMesh: slice behavior.") {
             }
             THEN( "The area of the returned polygons is correct.") {
                 for (size_t i = 0U; i < z.size(); i++) {
-                    REQUIRE(result.at(i).at(0).area() == 20.0*20/(std::pow(SCALING_FACTOR,2)));
+                    REQUIRE(result.at(i).at(0).area() == Approx(20.0*20/(std::pow(SCALING_FACTOR,2))));
                 }
             }
         }

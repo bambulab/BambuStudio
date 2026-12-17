@@ -27,7 +27,7 @@ if (WIN32)
     # bambustudio_copy_dlls(${_TEST_NAME}_tests <config> <postfix> <out>)
 endif()
 
-# [NotWorking] cases test PrusaSlicer behavior that Bambu changed on purpose; see each case.
+# [NotWorking] cases don't pass yet; the reason is beside each one.
 add_test(NAME ${_TEST_NAME}_tests COMMAND ${_TEST_NAME}_tests ${CATCH_EXTRA_ARGS} "~[NotWorking]")
 
 add_executable(support_material_on_wipe_tower_tests
