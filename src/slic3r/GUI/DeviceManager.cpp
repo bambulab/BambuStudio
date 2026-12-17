@@ -1,5 +1,6 @@
 #include "libslic3r/libslic3r.h"
 #include "DeviceManager.hpp"
+#include "slic3r/Utils/PrinterSession.hpp"
 #include "libslic3r/Time.hpp"
 #include "libslic3r/Thread.hpp"
 #include "slic3r/Utils/BBLUtil.hpp"
@@ -2538,6 +2539,7 @@ void MachineObject::reset()
     subscribe_counter = SUBSCRIBE_RETRY_COUNT;
     m_push_count = 0;
     m_full_msg_count = 0;
+    last_push_time = {};
     is_220V_voltage = false;
     get_version_retry = 0;
     camera_recording = false;
@@ -2645,14 +2647,13 @@ bool MachineObject::is_info_ready(bool check_version) const
         return false;
     }
 
-    std::chrono::system_clock::time_point curr_time = std::chrono::system_clock::now();
-    auto diff = std::chrono::duration_cast<std::chrono::microseconds>(last_push_time - curr_time);
-    if (m_full_msg_count > 0 && m_push_count > 0 && diff.count() < PUSHINFO_TIMEOUT) {
+    const auto now = PrinterSession::Clock::now();
+    if (m_full_msg_count > 0 && m_push_count > 0 && PrinterSession::has_fresh_push(last_push_time, now)) {
         return true;
     }
 
-    BOOST_LOG_TRIVIAL(info) << "not ready, m_full_msg_count=" << m_full_msg_count << ", m_push_count=" << m_push_count << ", diff.count()="
-                            << diff.count() << " " << KV(log_key::dev_id, get_dev_id());
+    BOOST_LOG_TRIVIAL(info) << "not ready, m_full_msg_count=" << m_full_msg_count << ", m_push_count=" << m_push_count << ", push age (ms)="
+                            << std::chrono::duration_cast<std::chrono::milliseconds>(now - last_push_time).count() << " " << KV(log_key::dev_id, get_dev_id());
     return false;
 }
 
@@ -3286,7 +3287,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
                 if (jj["command"].get<std::string>() == "push_status") {
                     m_push_count++;
-                    last_push_time = last_update_time;
+                    last_push_time = PrinterSession::Clock::now();
 #pragma region printing
                     // U0 firmware
                     if (jj.contains("print_type")) {

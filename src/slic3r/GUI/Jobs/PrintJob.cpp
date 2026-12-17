@@ -1,6 +1,7 @@
 #include "PrintJob.hpp"
 #include <regex>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cctype>
 #include <condition_variable>
@@ -15,6 +16,7 @@
 #include "slic3r/GUI/PrintQueueManager.hpp"
 #include "slic3r/GUI/QueuePrintContext.hpp"
 #include "bambu_networking.hpp"
+#include "slic3r/Utils/PrinterSession.hpp"
 
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
@@ -33,6 +35,7 @@ namespace GUI {
 #define FILE_OVER_SIZE_STR          _L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.")
 #define PRINT_CANCELED_STR          _L("Task canceled.")
 #define SEND_PRINT_FAILED_STR       _L("Failed to send the print job. Please try again.")
+#define LAN_PUBLISH_FAILED_STR      _L("Could not send the LAN print command. Check whether the printer started before trying again.")
 #define UPLOAD_FTP_FAILED_STR       _L("Failed to upload file to ftp. Please try again.")
 #define PRINT_SIGNED_STR            _L("Your software is not signed, and some printing functions have been restricted. Please use the officially signed software version.")
 
@@ -481,6 +484,9 @@ void PrintJob::process()
     };
 
     auto error_desc_for_code = [](int code) -> std::string {
+        if (code == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED) {
+            return LAN_PUBLISH_FAILED_STR.ToStdString();
+        }
         if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
             return DESC_FILE_TOO_LARGE.ToStdString();
         }
@@ -507,7 +513,9 @@ void PrintJob::process()
     };
 
 
+    std::atomic<bool> publish_error_reported{false};
     auto update_fn = [this,
+        &publish_error_reported,
         &curr_percent,
         StagePercentPoint,
         &attempt_route,
@@ -556,6 +564,9 @@ void PrintJob::process()
                         }
                         if (stage != BBL::SendingPrintJobStage::PrintingStageFinished)
                             curr_percent = map_route_progress(curr_percent);
+
+                        if (code == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED)
+                            publish_error_reported = true;
 
                         //get errors
                         if (code > 100 || code < 0 || stage == BBL::SendingPrintJobStage::PrintingStageERROR) {
@@ -819,6 +830,7 @@ void PrintJob::process()
             attempt_route = SendAttemptRoute::Default;
             this->update_status(curr_percent, _L("Sending print job over LAN"));
             result = m_agent->start_local_print(params, update_fn, cancel_fn);
+            m_lan_publish_failed = PrinterSession::failed_lan_publish(result, publish_error_reported.load());
         } else {
             this->update_status(curr_percent, _L("Storage needs to be inserted before printing via LAN."));
             return;
@@ -827,7 +839,9 @@ void PrintJob::process()
 
     if (result < 0) {
         curr_percent = -1;
-        if (result == BAMBU_NETOWRK_ERR_PRINT_SP_ENC_FLAG_NOT_READY) {
+        if (m_lan_publish_failed) {
+            msg_text = LAN_PUBLISH_FAILED_STR;
+        } else if (result == BAMBU_NETOWRK_ERR_PRINT_SP_ENC_FLAG_NOT_READY) {
             msg_text = _L("Retrieving printer information, please try again later.");
         }
         else if (result == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || result == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST) {

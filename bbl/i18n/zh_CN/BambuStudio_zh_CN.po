@@ -12730,6 +12730,9 @@ msgstr "打印文件超过最大允许大小（1GB），请简化模型后重新
 msgid "Failed to send the print job. Please try again."
 msgstr "无法发送打印任务，请重试。"
 
+msgid "Could not send the LAN print command. Check whether the printer started before trying again."
+msgstr "未能通过局域网发送启动打印指令。请先确认打印机是否已开始打印，以免重复发送。"
+
 msgid "Failed to upload file to ftp. Please try again."
 msgstr "上传文件至FTP失败，请重试。"
 
