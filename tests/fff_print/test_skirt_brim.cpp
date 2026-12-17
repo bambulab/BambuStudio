@@ -162,7 +162,7 @@ SCENARIO("Original Slic3r Skirt/Brim tests", "[SkirtBrim]") {
             THEN("2 brim lines") {
 		        Slic3r::Print print;
 		        Slic3r::Test::init_and_process_print({TestMesh::cube_20x20x20}, print, config);
-                REQUIRE(print.brim().entities.size() == 2);
+                REQUIRE(Slic3r::Test::brim_loops_count(print) == 2);
             }
         }
 
@@ -178,7 +178,7 @@ SCENARIO("Original Slic3r Skirt/Brim tests", "[SkirtBrim]") {
 	        Slic3r::Print print;
 	        Slic3r::Test::init_and_process_print({TestMesh::cube_20x20x20}, print, config);
             THEN("Four brim ears") {
-                REQUIRE(print.brim().entities.size() == 4);
+                REQUIRE(Slic3r::Test::brim_loops_count(print) == 4);
             }
         }
 
@@ -193,7 +193,7 @@ SCENARIO("Original Slic3r Skirt/Brim tests", "[SkirtBrim]") {
             THEN("no brim") {
 		        Slic3r::Print print;
                 Slic3r::Test::init_and_process_print({ TestMesh::cube_20x20x20 }, print, config);
-                REQUIRE(print.brim().entities.size() == 0);
+                REQUIRE(Slic3r::Test::brim_loops_count(print) == 0);
             }
         }
 #endif

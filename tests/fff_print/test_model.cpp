@@ -3,6 +3,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 
 #include <boost/nowide/cstdio.hpp>
 #include <boost/filesystem.hpp>
@@ -49,8 +50,9 @@ SCENARIO("Model construction", "[Model]") {
 				print.set_status_silent();
 				print.apply(model, config);
 				print.process();
-				boost::filesystem::path temp = boost::filesystem::unique_path();
-                print.export_gcode(temp.string(), nullptr, nullptr);
+				boost::filesystem::path temp = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path();
+                GCodeProcessorResult result; // GCode::do_export fills it in, so it can't be null.
+                print.export_gcode(temp.string(), &result, nullptr);
                 REQUIRE(boost::filesystem::exists(temp));
 				REQUIRE(boost::filesystem::is_regular_file(temp));
 				REQUIRE(boost::filesystem::file_size(temp) > 0);

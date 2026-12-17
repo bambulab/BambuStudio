@@ -99,7 +99,7 @@ SCENARIO("Print: Brim generation", "[Print]") {
 	        	{ "brim_width", 					3 }
 	        });
             THEN("Brim Extrusion collection has 3 loops in it") {
-                REQUIRE(print.brim().items_count() == 3);
+                REQUIRE(Slic3r::Test::brim_items_count(print) == 3);
             }
         }
         WHEN("Brim is set to 6mm")  {
@@ -109,7 +109,7 @@ SCENARIO("Print: Brim generation", "[Print]") {
 	        	{ "brim_width", 					6 }
 	        });
             THEN("Brim Extrusion collection has 6 loops in it") {
-                REQUIRE(print.brim().items_count() == 6);
+                REQUIRE(Slic3r::Test::brim_items_count(print) == 6);
             }
         }
         WHEN("Brim is set to 6mm, extrusion width 0.5mm")  {
@@ -121,7 +121,7 @@ SCENARIO("Print: Brim generation", "[Print]") {
 	        });
 			print.process();
             THEN("Brim Extrusion collection has 12 loops in it") {
-                REQUIRE(print.brim().items_count() == 14);
+                REQUIRE(Slic3r::Test::brim_items_count(print) == 14);
             }
         }
     }

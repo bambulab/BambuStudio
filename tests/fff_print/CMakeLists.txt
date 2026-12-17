@@ -1,6 +1,5 @@
 get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
-# Not kept in sync with libslic3r after the fork and no longer compiles; build explicitly to revive it.
-add_executable(${_TEST_NAME}_tests EXCLUDE_FROM_ALL
+add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_data.cpp
 	test_data.hpp
@@ -28,8 +27,8 @@ if (WIN32)
     # bambustudio_copy_dlls(${_TEST_NAME}_tests <config> <postfix> <out>)
 endif()
 
-# catch_discover_tests(${_TEST_NAME}_tests TEST_PREFIX "${_TEST_NAME}: ")
-add_test(NAME ${_TEST_NAME}_tests COMMAND ${_TEST_NAME}_tests ${CATCH_EXTRA_ARGS})
+# [NotWorking] cases test PrusaSlicer behavior that Bambu changed on purpose; see each case.
+add_test(NAME ${_TEST_NAME}_tests COMMAND ${_TEST_NAME}_tests ${CATCH_EXTRA_ARGS} "~[NotWorking]")
 
 add_executable(support_material_on_wipe_tower_tests
 	fff_print_tests.cpp
