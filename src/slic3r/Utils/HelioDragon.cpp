@@ -15,6 +15,7 @@
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/Utils.hpp"
 #include "../GUI/PartPlate.hpp"
 #include "../GUI/GUI_App.hpp"
 #include "../GUI/Event.hpp"
@@ -28,13 +29,14 @@
 #include <cctype>
 #include <cstdint>
 #include <ctime>
+#include <set>
 #include <sstream>
 #include <thread>
 #include "libslic3r/Log.hpp"
 
 namespace Slic3r {
 
-std::map<std::string, std::vector<HelioQuery::PrintPriorityOption>> HelioQuery::global_print_priority_cache;
+std::map<std::pair<std::string, int>, std::vector<HelioQuery::PrintPriorityOption>> HelioQuery::global_print_priority_cache;
 
 std::string HelioQuery::last_simulation_trace_id;
 std::string HelioQuery::last_optimization_trace_id;  
@@ -47,6 +49,9 @@ constexpr int HELIO_CREATE_MAX_ATTEMPTS = 4;
 constexpr int HELIO_UPLOAD_MAX_ATTEMPTS = 4;
 constexpr int HELIO_MAX_POLL_BACKOFF_SECONDS = 30;
 constexpr int HELIO_MAX_TRANSIENT_POLL_FAILURES = 60;
+constexpr int HELIO_DOWNLOAD_MAX_ATTEMPTS = 7;
+constexpr int HELIO_DOWNLOAD_INACTIVITY_TIMEOUT_SECONDS = 180;
+constexpr size_t HELIO_DOWNLOAD_PROGRESS_STEP_BYTES = 16 * 1024 * 1024;
 
 struct HelioPrintPriorityCacheState
 {
@@ -575,15 +580,16 @@ void HelioQuery::request_print_priority_options(
     const std::string& helio_api_url,
     const std::string& helio_api_key,
     const std::string& material_id,
-    std::function<void(GetPrintPriorityOptionsResult)> callback
+    std::function<void(GetPrintPriorityOptionsResult)> callback,
+    bool is_multi_material
 )
 {
-    std::string query_body = R"( {
-        "query": "query GetPrintPriorityOptions($materialId: ID!) { printPriorityOptions(materialId: $materialId) { value label isAvailable description } }",
-        "variables": {"materialId": "%1%"}
-    } )";
-
-    query_body = boost::str(boost::format(query_body) % material_id);
+    nlohmann::json request;
+    request["variables"] = {{"materialId", material_id}};
+    request["query"] = "query GetPrintPriorityOptions($materialId: ID!, $isMultiMaterial: Boolean) { printPriorityOptions(materialId: $materialId, isMultiMaterial: $isMultiMaterial) { value label isAvailable description } }";
+    request["variables"]["isMultiMaterial"] = is_multi_material;
+    std::string query_body = request.dump();
+    const auto cache_key = std::make_pair(material_id, int(is_multi_material));
     const bool is_china = GUI::wxGetApp().app_config->get("region") == "China";
 
     std::uint64_t cache_generation = 0;
@@ -594,7 +600,7 @@ void HelioQuery::request_print_priority_options(
     }
 
     const bool worker_started = helio_request_workers().start(
-        [helio_api_url, helio_api_key, material_id, callback,
+        [helio_api_url, helio_api_key, cache_key, callback,
          query_body = std::move(query_body), is_china, cache_generation]
         (const std::atomic_bool& stopping) {
             if (stopping.load(std::memory_order_acquire)) {
@@ -617,7 +623,7 @@ void HelioQuery::request_print_priority_options(
                 .on_header_callback([response_headers](std::string headers) {
                     *response_headers += headers;
                 })
-                .on_complete([callback, material_id, response_headers, cache_generation, &stopping]
+                .on_complete([callback, cache_key, response_headers, cache_generation, &stopping]
                              (std::string body, unsigned status) {
                     if (stopping.load(std::memory_order_acquire)) {
                         return;
@@ -655,7 +661,7 @@ void HelioQuery::request_print_priority_options(
                                 HelioPrintPriorityCacheState& cache = helio_print_priority_cache_state();
                                 std::lock_guard<std::mutex> lock(cache.mutex);
                                 if (cache_generation == cache.generation) {
-                                    global_print_priority_cache[material_id] = result.options;
+                                    global_print_priority_cache[cache_key] = result.options;
                                 } else {
                                     result.success = false;
                                     result.options.clear();
@@ -705,12 +711,13 @@ void HelioQuery::request_print_priority_options(
 }
 
 std::vector<HelioQuery::PrintPriorityOption> HelioQuery::get_cached_print_priority_options(
-    const std::string& material_id
+    const std::string& material_id,
+    bool is_multi_material
 )
 {
     HelioPrintPriorityCacheState& cache = helio_print_priority_cache_state();
     std::lock_guard<std::mutex> lock(cache.mutex);
-    auto it = global_print_priority_cache.find(material_id);
+    auto it = global_print_priority_cache.find(std::make_pair(material_id, int(is_multi_material)));
     if (it != global_print_priority_cache.end()) {
         return it->second;
     }
@@ -725,6 +732,12 @@ void HelioQuery::clear_print_priority_cache()
     global_print_priority_cache.clear();
 }
 
+void HelioQuery::invalidate_account_scoped_caches()
+{
+    clear_print_priority_cache();
+    helio_support_data_coordinator().invalidate();
+}
+
 std::string HelioQuery::get_helio_api_url()
 {
     std::string helio_api_url;
@@ -734,6 +747,21 @@ std::string HelioQuery::get_helio_api_url()
         helio_api_url = GUI::wxGetApp().app_config->get("helio_api_other");
     }
     return helio_api_url;
+}
+
+std::string HelioQuery::wiki_url(const std::string& page, const std::string& language)
+{
+    // Pages with no Chinese version stay English. Empty on 2026-12-07: every page the
+    // slicer links to exists under /zh/. Add a page here if its /zh/ URL returns 404.
+    static const std::set<std::string> english_only {};
+    const bool chinese = language.compare(0, 2, "zh") == 0 && english_only.count(page) == 0;
+    return std::string("https://wiki.helioadditive.com/") + (chinese ? "zh/" : "en/") + page;
+}
+
+std::string HelioQuery::wiki_url(const std::string& page)
+{
+    // The loaded locale, not app_config "language": it also covers following the system language.
+    return wiki_url(page, GUI::into_u8(GUI::wxGetApp().current_language_code()));
 }
 
 std::string HelioQuery::get_helio_pat()
@@ -749,11 +777,21 @@ std::string HelioQuery::get_helio_pat()
 
 void HelioQuery::set_helio_pat(std::string pat)
 {
+    const std::string old_pat = get_helio_pat();
     if (GUI::wxGetApp().app_config->get("region") == "China") {
         GUI::wxGetApp().app_config->set("helio_pat_china", pat);
     } else {
         GUI::wxGetApp().app_config->set("helio_pat_other", pat);
     }
+
+    if (pat == old_pat)
+        return;
+    // The cached data belongs to the previous token. Drop it now, then load with the
+    // new token unless the token was removed or Helio is off.
+    BOOST_LOG_TRIVIAL(info) << "Helio PAT changed, invalidating caches";
+    invalidate_account_scoped_caches();
+    if (!pat.empty() && GUI::wxGetApp().app_config->get("helio_enable") == "true")
+        request_supported_data(get_helio_api_url(), pat, true);
 }
 
 void HelioQuery::request_pat_token(std::function<void(std::string)> func)
@@ -927,7 +965,8 @@ HelioQuery::PresignedURLResult HelioQuery::create_presigned_url(const std::strin
     return res;
 };
 
-HelioQuery::UploadFileResult HelioQuery::upload_file_to_presigned_url(const std::string file_path_string, const std::string upload_url)
+HelioQuery::UploadFileResult HelioQuery::upload_file_to_presigned_url(const std::string file_path_string, const std::string upload_url,
+                                                                    const std::function<bool()>& is_canceled)
 {
     UploadFileResult res;
     res.success = false;
@@ -939,21 +978,10 @@ HelioQuery::UploadFileResult HelioQuery::upload_file_to_presigned_url(const std:
 
     boost::filesystem::path file_path(file_path_string);
 
-    /*check origin file*/
-    try {
-        std::string original_path_name = file_path.parent_path().string() + "/original_" + file_path.filename().string();
-        if (fs::exists(original_path_name) && fs::is_regular_file(original_path_name)) {
-            file_path = boost::filesystem::path(original_path_name);
-            BOOST_LOG_TRIVIAL(error) << "use original gcode file for helio action";
-        }
-    }
-    catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << "Helio upload_file check original: " << e.what();
-    } catch (...) {
-        BOOST_LOG_TRIVIAL(error) << "Helio upload_file check original: unknown error";
-    }
-
     http.set_put_body(file_path)
+        .on_progress([&is_canceled](Http::Progress, bool& cancel) {
+            cancel = is_canceled && is_canceled();
+        })
         .on_header_callback([&res](std::string header_line) {
             std::string lower_line;
             for (unsigned char c : header_line) {
@@ -1326,38 +1354,6 @@ HelioQuery::CreateGCodeResult helio_create_gcode_and_poll(const std::string& hel
 
 } // namespace
 
-// V2: single material — createGcodeV2 mutation
-HelioQuery::CreateGCodeResult HelioQuery::create_gcode(const std::string key,
-                                                       const std::string helio_api_url,
-                                                       const std::string helio_api_key,
-                                                       const std::string printer_id,
-                                                       const std::string filament_id,
-                                                       const std::string idempotency_key,
-                                                       std::function<bool()> should_cancel)
-{
-    const std::string effective_idempotency_key = idempotency_key.empty() ? helio_generate_idempotency_key() : idempotency_key;
-    std::string query_body_template = R"( {
-			"query": "mutation CreateGcode($input: CreateGcodeInputV2!) { createGcodeV2(input: $input) { id name sizeKb status progress } }",
-			"variables": {
-			  "input": {
-				"name": "%1%",
-				"printerId": "%2%",
-				"materialId": "%3%",
-				"gcodeKey": "%4%",
-				"isSingleShell": true
-			  }
-			}
-		  } )";
-
-    std::vector<std::string> key_split;
-    boost::split(key_split, key, boost::is_any_of("/"));
-    const std::string gcode_name = key_split.back();
-    const std::string query_body = (boost::format(query_body_template) % gcode_name % printer_id % filament_id % key).str();
-    return helio_create_gcode_and_poll(helio_api_url, helio_api_key, query_body,
-                                       "createGcodeV2", effective_idempotency_key,
-                                       should_cancel);
-}
-
 // V3: multi-material — createGcodeV3 mutation
 HelioQuery::CreateGCodeResult HelioQuery::create_gcode_v3(const std::string key,
                                                           const std::string helio_api_url,
@@ -1409,7 +1405,8 @@ std::string HelioQuery::generate_simulation_graphql_query(const std::string &gco
                                                           float temperatureStabilizationHeight,
                                                           float airTemperatureAboveBuildPlate,
                                                           float stabilizedAirTemperature,
-                                                          const std::string& job_name)
+                                                          const std::string& job_name,
+                                                          bool               enableWarpingAnalysis)
 {
     CNumericLocalesSetter locales_setter;
     std::string name = job_name.empty() ? generateTimestampedString() : job_name;
@@ -1424,6 +1421,10 @@ std::string HelioQuery::generate_simulation_graphql_query(const std::string &gco
     )";
 
     std::vector<std::string> settings_fields;
+
+    // Always send the selected state: omission leaves the server default in effect.
+    settings_fields.emplace_back(std::string(R"("enableWarpingAnalysis": )") +
+                                 (enableWarpingAnalysis ? "true" : "false"));
 
     if (temperatureStabilizationHeight != -1) {
         settings_fields.push_back(boost::str(boost::format(R"(                    "temperatureStabilizationHeight": %1%)") % temperatureStabilizationHeight));
@@ -1465,7 +1466,8 @@ std::string HelioQuery::generate_optimization_graphql_query(const std::string& g
     double maxExtruderFlowRate,
     int layersToOptimizeStart,
     int layersToOptimizeEnd,
-    const std::string& job_name)
+                                                            const std::string& job_name,
+                                                            bool               enableWarpingAnalysis)
 {
     CNumericLocalesSetter locales_setter;
     std::string name = job_name.empty() ? generateTimestampedString() : job_name;
@@ -1482,6 +1484,10 @@ std::string HelioQuery::generate_optimization_graphql_query(const std::string& g
 
     // Step 1.SimulationSettingsInput
     std::vector<std::string> simulation_fields;
+    // Disabling analysis must override the server default, just as simulations do.
+    simulation_fields.emplace_back(std::string(R"("enableWarpingAnalysis": )") +
+                                   (enableWarpingAnalysis ? "true" : "false"));
+
     if (temperatureStabilizationHeight != -1) {
         simulation_fields.push_back(boost::str(boost::format(R"("temperatureStabilizationHeight": %1%)") % temperatureStabilizationHeight));
     }
@@ -1529,12 +1535,10 @@ std::string HelioQuery::generate_optimization_graphql_query(const std::string& g
     // Set optimizer to HYBRID
     optimization_fields.push_back(R"("optimizer": "HYBRID")");
 
-    // Default to layer 2 if not specified
-    int actualStartLayer = (layersToOptimizeStart == 1) ? 2 : layersToOptimizeStart;
-
+    // Preserve the validated range, including single-layer prints (1..1).
     optimization_fields.push_back(boost::str(boost::format(
         R"("layersToOptimize": [{"fromLayer": %1%, "toLayer": %2%}])"
-    ) % actualStartLayer% layersToOptimizeEnd));
+    ) % layersToOptimizeStart % layersToOptimizeEnd));
 
     // optimization_block
     std::string optimization_block = boost::join(optimization_fields, ",\n");
@@ -1615,7 +1619,7 @@ HelioQuery::CreateSimulationResult HelioQuery::create_simulation(const std::stri
                                                     layer_threshold_meters,
                                                     initial_room_temp_kelvin,
                                                     object_proximity_airtemp_kelvin,
-                                                    effective_job_name
+                                                    effective_job_name, GUI::wxGetApp().app_config->get_bool("helio_residual_stress_enabled")
     );
 
     HelioQuery::CreateSimulationResult res;
@@ -1882,8 +1886,8 @@ HelioQuery::CheckSimulationProgressResult HelioQuery::check_simulation_progress(
                 res.progress = simulation.value("progress", 0.0f);
                 res.is_finished = status_str == "FINISHED";
                 if (res.is_finished) {
-                    res.url = simulation.value("thermalIndexGcodeUrl", "");
-                    if (res.url.empty()) {
+                    res.thermal_index_gcode_url = simulation.value("thermalIndexGcodeUrl", "");
+                    if (res.thermal_index_gcode_url.empty()) {
                         res.is_finished = false;
                         res.error = _u8L("Helio simulation response is incomplete");
                         res.retry_kind = HelioRetryKind::Transient;
@@ -1992,6 +1996,7 @@ Slic3r::HelioQuery::CreateOptimizationResult HelioQuery::create_optimization(con
     const float initial_room_temp_kelvin = initial_room_airtemp == -1 ? -1 : initial_room_airtemp + 273.15;
     const float object_proximity_airtemp_kelvin = chamber_temp == -1 ? -1 : chamber_temp + 273.15;
     const float layer_threshold_meters = layer_threshold / 1000;
+    const bool enable_warping_analysis = GUI::wxGetApp().app_config->get_bool("helio_residual_stress_enabled");
 
     /*field processing*/
     if (!oinput.isDefault()) {
@@ -2014,7 +2019,7 @@ Slic3r::HelioQuery::CreateOptimizationResult HelioQuery::create_optimization(con
             max_volumetric_speed,
             oinput.layers_to_optimize[0],
             oinput.layers_to_optimize[1],
-            effective_job_name);
+            effective_job_name, enable_warping_analysis);
     }
     else {
         query_body = generate_optimization_graphql_query(gcode_id,
@@ -2030,7 +2035,7 @@ Slic3r::HelioQuery::CreateOptimizationResult HelioQuery::create_optimization(con
             oinput.max_volumetric_speed,
             oinput.layers_to_optimize[0],
             oinput.layers_to_optimize[1],
-            effective_job_name);
+            effective_job_name, enable_warping_analysis);
     }
     
 
@@ -2222,7 +2227,7 @@ Slic3r::HelioQuery::CheckOptimizationResult HelioQuery::check_optimization_progr
 {
     HelioQuery::CheckOptimizationResult res;
     std::string                               query_body_template = R"( {
-							"query": "query Optimization($id: ID!) { optimization(id: $id) { id name progress status optimizedGcodeWithThermalIndexesUrl qualityStdImprovement qualityMeanImprovement } }",
+								"query": "query Optimization($id: ID!) { optimization(id: $id) { id name progress status optimizedGcodeUrl optimizedGcodeWithThermalIndexesUrl qualityStdImprovement qualityMeanImprovement } }",
 							"variables": {
 								"id": "%1%"
 							}
@@ -2299,8 +2304,9 @@ Slic3r::HelioQuery::CheckOptimizationResult HelioQuery::check_optimization_progr
                 if (res.is_finished) {
                     res.qualityStdImprovement = optimization.value("qualityStdImprovement", "");
                     res.qualityMeanImprovement = optimization.value("qualityMeanImprovement", "");
-                    res.url = optimization.value("optimizedGcodeWithThermalIndexesUrl", "");
-                    if (res.url.empty()) {
+                    res.optimized_gcode_url = optimization.value("optimizedGcodeUrl", "");
+                    res.optimized_gcode_with_thermal_indexes_url = optimization.value("optimizedGcodeWithThermalIndexesUrl", "");
+                    if (res.optimized_gcode_url.empty() || res.optimized_gcode_with_thermal_indexes_url.empty()) {
                         res.is_finished = false;
                         res.error = _u8L("Helio optimization response is incomplete");
                         res.retry_kind = HelioRetryKind::Transient;
@@ -2340,6 +2346,12 @@ std::string HelioQuery::generate_default_optimization_query(const std::string& g
     return query_body;
 }
 
+std::string HelioBackgroundProcess::artifact_generation_suffix()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return std::to_string(m_action_generation);
+}
+
 bool HelioBackgroundProcess::begin_action()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -2350,6 +2362,8 @@ bool HelioBackgroundProcess::begin_action()
     }
 
     ++m_action_generation;
+    current_simulation_result.reset();
+    current_optimization_result.reset();
     m_state = STATE_STARTED;
     return true;
 }
@@ -2374,6 +2388,26 @@ bool HelioBackgroundProcess::is_action_current(std::uint64_t generation)
     return generation != 0 && generation == m_action_generation;
 }
 
+bool HelioBackgroundProcess::is_source_plate() const
+{
+    const auto* plate = GUI::wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    return plate && plate->id() == m_source_plate_id;
+}
+
+bool HelioBackgroundProcess::has_printer_changed() const
+{
+    return m_source_printer_preset != GUI::wxGetApp().preset_bundle->printers.get_selected_preset().name;
+}
+
+bool HelioBackgroundProcess::is_action_for_current_slice(std::uint64_t generation)
+{
+    if (!is_action_current(generation) || has_printer_changed())
+        return false;
+    const auto* plate = GUI::wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    return plate && plate->id() == m_source_plate_id && plate->is_slice_result_valid() &&
+           plate->get_slice_invalid_epoch() == m_source_slice_epoch;
+}
+
 void HelioBackgroundProcess::set_state(State state)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -2390,6 +2424,24 @@ bool HelioBackgroundProcess::helio_thread_start(std::mutex&                     
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_thread.joinable())
         return false;
+
+    auto& plates = GUI::wxGetApp().plater()->get_partplate_list();
+    auto* plate = plates.get_curr_plate();
+    if (!plate || !m_gcode_result || !plate->get_gcode_result()) {
+        m_state = STATE_CANCELED;
+        return false;
+    }
+    const auto& source = *plate->get_gcode_result();
+    m_source_plate_id = plate->id();
+    m_source_slice_epoch = plate->get_slice_invalid_epoch();
+    m_source_printer_preset = GUI::wxGetApp().preset_bundle->printers.get_selected_preset().name;
+    m_source_origin = plates.get_current_plate_origin();
+    m_source_print_time = m_gcode_result->print_statistics.modes[0].time;
+    m_source_roles_times = m_gcode_result->print_statistics.modes[0].roles_times;
+    m_source_nozzle_group = source.nozzle_group_result;
+    m_source_filaments = source.used_filaments;
+    m_source_filament_changes = source.filament_change_sequence;
+    m_source_nozzle_changes = source.nozzle_change_sequence;
 
     const std::uint64_t generation = m_action_generation;
     m_state = STATE_STARTED;
@@ -2413,39 +2465,42 @@ bool HelioBackgroundProcess::helio_thread_start(std::mutex&                     
 
 void HelioBackgroundProcess::stop_current_helio_action()
 {
-    if (!current_simulation_result.id.empty()) {
-        HelioQuery::stop_simulation(helio_api_url, helio_api_key, current_simulation_result.id);
+    std::string simulation_id;
+    std::string optimization_id;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        simulation_id = current_simulation_result.id;
+        optimization_id = current_optimization_result.id;
     }
+    if (simulation_id.empty() && optimization_id.empty())
+        return;
 
-    if (!current_optimization_result.id.empty()) {
-        HelioQuery::stop_optimization(helio_api_url, helio_api_key, current_optimization_result.id);
-    }
+    const bool scheduled = helio_request_workers().start(
+        [api_url = helio_api_url, api_key = helio_api_key, simulation_id = std::move(simulation_id),
+         optimization_id = std::move(optimization_id)](const std::atomic_bool&) {
+            if (!simulation_id.empty())
+                HelioQuery::stop_simulation(api_url, api_key, simulation_id);
+            if (!optimization_id.empty())
+                HelioQuery::stop_optimization(api_url, api_key, optimization_id);
+        });
+    if (!scheduled)
+        BOOST_LOG_TRIVIAL(warning) << "Could not schedule Helio cancellation";
 }
 
 void HelioBackgroundProcess::feedback_current_helio_action(float rating, std::string commend)
 {
-    if (!current_optimization_result.id.empty()) {
-        HelioQuery::optimization_feedback(helio_api_url, helio_api_key, current_optimization_result.id, rating, commend);
+    std::string optimization_id;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        optimization_id = current_optimization_result.id;
     }
+    if (!optimization_id.empty())
+        HelioQuery::optimization_feedback(helio_api_url, helio_api_key, optimization_id, rating, commend);
 }
 
 void HelioBackgroundProcess::clear_helio_file_cache()
 {
-    //delete origin file
-    if (m_gcode_result) {
-        try {
-            fs::path original_path = m_gcode_result->filename;
-            std::string original_path_name = original_path.parent_path().string() + "/original_" + original_path.filename().string();
-            int deleted = boost::nowide::remove(original_path_name.c_str());
-
-            if (deleted != 0) {
-                BOOST_LOG_TRIVIAL(error) << "Helio Failed to delete file";
-            }
-        }
-        catch (...) {
-            BOOST_LOG_TRIVIAL(error) << "Helio Failed to delete file";
-        }
-    }
+    // Completed artifacts stay available until the plate is resliced.
 }
 
 void HelioBackgroundProcess::helio_threaded_process_start(std::mutex&                                slicing_mutex,
@@ -2456,10 +2511,11 @@ void HelioBackgroundProcess::helio_threaded_process_start(std::mutex&           
     set_state(STATE_RUNNING);
 
     std::unique_lock<std::mutex> slicing_lck(slicing_mutex);
-    slicing_condition.wait(slicing_lck, [this, &slicing_state]() {
-        return slicing_state == BackgroundSlicingProcess::STATE_FINISHED || slicing_state == BackgroundSlicingProcess::STATE_CANCELED ||
-               slicing_state == BackgroundSlicingProcess::STATE_IDLE;
-    });
+    // Cancellation uses a separate mutex, so check it periodically while waiting for slicing.
+    while (!was_canceled() && slicing_state != BackgroundSlicingProcess::STATE_FINISHED &&
+           slicing_state != BackgroundSlicingProcess::STATE_CANCELED && slicing_state != BackgroundSlicingProcess::STATE_IDLE) {
+        slicing_condition.wait_for(slicing_lck, std::chrono::milliseconds(100));
+    }
     slicing_lck.unlock();
 
     if ((slicing_state == BackgroundSlicingProcess::STATE_FINISHED || slicing_state == BackgroundSlicingProcess::STATE_IDLE) &&
@@ -2522,8 +2578,9 @@ void HelioBackgroundProcess::helio_threaded_process_start(std::mutex&           
                 if (was_canceled()) {
                     break;
                 }
-                upload_file_res = HelioQuery::upload_file_to_presigned_url(m_gcode_result->filename,
-                                                                           create_presigned_url_res.url);
+                upload_file_res = HelioQuery::upload_file_to_presigned_url(m_input_gcode_path,
+                                                                           create_presigned_url_res.url,
+                                                                           [this]() { return was_canceled(); });
                 if (upload_file_res.success) {
                     upload_success = true;
                     break;
@@ -2557,18 +2614,11 @@ void HelioBackgroundProcess::helio_threaded_process_start(std::mutex&           
 
             const std::string create_gcode_idempotency_key = helio_generate_idempotency_key();
             HelioQuery::CreateGCodeResult create_gcode_res;
-            if (use_v3) {
-                create_gcode_res = HelioQuery::create_gcode_v3(create_presigned_url_res.key, helio_api_url,
-                                                               helio_api_key, printer_id, materials,
-                                                               is_multi_color, is_multi_material,
-                                                               create_gcode_idempotency_key,
-                                                               [this]() { return was_canceled(); });
-            } else {
-                create_gcode_res = HelioQuery::create_gcode(create_presigned_url_res.key, helio_api_url,
-                                                            helio_api_key, printer_id, filament_id,
-                                                            create_gcode_idempotency_key,
-                                                            [this]() { return was_canceled(); });
-            }
+            create_gcode_res = HelioQuery::create_gcode_v3(create_presigned_url_res.key, helio_api_url,
+                                                           helio_api_key, printer_id, materials,
+                                                           is_multi_color, is_multi_material,
+                                                           create_gcode_idempotency_key,
+                                                           [this]() { return was_canceled(); });
 
             if (action == 0) {
                 create_simulation_step(create_gcode_res, notification_manager);
@@ -2619,8 +2669,18 @@ void HelioBackgroundProcess::create_simulation_step(HelioQuery::CreateGCodeResul
         HelioQuery::CreateSimulationResult create_simulation_res =
             HelioQuery::create_simulation(helio_api_url, helio_api_key, gcode_id, simulation_input_data,
                                           std::string(), std::string(), [this]() { return was_canceled(); });
-        current_simulation_result = create_simulation_res;
-        current_optimization_result.reset();
+        bool canceled_before_registration;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            canceled_before_registration = helio_worker_generation != m_action_generation || m_state == STATE_CANCELED;
+            if (!canceled_before_registration)
+                current_simulation_result = create_simulation_res;
+        }
+        if (canceled_before_registration) {
+            if (!create_simulation_res.id.empty())
+                HelioQuery::stop_simulation(helio_api_url, helio_api_key, create_simulation_res.id);
+            return;
+        }
         // Clear previous stored result since we're starting a new simulation
         clear_last_simulation_result();
 
@@ -2701,14 +2761,14 @@ void HelioBackgroundProcess::create_simulation_step(HelioQuery::CreateGCodeResul
                     wxQueueEvent(GUI::wxGetApp().plater(), evt);
                     if (check_simulation_progress_res.is_finished) {
                         // Start loading preview in background immediately (don't wait for dialog)
-                        int original_time_seconds = static_cast<int>(m_gcode_result->print_statistics.modes[0].time);
-                        std::string url = check_simulation_progress_res.url;
-                        std::string filename = m_gcode_result->filename;
+                        int original_time_seconds = static_cast<int>(m_source_print_time);
+                        std::string url = check_simulation_progress_res.thermal_index_gcode_url;
+                        std::string filename = m_input_gcode_path;
                         HelioQuery::SimulationResult sim_result = check_simulation_progress_res.simulationResult;
 
                         // Store simulation result to current plate for later access (e.g., "View Summary" button)
                         GUI::wxGetApp().plater()->CallAfter([process = this, generation = helio_worker_generation, sim_result, original_time_seconds]() {
-                            if (!process->is_action_current(generation)) {
+                            if (!process->is_action_for_current_slice(generation)) {
                                 return;
                             }
                             auto* plate = GUI::wxGetApp().plater()->get_partplate_list().get_curr_plate();
@@ -2717,21 +2777,20 @@ void HelioBackgroundProcess::create_simulation_step(HelioQuery::CreateGCodeResul
                                 helio_result.action = 0;
                                 helio_result.simulation_result = sim_result;
                                 helio_result.original_print_time_seconds = original_time_seconds;
-                                helio_result.is_valid = true;
-                                plate->set_helio_result(helio_result);
+                                plate->stage_helio_result(helio_result);
                             }
                         });
 
                         // Start preview loading in background thread immediately
                         std::string simulated_gcode_path = create_path_for_simulated_gcode(filename);
                         HelioQuery::RatingData rating_data;
-                        save_downloaded_gcode_and_load_preview(url, simulated_gcode_path, filename, notification_manager, rating_data);
+                        save_downloaded_gcodes_and_load_preview(url, simulated_gcode_path, "", filename, filename, notification_manager, rating_data);
 
                         // Show simulation results dialog on main thread (non-blocking for preview)
                         // Capture roles_times for calculating optimizable sections
-                        auto roles_times = m_gcode_result->print_statistics.modes[0].roles_times;
+                        auto roles_times = m_source_roles_times;
                         GUI::wxGetApp().plater()->CallAfter([process = this, generation = helio_worker_generation, sim_result, original_time_seconds, roles_times]() {
-                            if (!process->is_action_current(generation)) {
+                            if (!process->is_action_for_current_slice(generation) || GUI::skip_helio_results_for_open_modal()) {
                                 return;
                             }
                             GUI::HelioSimulationResultsDialog results_dlg(nullptr, sim_result, original_time_seconds, roles_times);
@@ -2808,8 +2867,18 @@ void HelioBackgroundProcess::create_optimization_step(HelioQuery::CreateGCodeRes
         HelioQuery::CreateOptimizationResult create_optimization_res =
             HelioQuery::create_optimization(helio_api_url, helio_api_key, gcode_id, optimization_input_data,
                                             std::string(), std::string(), [this]() { return was_canceled(); });
-        current_optimization_result = create_optimization_res;
-        current_simulation_result.reset();
+        bool canceled_before_registration;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            canceled_before_registration = helio_worker_generation != m_action_generation || m_state == STATE_CANCELED;
+            if (!canceled_before_registration)
+                current_optimization_result = create_optimization_res;
+        }
+        if (canceled_before_registration) {
+            if (!create_optimization_res.id.empty())
+                HelioQuery::stop_optimization(helio_api_url, helio_api_key, create_optimization_res.id);
+            return;
+        }
         // Clear previous stored result since we're starting a new optimization
         clear_last_simulation_result();
 
@@ -2887,13 +2956,14 @@ void HelioBackgroundProcess::create_optimization_step(HelioQuery::CreateGCodeRes
                     evt->generation = helio_worker_generation;
                     wxQueueEvent(GUI::wxGetApp().plater(), evt);
                     if (check_optimzaion_progress_res.is_finished) {
-                        std::string optimized_gcode_path = HelioBackgroundProcess::create_path_for_optimization_gcode(m_gcode_result->filename);
+                        std::string optimized_gcode_path = HelioBackgroundProcess::create_path_for_optimization_gcode(m_input_gcode_path);
                         HelioQuery::RatingData rating_data;
                         rating_data.action = 1;
                         rating_data.qualityMeanImprovement = check_optimzaion_progress_res.qualityMeanImprovement;
                         rating_data.qualityStdImprovement = check_optimzaion_progress_res.qualityStdImprovement;
-                        HelioBackgroundProcess::save_downloaded_gcode_and_load_preview(check_optimzaion_progress_res.url,
-                            optimized_gcode_path, m_gcode_result->filename, notification_manager, rating_data);
+                        HelioBackgroundProcess::save_downloaded_gcodes_and_load_preview(
+                            check_optimzaion_progress_res.optimized_gcode_with_thermal_indexes_url, create_path_for_thermal_gcode(optimized_gcode_path),
+                            check_optimzaion_progress_res.optimized_gcode_url, optimized_gcode_path, m_input_gcode_path, notification_manager, rating_data);
                         break;
                     }
                 } else {
@@ -2935,148 +3005,251 @@ void HelioBackgroundProcess::create_optimization_step(HelioQuery::CreateGCodeRes
         wxQueueEvent(GUI::wxGetApp().plater(), evt);
     }
 }
-void HelioBackgroundProcess::save_downloaded_gcode_and_load_preview(std::string                                file_download_url,
-                                                                    std::string                                helio_gcode_path,
-                                                                    std::string                                tmp_path,
-                                                                    std::unique_ptr<GUI::NotificationManager>& notification_manager,
-                                                                    HelioQuery::RatingData                     rating_data)
+void HelioBackgroundProcess::save_downloaded_gcodes_and_load_preview(
+    std::string preview_download_url, std::string preview_gcode_path,
+    std::string printable_download_url, std::string printable_gcode_path,
+    std::string tmp_path, std::unique_ptr<GUI::NotificationManager>& notification_manager,
+    HelioQuery::RatingData rating_data)
 {
-    auto        http            = Http::get(file_download_url);
-    unsigned    response_status = 0;
-    std::string downloaded_gcode;
-    std::string response_error;
-    const std::uint64_t action_generation = helio_worker_generation;
-
-    int number_of_attempts                  = 0;
-    int max_attempts                        = 7;
-    int number_of_seconds_till_next_attempt = 0;
-
-    while (response_status != 200 && !was_canceled()) {
-        if (number_of_seconds_till_next_attempt <= 0) {
-            http.on_complete([&downloaded_gcode, &response_error, &response_status](std::string body, unsigned status) {
-                    response_status = status;
-                    if (status == 200) {
-                        downloaded_gcode = body;
-                    } else {
-                        response_error = (boost::format("status: %1%, error: %2%") % status % body).str();
-                    }
-                })
-                .on_error([&response_error, &response_status](std::string body, std::string error, unsigned status) {
-                    response_status = status;
-                    response_error  = (boost::format("status: %1%, error: %2%") % status % body).str();
-                })
-                .timeout_connect(20)
-                .timeout_max(100)
-                .on_progress([this, action_generation](Http::Progress, bool& cancel) {
-                    cancel = was_canceled() || !is_action_current(action_generation);
-                })
-                .perform_sync();
-
-            if (was_canceled() || !is_action_current(action_generation)) {
-                return;
-            }
-
-            if (response_status != 200) {
-                number_of_attempts++;
-                Slic3r::PrintBase::SlicingStatus status = Slic3r::PrintBase::SlicingStatus(
-                    80, (boost::format("Helio: Could not download file. Attempts left %1%") % (max_attempts - number_of_attempts)).str());
-                status.is_helio = true;
-                Slic3r::SlicingStatusEvent* evt = new Slic3r::SlicingStatusEvent(GUI::EVT_SLICING_UPDATE, 0, status);
-                evt->generation = helio_worker_generation;
-                wxQueueEvent(GUI::wxGetApp().plater(), evt);
-                number_of_seconds_till_next_attempt = number_of_attempts * 5;
-            }
-
-            if (response_status == 200) {
-                response_error = "";
-                break;
-            }
-
-            else if (number_of_attempts >= max_attempts) {
-                response_error = "Max attempts reached but file was not found";
-                break;
-            }
-
-        } else {
-            Slic3r::PrintBase::SlicingStatus status = Slic3r::PrintBase::SlicingStatus(80,
-                                                                                       (boost::format("Helio: Next attemp in %1% seconds") %
-                                                                                        number_of_seconds_till_next_attempt)
-                                                                                           .str());
-            status.is_helio = true;
-            Slic3r::SlicingStatusEvent*      evt    = new Slic3r::SlicingStatusEvent(GUI::EVT_SLICING_UPDATE, 0, status);
-            evt->generation = helio_worker_generation;
-            wxQueueEvent(GUI::wxGetApp().plater(), evt);
-        }
-            if (!helio_sleep_for_retry_or_cancel(1, [this]() { return was_canceled(); })) {
-                break;
-            }
-            number_of_seconds_till_next_attempt--;
-    }
-
-    if (was_canceled() || !is_action_current(action_generation)) {
+    const auto action_generation = helio_worker_generation;
+    if (!is_action_current(action_generation))
         return;
-    }
 
-    if (response_error.empty()) {
-        wxFile file(wxString::FromUTF8(helio_gcode_path), wxFile::write);
-        if (file.IsOpened()) {
-            file.Write(downloaded_gcode.data(), downloaded_gcode.size());
-            file.Close();
+    auto post_status = [action_generation](int progress, const std::string& message) {
+        Slic3r::PrintBase::SlicingStatus status(progress, message);
+        status.is_helio = true;
+        auto* evt = new Slic3r::SlicingStatusEvent(GUI::EVT_SLICING_UPDATE, 0, status);
+        evt->generation = action_generation;
+        wxQueueEvent(GUI::wxGetApp().plater(), evt);
+    };
+
+    // Streams one file into a generation-scoped ".part" file next to the destination and publishes it with a rename.
+    // The overall progress moves from progress_begin to progress_end.
+    auto download = [this, action_generation, &post_status](const std::string& url, const std::string& destination, const char* variant,
+                                                            int progress_begin, int progress_end) {
+        const std::string partial_path = destination + "." + std::to_string(action_generation) + ".part";
+        auto remove_partial_file = [&partial_path]() {
+            boost::system::error_code ec;
+            boost::filesystem::remove(partial_path, ec);
+            if (ec)
+                BOOST_LOG_TRIVIAL(warning) << "Could not remove partial Helio GCode download: " << ec.message();
+        };
+
+        unsigned response_status = 0;
+        std::string response_error;
+        int number_of_attempts = 0;
+        int number_of_seconds_till_next_attempt = 0;
+        int reported_progress = progress_begin;
+
+        while (response_status != 200 && !was_canceled() && is_action_current(action_generation)) {
+            if (number_of_seconds_till_next_attempt <= 0) {
+                response_status = 0;
+                response_error.clear();
+                bool inactivity_timeout = false;
+                // Local file errors and the response size limit do not go away with a retry.
+                bool terminal_error = false;
+                size_t last_downloaded = 0;
+                size_t last_reported_bytes = 0;
+                int last_reported_step = -1;
+                auto last_new_byte_at = std::chrono::steady_clock::now();
+
+                try {
+                    auto http = Http::get(url);
+                    http.save_response_to_file(partial_path)
+                        .on_complete([&](std::string, unsigned status) {
+                            response_status = status;
+                            if (status != 200)
+                                response_error = (boost::format("Unexpected HTTP status %1%") % status).str();
+                        })
+                        .on_error([&](std::string body, std::string error, unsigned status) {
+                            response_status = status;
+                            response_error = (boost::format("status: %1%, error: %2%") % status % (error.empty() ? body : error)).str();
+                            terminal_error = error.find("HTTP response file") != std::string::npos ||
+                                             error.find("HTTP response to file") != std::string::npos ||
+                                             error.find("HTTP body data size exceeded") != std::string::npos;
+                        })
+                        .timeout_connect(20)
+                        .on_progress([&](Http::Progress progress, bool& cancel) {
+                            cancel = was_canceled() || !is_action_current(action_generation);
+                            if (cancel)
+                                return;
+
+                            // No total time limit: abort only when the byte count stops changing.
+                            const auto now = std::chrono::steady_clock::now();
+                            if (progress.dlnow != last_downloaded) {
+                                last_downloaded = progress.dlnow;
+                                last_new_byte_at = now;
+                            } else if (now - last_new_byte_at >= std::chrono::seconds(HELIO_DOWNLOAD_INACTIVITY_TIMEOUT_SECONDS)) {
+                                inactivity_timeout = true;
+                                cancel = true;
+                                return;
+                            }
+
+                            if (progress.dltotal > 0) {
+                                const double fraction = std::min(1.0, static_cast<double>(progress.dlnow) / progress.dltotal);
+                                const int step = static_cast<int>((progress_end - progress_begin) * fraction);
+                                if (step != last_reported_step) {
+                                    last_reported_step = step;
+                                    reported_progress = std::max(reported_progress, progress_begin + step);
+                                    post_status(reported_progress, (boost::format("Helio: Downloading %1% GCode (%2%%%)") %
+                                                                    variant % static_cast<int>(100 * fraction)).str());
+                                }
+                            } else if (progress.dlnow >= last_reported_bytes + HELIO_DOWNLOAD_PROGRESS_STEP_BYTES) {
+                                last_reported_bytes = progress.dlnow;
+                                post_status(reported_progress, (boost::format("Helio: Downloading %1% GCode (%2% MiB received)") %
+                                                                variant % (progress.dlnow / (1024 * 1024))).str());
+                            }
+                        })
+                        .perform_sync();
+                } catch (const std::exception& e) {
+                    terminal_error = true;
+                    response_error = e.what();
+                }
+
+                if (was_canceled() || !is_action_current(action_generation))
+                    break;
+
+                // A failed write on this computer is not a Helio server fault: say so, without the HTTP status.
+                if (response_error.find("HTTP response file") != std::string::npos ||
+                    response_error.find("HTTP response to file") != std::string::npos)
+                    response_error = _u8L("Could not save the file on this computer. Please check whether there is enough disk space.");
+
+                if (inactivity_timeout)
+                    response_error = (boost::format("No download progress for %1% seconds") % HELIO_DOWNLOAD_INACTIVITY_TIMEOUT_SECONDS).str();
+                else if (response_status == 0 && response_error.empty())
+                    response_error = "Download ended without an HTTP response";
+
+                if (response_status == 200) {
+                    // Http closed the partial file before perform_sync() returned. A failure from here on is a local file error.
+                    terminal_error = true;
+                    boost::system::error_code size_error;
+                    const boost::uintmax_t downloaded_size = boost::filesystem::file_size(partial_path, size_error);
+                    if (size_error || downloaded_size == 0) {
+                        response_error = "Helio returned an empty GCode file";
+                    } else {
+                        bool stale = false;
+                        std::error_code rename_error;
+                        {
+                            std::lock_guard<std::mutex> lock(m_mutex);
+                            stale = action_generation != m_action_generation;
+                        }
+                        if (stale)
+                            break;
+                        // Rename outside m_mutex: on Windows rename_file can retry for seconds, and
+                        // the GUI thread takes m_mutex every frame. The destination name carries
+                        // this run's generation, so a stale run cannot overwrite a newer run's file.
+                        rename_error = Slic3r::rename_file(partial_path, destination);
+                        if (!rename_error) {
+                            BOOST_LOG_TRIVIAL(info) << "Helio " << variant << " GCode download completed: bytes=" << downloaded_size;
+                            break;
+                        }
+                        response_error = (boost::format("Could not save %1% GCode to %2%") % variant % destination).str();
+                    }
+                }
+
+                remove_partial_file();
+                if (terminal_error)
+                    break;
+
+                ++number_of_attempts;
+                post_status(reported_progress, (boost::format("Helio: Could not download %1% GCode. Attempts left %2%") %
+                                                variant % (HELIO_DOWNLOAD_MAX_ATTEMPTS - number_of_attempts)).str());
+                if (number_of_attempts >= HELIO_DOWNLOAD_MAX_ATTEMPTS) {
+                    response_error = "Max download attempts reached. Last error: " + response_error;
+                    break;
+                }
+                number_of_seconds_till_next_attempt = number_of_attempts * 5;
+            } else {
+                if (!helio_sleep_for_retry_or_cancel(1, [this, action_generation]() {
+                        return was_canceled() || !is_action_current(action_generation);
+                    }))
+                    break;
+                --number_of_seconds_till_next_attempt;
+            }
         }
 
-        Slic3r::PrintBase::SlicingStatus status = Slic3r::PrintBase::SlicingStatus(100, _u8L("Helio: GCode downloaded successfully"));
-        status.is_helio = true;
-        Slic3r::SlicingStatusEvent*      evt    = new Slic3r::SlicingStatusEvent(GUI::EVT_SLICING_UPDATE, 0, status);
-        evt->generation = helio_worker_generation;
-        wxQueueEvent(GUI::wxGetApp().plater(), evt);
-        HelioBackgroundProcess::load_helio_file_to_viwer(helio_gcode_path, tmp_path, rating_data);
+        if (!response_error.empty() || was_canceled() || !is_action_current(action_generation)) {
+            remove_partial_file();
+            return response_error.empty() ? std::string("Download canceled") : response_error;
+        }
+        return std::string();
+    };
+
+    // The downloads take 80-94 %, split between the two files when both are downloaded.
+    const bool has_printable = !printable_download_url.empty();
+    std::string response_error;
+    if (has_printable)
+        response_error = download(printable_download_url, printable_gcode_path, "printable", 80, 87);
+    if (response_error.empty())
+        response_error = download(preview_download_url, preview_gcode_path, "thermal preview", has_printable ? 87 : 80, 94);
+
+    if (!is_action_current(action_generation))
+        return;
+
+    if (response_error.empty() && !was_canceled()) {
+        post_status(95, _u8L("Helio: GCode downloaded, loading preview"));
+        load_helio_file_to_viewer(preview_gcode_path, printable_gcode_path, tmp_path, rating_data);
     } else {
         set_state(STATE_CANCELED);
-
-        std::string error;
-        try {
-            error = _u8L("Helio: GCode download failed") + "\n" + response_error;
-        }
-        catch (const std::exception& e) {
-            BOOST_LOG_TRIVIAL(error) << "Helio gcode download error: " << e.what();
-            error = "Helio: GCode download failed";
-        } catch (...) {
-            BOOST_LOG_TRIVIAL(error) << "Helio gcode download: unknown error";
-            error = "Helio: GCode download failed";
-        }
-
-        Slic3r::HelioCompletionEvent* evt =
-            new Slic3r::HelioCompletionEvent(GUI::EVT_HELIO_PROCESSING_COMPLETED, 0, "", "", false, error);
+        const std::string error = _u8L("Helio: GCode download failed") + "\n" + response_error;
+        auto* evt = new Slic3r::HelioCompletionEvent(GUI::EVT_HELIO_PROCESSING_COMPLETED, 0, "", "", false, error);
         evt->generation = helio_worker_generation;
         wxQueueEvent(GUI::wxGetApp().plater(), evt);
     }
 }
 
-void HelioBackgroundProcess::load_helio_file_to_viwer(std::string file_path, std::string tmp_path, HelioQuery::RatingData rating_data)
+
+void HelioBackgroundProcess::load_helio_file_to_viewer(std::string file_path, std::string printable_path, std::string tmp_path, HelioQuery::RatingData rating_data)
 {
-    if (!is_action_current(helio_worker_generation)) {
+    const std::uint64_t action_generation = helio_worker_generation;
+    if (was_canceled() || !is_action_current(action_generation)) {
         return;
     }
-    const Vec3d origin = GUI::wxGetApp().plater()->get_partplate_list().get_current_plate_origin();
-    auto old_result = GUI::wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_gcode_result();
-    // auto old_group_result = GUI::wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_gcode_result()->nozzle_group_result;
-    m_gcode_processor.set_xy_offset(origin(0), origin(1));
-    if (old_result && old_result->nozzle_group_result) {
-        m_gcode_processor.initialize_from_context(old_result->nozzle_group_result);
+    m_gcode_processor.set_xy_offset(m_source_origin(0), m_source_origin(1));
+    if (m_source_nozzle_group)
+        m_gcode_processor.initialize_from_context(m_source_nozzle_group);
+    try {
+        m_gcode_processor.process_file(file_path, [this, action_generation]() {
+            if (was_canceled() || !is_action_current(action_generation))
+                throw Slic3r::CanceledException();
+        });
+    } catch (const Slic3r::CanceledException&) {
+        if (is_action_current(action_generation))
+            set_state(STATE_CANCELED);
+        return;
+    } catch (const std::exception& e) {
+        if (!is_action_current(action_generation))
+            return;
+        set_state(STATE_CANCELED);
+        BOOST_LOG_TRIVIAL(error) << "Helio GCode preview loading failed: " << e.what();
+        Slic3r::HelioCompletionEvent* evt = new Slic3r::HelioCompletionEvent(
+            GUI::EVT_HELIO_PROCESSING_COMPLETED, 0, "", "", false,
+            _u8L("Helio: Failed to load GCode preview") + "\n" + e.what());
+        evt->generation = action_generation;
+        wxQueueEvent(GUI::wxGetApp().plater(), evt);
+        return;
     }
-    m_gcode_processor.process_file(file_path);
 
-    auto res       = &m_gcode_processor.result();
-    m_gcode_result = res;
-    m_gcode_result->nozzle_group_result = old_result->nozzle_group_result;
-    m_gcode_result->used_filaments = old_result->used_filaments;
-    m_gcode_result->filament_change_sequence = old_result->filament_change_sequence;
-    m_gcode_result->nozzle_change_sequence = old_result->nozzle_change_sequence;
+    if (was_canceled() || !is_action_current(action_generation))
+        return;
+
+    m_gcode_result = &m_gcode_processor.result();
+    m_gcode_result->nozzle_group_result = m_source_nozzle_group;
+    m_gcode_result->used_filaments = m_source_filaments;
+    m_gcode_result->filament_change_sequence = m_source_filament_changes;
+    m_gcode_result->nozzle_change_sequence = m_source_nozzle_changes;
 
     set_state(STATE_FINISHED);
 
+    Slic3r::PrintBase::SlicingStatus status(100, _u8L("Helio: GCode preview loaded"));
+    status.is_helio = true;
+    Slic3r::SlicingStatusEvent* status_evt = new Slic3r::SlicingStatusEvent(GUI::EVT_SLICING_UPDATE, 0, status);
+    status_evt->generation = action_generation;
+    wxQueueEvent(GUI::wxGetApp().plater(), status_evt);
+
     Slic3r::HelioCompletionEvent* evt = new Slic3r::HelioCompletionEvent(GUI::EVT_HELIO_PROCESSING_COMPLETED, 0, file_path, tmp_path, true, "", rating_data.action, rating_data.qualityMeanImprovement, rating_data.qualityStdImprovement);
-    evt->generation = helio_worker_generation;
+    evt->printable_path = std::move(printable_path);
+    evt->generation = action_generation;
     wxQueueEvent(GUI::wxGetApp().plater(), evt);
 }
 
@@ -3091,7 +3264,7 @@ HelioQuery::GetRecentRunsResult HelioQuery::get_recent_runs(const std::string& h
 
     // GraphQL query for both optimizations and simulations
     std::string query_body = R"({
-        "query": "query GetRecentRuns {\n  optimizations(page: 1, pageSize: 10) {\n    objects {\n      ... on Optimization {\n        id\n        name\n        status\n        optimizedGcodeWithThermalIndexesUrl\n        qualityMeanImprovement\n        qualityStdImprovement\n        gcode {\n          gcodeUrl\n          gcodeKey\n          material {\n            id\n            name\n          }\n          printer {\n            id\n            name\n          }\n          numberOfLayers\n          slicer\n        }\n      }\n    }\n  }\n  simulations(page: 1, pageSize: 10) {\n    objects {\n      ... on Simulation {\n        id\n        name\n        status\n        thermalIndexGcodeUrl\n        gcode {\n          gcodeUrl\n          gcodeKey\n          material {\n            id\n            name\n          }\n          printer {\n            id\n            name\n          }\n          numberOfLayers\n          slicer\n        }\n        printInfo {\n          printOutcome\n        }\n      }\n    }\n  }\n}",
+        "query": "query GetRecentRuns {\n  optimizations(page: 1, pageSize: 10) {\n    objects {\n      ... on Optimization {\n        id\n        name\n        status\n        optimizedGcodeUrl\n        optimizedGcodeWithThermalIndexesUrl\n        qualityMeanImprovement\n        qualityStdImprovement\n        gcode {\n          gcodeUrl\n          gcodeKey\n          material {\n            id\n            name\n          }\n          printer {\n            id\n            name\n          }\n          numberOfLayers\n          slicer\n        }\n      }\n    }\n  }\n  simulations(page: 1, pageSize: 10) {\n    objects {\n      ... on Simulation {\n        id\n        name\n        status\n        thermalIndexGcodeUrl\n        gcode {\n          gcodeUrl\n          gcodeKey\n          material {\n            id\n            name\n          }\n          printer {\n            id\n            name\n          }\n          numberOfLayers\n          slicer\n        }\n        printInfo {\n          printOutcome\n        }\n      }\n    }\n  }\n}",
         "variables": {}
     })";
 
@@ -3131,6 +3304,30 @@ HelioQuery::GetRecentRunsResult HelioQuery::get_recent_runs(const std::string& h
             try {
                 nlohmann::json parsed = nlohmann::json::parse(body);
 
+                // A GraphQL failure arrives as HTTP 200 with "errors". It is a failed
+                // query, not an empty history.
+                const std::string gql_error = helio_has_graphql_errors(parsed) ? format_error(body) : std::string();
+                const bool has_data = parsed.contains("data") && parsed["data"].is_object();
+                if (!gql_error.empty()) {
+                    BOOST_LOG_TRIVIAL(error) << "get_recent_runs GraphQL errors: " << gql_error;
+                    // Partial data is kept unless both requested root fields are null
+                    // (authorization/scoping failure).
+                    const auto is_null = [&parsed](const char* field) {
+                        return !parsed["data"].contains(field) || parsed["data"][field].is_null();
+                    };
+                    if (!has_data || (is_null("optimizations") && is_null("simulations"))) {
+                        success = false;
+                        error_msg = "API error: " + gql_error;
+                        return;
+                    }
+                }
+                if (!has_data) {
+                    success = false;
+                    error_msg = "API error: invalid response data";
+                    BOOST_LOG_TRIVIAL(error) << "get_recent_runs response missing or invalid 'data' field";
+                    return;
+                }
+
                 // Parse optimizations
                 if (parsed.contains("data") && parsed["data"].contains("optimizations")) {
                     auto opts = parsed["data"]["optimizations"];
@@ -3151,6 +3348,10 @@ HelioQuery::GetRecentRunsResult HelioQuery::get_recent_runs(const std::string& h
                                 }
                                 if (obj.contains("status") && !obj["status"].is_null()) {
                                     run.status = obj["status"].get<std::string>();
+                                }
+
+                                if (obj.contains("optimizedGcodeUrl") && !obj["optimizedGcodeUrl"].is_null()) {
+                                    run.optimized_gcode_url = obj["optimizedGcodeUrl"].get<std::string>();
                                 }
 
                                 // Parse thermal index GCode URL
@@ -3304,6 +3505,14 @@ HelioQuery::GetRecentRunsResult HelioQuery::get_recent_runs(const std::string& h
                 }
 
                 BOOST_LOG_TRIVIAL(info) << "Total simulations parsed: " << temp_simulations.size();
+
+                // GraphQL errors with no usable run left: report the error instead of
+                // an empty history that hides a backend failure.
+                if (!gql_error.empty() && temp_optimizations.empty() && temp_simulations.empty()) {
+                    success = false;
+                    error_msg = "API error: " + gql_error;
+                    return;
+                }
 
                 success = true;
 

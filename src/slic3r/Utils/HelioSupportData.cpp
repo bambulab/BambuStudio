@@ -1,4 +1,5 @@
 #include "HelioSupportData.hpp"
+#include "HelioMaterialCatalog.hpp"
 
 #include "nlohmann/json.hpp"
 
@@ -181,7 +182,10 @@ SupportDataPageResult parse_support_data_page(SupportDataCatalogKind        kind
             }
 
             if (kind == SupportDataCatalogKind::Printers) {
-                if (object.contains("heatedChamber")) {
+                // An explicit null means "not specified": keep the default (false).
+                // Failing here would reject the page on every retry and fail the
+                // whole printer catalog over one printer.
+                if (object.contains("heatedChamber") && !object["heatedChamber"].is_null()) {
                     if (!object["heatedChamber"].is_boolean()) {
                         return incomplete_page(response, "Helio printers page contains an invalid heatedChamber value");
                     }
@@ -189,7 +193,7 @@ SupportDataPageResult parse_support_data_page(SupportDataCatalogKind        kind
                 }
             } else {
                 if (!required_string(object, "feedstock", item.feedstock)) {
-                    return incomplete_page(response, "Helio materials page contains an incomplete feedstock value");
+                    continue;
                 }
             }
 
@@ -206,8 +210,8 @@ SupportDataPageResult parse_support_data_page(SupportDataCatalogKind        kind
                 }
             }
 
-            if (kind == SupportDataCatalogKind::Materials && item.native_name.empty()) {
-                item.native_name = item.name;
+            if (kind == SupportDataCatalogKind::Materials) {
+                item.native_name = helio_material_catalog_matching_name(object);
             }
 
             if (kind == SupportDataCatalogKind::Printers || item.feedstock == "FILAMENT") {
@@ -314,10 +318,12 @@ bool SupportDataCatalogStore::run_impl(const PageFetcher&   fetcher,
     std::vector<HelioSupportedData> staging;
     int                             page = 1;
     int                             expected_total_pages = 0;
+    int                             restarts_remaining = MAX_PAGINATION_RESTARTS;
 
     while (true) {
         SupportDataPageResult page_result;
         bool                  page_loaded = false;
+        bool                  total_pages_changed = false;
         HelioRetryController  retry_controller;
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS_PER_PAGE; ++attempt) {
@@ -333,9 +339,13 @@ bool SupportDataCatalogStore::run_impl(const PageFetcher&   fetcher,
             page_result = parse_support_data_page(m_kind, page, response);
             if (page_result.success && expected_total_pages != 0 &&
                 page_result.total_pages != expected_total_pages) {
+                // The catalog changed during the walk. A retry of this page would fail
+                // the same comparison each time, so restart the walk (handled below).
                 page_result.success = false;
                 page_result.retry_kind = HelioRetryKind::Transient;
                 page_result.error = "Helio support-data total page count changed during pagination";
+                total_pages_changed = true;
+                break;
             }
             if (page_result.success) {
                 page_loaded = true;
@@ -371,6 +381,30 @@ bool SupportDataCatalogStore::run_impl(const PageFetcher&   fetcher,
                     break;
                 }
             }
+        }
+
+        if (total_pages_changed) {
+            SupportDataLoadAttempt log_entry;
+            log_entry.kind         = m_kind;
+            log_entry.page         = page;
+            log_entry.attempt      = MAX_PAGINATION_RESTARTS - restarts_remaining + 1;
+            log_entry.max_attempts = MAX_PAGINATION_RESTARTS;
+            log_entry.status       = page_result.status;
+            log_entry.retry_kind   = page_result.retry_kind;
+            log_entry.will_retry   = restarts_remaining > 0;
+            log_entry.error        = page_result.error;
+            log_entry.trace_id     = page_result.trace_id;
+            log_attempt(logger, log_entry);
+
+            if (restarts_remaining <= 0) {
+                fail("Helio support-data total page count kept changing during pagination");
+                return false;
+            }
+            --restarts_remaining;
+            staging.clear();
+            page                 = 1;
+            expected_total_pages = 0;
+            continue;
         }
 
         if (!page_loaded) {
@@ -457,12 +491,17 @@ bool SupportDataCatalogPairCoordinator::try_begin(const std::string& api_url,
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     const bool same_source = api_url == m_api_url && api_key == m_api_key;
-    if (m_loading && same_source)
+    if (m_loading && same_source) {
+        // Queue a forced refresh behind the load in flight. A changed source needs no
+        // queue: it supersedes that load below.
+        m_pending_refresh = m_pending_refresh || force_refresh;
         return false;
+    }
     if (same_source && m_view.availability == SupportDataAvailability::Usable && !force_refresh)
         return false;
 
     ++m_generation;
+    m_pending_refresh = false;
     m_api_url = api_url;
     m_api_key = api_key;
     m_loading = true;
@@ -488,11 +527,16 @@ bool SupportDataCatalogPairCoordinator::is_active_locked(std::uint64_t generatio
     return m_loading && generation == m_generation;
 }
 
-void SupportDataCatalogPairCoordinator::fail_active(std::uint64_t generation, std::string error)
+bool SupportDataCatalogPairCoordinator::fail_active(std::uint64_t generation, std::string error)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!is_active_locked(generation))
-        return;
+        return false;
+    if (m_pending_refresh) {
+        // Stay Loading: observers must not see a gap before the queued refresh.
+        m_pending_refresh = false;
+        return true;
+    }
     m_loading = false;
     m_view.printers_state = SupportDataLoadState::Failed;
     m_view.materials_state = SupportDataLoadState::Failed;
@@ -501,46 +545,69 @@ void SupportDataCatalogPairCoordinator::fail_active(std::uint64_t generation, st
     m_view.availability = support_data_availability(
         {m_view.printers_state, m_view.printers, m_view.printers_last_error},
         {m_view.materials_state, m_view.materials, m_view.materials_last_error});
+    return false;
 }
 
 bool SupportDataCatalogPairCoordinator::run(std::uint64_t generation, const PageFetcher& fetcher,
                                             const RetrySleeper& sleeper, const Logger& logger)
 {
-    {
+    // Loads again only when a forced refresh was queued behind this load (see try_begin()).
+    // The queued refresh has the same source, so the same fetcher is correct.
+    while (true) {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!is_active_locked(generation))
+                return false;
+        }
+
+        SupportDataCatalogStore printers(SupportDataCatalogKind::Printers);
+        SupportDataCatalogStore materials(SupportDataCatalogKind::Materials);
+        printers.try_begin();
+        const bool printers_loaded = printers.run(fetcher, sleeper, logger);
+        if (!printers_loaded) {
+            if (fail_active(generation, printers.last_error()))
+                continue;
+            return false;
+        }
+        materials.try_begin();
+        const bool materials_loaded = materials.run(fetcher, sleeper, logger);
+        if (!materials_loaded) {
+            if (fail_active(generation, materials.last_error()))
+                continue;
+            return false;
+        }
+
+        const auto printer_snapshot = printers.snapshot();
+        const auto material_snapshot = materials.snapshot();
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!is_active_locked(generation))
             return false;
+        m_view.printers = printer_snapshot;
+        m_view.materials = material_snapshot;
+        m_view.availability = SupportDataAvailability::Usable;
+        if (m_pending_refresh) {
+            // Publish this data but stay Loading for the queued refresh.
+            m_pending_refresh = false;
+            continue;
+        }
+        m_loading = false;
+        m_view.printers_state = SupportDataLoadState::Ready;
+        m_view.materials_state = SupportDataLoadState::Ready;
+        m_view.printers_last_error.clear();
+        m_view.materials_last_error.clear();
+        return true;
     }
+}
 
-    SupportDataCatalogStore printers(SupportDataCatalogKind::Printers);
-    SupportDataCatalogStore materials(SupportDataCatalogKind::Materials);
-    printers.try_begin();
-    const bool printers_loaded = printers.run(fetcher, sleeper, logger);
-    if (!printers_loaded) {
-        fail_active(generation, printers.last_error());
-        return false;
-    }
-    materials.try_begin();
-    const bool materials_loaded = materials.run(fetcher, sleeper, logger);
-    if (!materials_loaded) {
-        fail_active(generation, materials.last_error());
-        return false;
-    }
-
-    const auto printer_snapshot = printers.snapshot();
-    const auto material_snapshot = materials.snapshot();
+void SupportDataCatalogPairCoordinator::invalidate()
+{
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (!is_active_locked(generation))
-        return false;
+    // The new generation revokes a load in flight: run() will not publish or fail it.
+    ++m_generation;
     m_loading = false;
-    m_view.printers = printer_snapshot;
-    m_view.materials = material_snapshot;
-    m_view.printers_state = SupportDataLoadState::Ready;
-    m_view.materials_state = SupportDataLoadState::Ready;
-    m_view.printers_last_error.clear();
-    m_view.materials_last_error.clear();
-    m_view.availability = SupportDataAvailability::Usable;
-    return true;
+    m_pending_refresh = false;
+    m_view = SupportDataCatalogPairView();
+    m_view.source_generation = m_generation;
 }
 
 SupportDataCatalogPairView SupportDataCatalogPairCoordinator::view() const

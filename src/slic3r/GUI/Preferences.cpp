@@ -9,6 +9,7 @@
 #include "Widgets/StateColor.hpp"
 #include "Widgets/WebView.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "slic3r/Utils/HelioDragon.hpp"
 #include <algorithm>
 #include <cassert>
 #include <string>
@@ -553,6 +554,8 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             } else {
                 wxGetApp().request_user_logout();
                 config->set("region", region.ToStdString());
+                // The Helio endpoint and token both follow the region.
+                Slic3r::HelioQuery::invalidate_account_scoped_caches();
                 wxGetApp().update_log_sink_region();
                 auto area = config->get_country_code();
                 if (agent) {
@@ -562,6 +565,7 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             }
         } else {
             config->set("region", region.ToStdString());
+            Slic3r::HelioQuery::invalidate_account_scoped_caches();
             wxGetApp().update_log_sink_region();
         }
         wxGetApp().update_publish_status();
@@ -1743,6 +1747,13 @@ wxWindow *PreferencesDialog::create_other_tab()
 {
     auto        scrolled = new ScrollPanel(m_book);
     wxBoxSizer *sizer    = new wxBoxSizer(wxVERTICAL);
+
+    auto title_helio = create_item_title(_L("Helio"), scrolled, "");
+    auto item_warping = create_item_checkbox(_L("Experimental: Enable Residual stress analysis"), scrolled,
+        _L("When enabled, Helio performs residual stress analysis during simulations and optimizations"),
+        50, "helio_residual_stress_enabled");
+    sizer->Add(title_helio, wxSizerFlags().Expand().Border(wxTOP, FromDIP(16)));
+    sizer->Add(wrap_option_row(scrolled, item_warping), row_flags());
 
     // ---- Project ----
     auto title_project         = create_item_title(_L("Project"), scrolled, "");
