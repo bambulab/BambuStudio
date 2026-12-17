@@ -16,6 +16,20 @@ namespace fs = std::filesystem;
 using namespace Slic3r;
 using namespace Slic3r::FGTest;
 
+// The time limits below are for native builds. Sanitizer builds run several times slower (one
+// property case: under 1 s native, 7 s with ASan on an M-series Mac, more with GCC on CI).
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+static constexpr double TIME_LIMIT_SCALE = 10.0;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+static constexpr double TIME_LIMIT_SCALE = 10.0;
+#else
+static constexpr double TIME_LIMIT_SCALE = 1.0;
+#endif
+#else
+static constexpr double TIME_LIMIT_SCALE = 1.0;
+#endif
+
 // ============ Helpers ============
 
 static std::vector<std::string> collect_test_files(const std::string& dir) {
@@ -230,8 +244,15 @@ TEST_CASE("FilamentGroup golden regression", "[filament_group][golden]") {
         int tolerance = std::max(50, (int)(base.full_score * 0.03));
 
         REQUIRE(result.constraints_ok);
-        REQUIRE(eval.full_score <= base.full_score + tolerance);
-        REQUIRE(result.elapsed_ms < 20000.0);
+        // When k-medoids stops at its time limit, the grouping is the best of however many restarts
+        // this CPU fitted in, so the score depends on the machine and no fixed baseline can check it.
+        // Natively, golden stress_66 and stress_79 reach the limit after 10-20 of their 30 restarts;
+        // under ASan, 1-2 restarts fit, and on CI C_stress_79 scored 7% worse than its baseline.
+        if (result.elapsed_ms < FilamentGroup::KMEDOIDS_TIMEOUT_MS)
+            REQUIRE(eval.full_score <= base.full_score + tolerance);
+        else
+            WARN("Search stopped at its time limit; score not checked");
+        REQUIRE(result.elapsed_ms < 20000.0 * TIME_LIMIT_SCALE);
     }
 }
 
@@ -254,7 +275,7 @@ TEST_CASE("FilamentGroup property checks", "[filament_group][property]") {
         INFO("Flush cost: " << result.flush_cost);
         INFO("Elapsed: " << result.elapsed_ms << " ms");
 
-        REQUIRE(result.elapsed_ms < 10000.0);
+        REQUIRE(result.elapsed_ms < 10000.0 * TIME_LIMIT_SCALE);
         REQUIRE(result.flush_cost >= 0);
 
         auto used_filaments = collect_sorted_used_filaments(tc.context.model_info.layer_filaments);
