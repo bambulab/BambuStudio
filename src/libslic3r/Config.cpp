@@ -306,6 +306,15 @@ ConfigOption* ConfigOptionDef::create_empty_option() const
 	}
 }
 
+void ConfigOptionDef::set_to_default(ConfigOption *opt) const
+{
+    opt->set(this->default_value.get());
+    if (auto *enums = dynamic_cast<ConfigOptionEnumsGeneric*>(opt))
+        enums->keys_map = this->enum_keys_map;
+    else if (auto *nullable_enums = dynamic_cast<ConfigOptionEnumsGenericNullable*>(opt))
+        nullable_enums->keys_map = this->enum_keys_map;
+}
+
 ConfigOption* ConfigOptionDef::create_default_option() const
 {
     if (this->default_value) {
@@ -1863,7 +1872,7 @@ void StaticConfig::set_defaults()
             const ConfigOptionDef   *def = defs->get(key);
             ConfigOption            *opt = this->option(key);
             if (def != nullptr && opt != nullptr && def->default_value)
-                opt->set(def->default_value.get());
+                def->set_to_default(opt);
         }
     }
 }
