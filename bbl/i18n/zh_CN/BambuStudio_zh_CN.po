@@ -30808,27 +30808,3 @@ msgstr ""
 
 #~ msgid "Start the application"
 #~ msgstr "启动应用程序"
-
-#: src/slic3r/GUI/Preferences.cpp
-msgid "Reduce moire in G-code preview"
-msgstr "减少 G-code 预览中的摩尔纹"
-
-#: src/slic3r/GUI/Preferences.cpp
-msgid "Smooth fine layer and extrusion shading in the advanced G-code viewer. Zoom in to see individual lines."
-msgstr "在高级 G-code 查看器中平滑密集层纹和挤出线的明暗变化。放大可查看单条路径。"
-
-#: src/slic3r/GUI/Preferences.cpp
-msgid "Strong moire filtering at steep viewing angles"
-msgstr "大俯角下加强摩尔纹过滤"
-
-#: src/slic3r/GUI/Preferences.cpp
-msgid "Requires moire reduction. Further smooths shading at steep angles, but may change brightness on thin walls."
-msgstr "需要开启减少摩尔纹。进一步平滑大俯角下的明暗条纹，可能改变薄壁亮度。"
-
-#: src/slic3r/GUI/Preferences.cpp
-msgid "Show fine texture on distant walls"
-msgstr "远处墙面显示细纹理"
-
-#: src/slic3r/GUI/Preferences.cpp
-msgid "With moire reduction enabled, suggest layers too small to resolve. These marks do not represent individual layers."
-msgstr "开启减少摩尔纹后，用示意纹理表示过密的层纹。纹理与实际层数不一一对应。"
