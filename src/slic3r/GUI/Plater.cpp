@@ -20162,8 +20162,9 @@ void Plater::priv::on_helio_processing_complete(HelioCompletionEvent &a)
         copy_file(a.path, a.tmp_path, copied);
 
         /*time improvement */
-        float      time_origin_value;
-        float      time_optimized_value;
+        // 0 when the plate has no slice result: HelioPlateResult also takes 0 as unknown.
+        float      time_origin_value    = 0.f;
+        float      time_optimized_value = 0.f;
         auto       aprint_stats = wxGetApp().plater()->get_partplate_list().get_current_fff_print().print_statistics();
         PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
         if (plate) {
@@ -20191,8 +20192,8 @@ void Plater::priv::on_helio_processing_complete(HelioCompletionEvent &a)
             wxString   time1;
             PartPlate* plate1 = wxGetApp().plater()->get_partplate_list().get_curr_plate();
             if (plate1) {
-                if (plate->get_slice_result()) {
-                    time_optimized_value = plate->get_slice_result()->print_statistics.modes[0].time;
+                if (plate1->get_slice_result()) {
+                    time_optimized_value = plate1->get_slice_result()->print_statistics.modes[0].time;
                     //time_optimized = wxString::Format("%s", short_time(get_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time)));
                 }
             }
