@@ -6,8 +6,9 @@ Two tools catch memory and lifetime bugs before users hit them:
   stack object after it goes out of scope, and undefined behavior such as signed overflow, bad
   casts and misaligned access. They only see code that runs, so run the app and the CLI, not
   just the tests.
-- **clang-tidy** (static). It runs the clang static analyzer and a few `bugprone` checks
-  (use-after-move, dangling handles and similar) on the lines a branch changes. It analyzes one
+- **clang-tidy** (static). It runs the clang static analyzer, a few `bugprone` checks
+  (use-after-move, dangling handles and similar) and the compiler's warnings for uninitialized
+  variables and dangling pointers on the lines a branch changes. It analyzes one
   file at a time, so it misses a null pointer that comes from another file.
 
 Valgrind does not run on Apple Silicon. ASan replaces it, and it is much faster.
@@ -16,10 +17,12 @@ Valgrind does not run on Apple Silicon. ASan replaces it, and it is much faster.
 
 The `asan-macos` and `asan-linux` presets turn on `SLIC3R_ASAN`, `SLIC3R_UBSAN`,
 `SLIC3R_HARDENED_STDLIB` and `SLIC3R_BUILD_TESTS`. They build `RelWithDebInfo` at `-O1`, so stack
-traces stay readable. They also turn off `SLIC3R_BUILD_DEVICE_PAGE`, which skips the device page's
-web bundle. That build downloads Node and runs `pnpm install`, which can wait forever on a prompt
-or the network; neither the tests nor the CLI need it. In an app built this way the device page
-has no bundled front-end.
+traces stay readable, with `-g1`: line tables keep the function names and line numbers that
+sanitizer reports and debugger stacks need. Full `-g` compiled about 25% slower, and twice the CI
+runner was lost partway through `libslic3r_gui`. The presets also turn off
+`SLIC3R_BUILD_DEVICE_PAGE`, which skips the device page's web bundle. That build downloads Node and
+runs `pnpm install`, which can wait forever on a prompt or the network; neither the tests nor the
+CLI need it. In an app built this way the device page has no bundled front-end.
 
 `SLIC3R_HARDENED_STDLIB` turns on the standard library's own checks: libc++'s debug hardening mode,
 or `_GLIBCXX_ASSERTIONS` with libstdc++. These catch out-of-bounds `operator[]`, `front()` on an

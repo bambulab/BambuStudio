@@ -1,6 +1,12 @@
 # Bug-finding checks only: memory, lifetime, null and move errors. No style checks, so a
 # finding is worth reading. scripts/sanitize/tidy-diff.sh runs this on changed lines only,
 # so the existing backlog does not block a change.
+#
+# The clang-diagnostic-* checks are compiler warnings that clang already prints, where nobody sees
+# them in a full build log. Across src/libslic3r and src/slic3r they fire 8 times: 7 variables
+# read on a path that never set them, and 1 pointer into a temporary that is destroyed at once.
+# -Wconditional-uninitialized is left out: it fired 34 times, and the samples read were on paths
+# already guarded by a flag it can't follow.
 Checks: >
   -*,
   clang-analyzer-core.*,
@@ -14,6 +20,12 @@ Checks: >
   bugprone-infinite-loop,
   bugprone-move-forwarding-reference,
   bugprone-string-constructor,
-  bugprone-suspicious-memset-usage
+  bugprone-suspicious-memset-usage,
+  clang-diagnostic-uninitialized,
+  clang-diagnostic-sometimes-uninitialized,
+  clang-diagnostic-dangling,
+  clang-diagnostic-dangling-gsl,
+  clang-diagnostic-return-stack-address,
+  clang-diagnostic-unsequenced
 WarningsAsErrors: '*'
 HeaderFilterRegex: 'src/(libslic3r|slic3r)/'

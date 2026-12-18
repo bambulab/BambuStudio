@@ -17,10 +17,6 @@ jobs:
     # Not a required check until it is green on master, so a red run reports without blocking.
     # (continue-on-error would turn a failed run green and hide it.)
     timeout-minutes: 360
-    env:
-      # The build uses precompiled headers, and ccache does not cache a compile that uses one
-      # unless told that the header's macros and timestamps cannot change its output.
-      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -39,14 +35,16 @@ jobs:
         run: |
           sudo ./BuildLinux.sh -ur
           sudo chown "$USER" -R ./
-          sudo apt-get install -y xvfb xauth clang-tidy ccache gdb
+          sudo apt-get install -y xvfb xauth clang-tidy gdb
           # Let run.sh attach gdb to a slice that hangs, to print its threads' stacks.
           sudo sysctl -w kernel.yama.ptrace_scope=0
 
       # Same key and path as build_check_cache.yml, so a pull request reuses the deps that
       # the build workflow cached for its target branch.
       # Restore and save are separate steps so that the deps are cached as soon as they are
-      # built and the compiler cache is saved even when a later step fails.
+      # built, even when a later step fails.
+      # The app itself is built from scratch each run, as in build_all.yml: an instrumented
+      # build is larger than ccache's default 5 GB, so a compiler cache would mostly miss.
       - name: Restore deps
         id: deps
         uses: actions/cache/restore@v5
@@ -65,13 +63,6 @@ jobs:
           path: ${{ github.workspace }}/deps/build/destdir
           key: ${{ steps.deps.outputs.cache-primary-key }}
 
-      - name: Restore compiler cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ~/.cache/ccache
-          key: sanitize-ccache-${{ github.sha }}
-          restore-keys: sanitize-ccache-
-
       # Instrumented compiles and links need a lot of memory, and the runner has 16 GB. At
       # ninja's default of 6 jobs the out-of-memory killer stopped the build. Each test binary
       # pulls in libslic3r_gui, and oneTBB's LTO objects are compiled again at every link,
@@ -79,27 +70,12 @@ jobs:
       - name: Configure
         run: >
           cmake --preset asan-linux
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DCMAKE_JOB_POOLS=compile=3;link=1"
           -DCMAKE_JOB_POOL_COMPILE=compile
           -DCMAKE_JOB_POOL_LINK=link
 
       - name: Build
-        run: |
-          ccache --zero-stats
-          cmake --build build/linux-asan
-
-      - name: Compiler cache statistics
-        if: always()
-        run: ccache --show-stats --verbose
-
-      - name: Save compiler cache
-        if: always()
-        uses: actions/cache/save@v5
-        with:
-          path: ~/.cache/ccache
-          key: sanitize-ccache-${{ github.sha }}
+        run: cmake --build build/linux-asan
 
       - name: Tests and CLI slices
         run: xvfb-run -a scripts/sanitize/run.sh
