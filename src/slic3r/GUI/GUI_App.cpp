@@ -1340,31 +1340,6 @@ void GUI_App::post_init()
         BOOST_LOG_TRIVIAL(info) << "sync_user_preset: false";
     }
 
-    if (const std::string enabled = app_config->get("enable_mcp_server"); enabled == "true" || enabled == "1") {
-        int mcp_port = MCPServer::default_port;
-        const std::string mcp_port_str = app_config->get("mcp_server_port");
-        if (!mcp_port_str.empty()) {
-            size_t parsed_len = 0;
-            int    parsed     = 0;
-            try {
-                parsed = std::stoi(mcp_port_str, &parsed_len);
-            } catch (...) {
-                parsed_len = 0;
-            }
-            if (parsed_len == mcp_port_str.size() && parsed >= MCPServer::min_port && parsed <= MCPServer::max_port)
-                mcp_port = parsed;
-            else
-                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " Invalid mcp_server_port '" << mcp_port_str << "', using " << mcp_port;
-        }
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Starting Model Context Protocol (MCP) server on 127.0.0.1:" << mcp_port;
-        if (!start_mcp_server(mcp_port, get_or_create_mcp_token()) && plater_ != nullptr) {
-            plater_->get_notification_manager()->push_notification(
-                NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
-                format(_L("The MCP server could not be started on port %d. The port may be in use by another application "
-                          "or another Bambu Studio window."), mcp_port));
-        }
-    }
-
 
 
     wxGetApp().report_consent_common(app_config->get("firstguide", "privacyuse") == "true"? true : false, "studio_improvement_policy_enable", "StudioImprovementPolicy");
@@ -1650,6 +1625,37 @@ void GUI_App::post_init()
            }
         }
     }
+    // Start the MCP server last, from the event loop: after the files given on the command line have
+    // been opened, including loads they queued with CallAfter(), so that no tool call can run in the
+    // middle of opening a project.
+    CallAfter([this] {
+        if (is_closing())
+            return;
+        if (const std::string enabled = app_config->get("enable_mcp_server"); enabled == "true" || enabled == "1") {
+            int mcp_port = MCPServer::default_port;
+            const std::string mcp_port_str = app_config->get("mcp_server_port");
+            if (!mcp_port_str.empty()) {
+                size_t parsed_len = 0;
+                int    parsed     = 0;
+                try {
+                    parsed = std::stoi(mcp_port_str, &parsed_len);
+                } catch (...) {
+                    parsed_len = 0;
+                }
+                if (parsed_len == mcp_port_str.size() && parsed >= MCPServer::min_port && parsed <= MCPServer::max_port)
+                    mcp_port = parsed;
+                else
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " Invalid mcp_server_port '" << mcp_port_str << "', using " << mcp_port;
+            }
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Starting Model Context Protocol (MCP) server on 127.0.0.1:" << mcp_port;
+            if (!start_mcp_server(mcp_port, get_or_create_mcp_token()) && plater_ != nullptr) {
+                plater_->get_notification_manager()->push_notification(
+                    NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                    format(_L("The MCP server could not be started on port %d. The port may be in use by another application "
+                              "or another Bambu Studio window."), mcp_port));
+            }
+        }
+    });
     BOOST_LOG_TRIVIAL(info) << "finished post_init";
     perf_mark("startup.post_init done");
 #ifdef _WIN32

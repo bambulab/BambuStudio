@@ -138,6 +138,10 @@ extern std::deque<wxDialog*> dialogStack;
 // When true, DPIDialog::EndModal bypasses the top-only guard so every nested
 // modal loop can be flagged to exit in one pass (used during app shutdown).
 extern bool dialogStackForceEnd;
+// When set, DPIDialog::ShowModal() returns its result instead of showing the dialog. The local
+// MCP server sets it while a tool runs: there is nobody at the screen to answer, and a modal
+// loop would keep the request (and every request after it) waiting.
+extern std::function<int(wxDialog*)> dialogInterceptor;
 
 template<class P> class DPIAware : public P
 {
@@ -273,6 +277,8 @@ public:
 
     int ShowModal()
     {
+        if (dialogInterceptor)
+            return dialogInterceptor(this);
         dialogStack.push_front(this);
         int r = wxDialog::ShowModal();
         dialogStack.pop_front();

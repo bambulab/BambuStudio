@@ -2,6 +2,8 @@
 #define slic3r_MCP_Server_hpp_
 
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -32,6 +34,8 @@ public:
     void run();
     void close();
 
+    ~MCPSession();
+
     // Called on the wx main thread once a dispatched request has been handled.
     // Posts the result back to this session's io executor.
     void deliver_http_response(nlohmann::json response);
@@ -48,7 +52,8 @@ private:
     void handle_streamable_post();
 
     bool parse_body(nlohmann::json& out);
-    void dispatch_on_gui(nlohmann::json request, bool reply_over_sse_session, std::weak_ptr<MCPSession> sse_target);
+    void dispatch_on_gui(nlohmann::json request, bool reply_over_sse_session, std::weak_ptr<MCPSession> sse_target,
+                         std::shared_ptr<void> dispatch_slot);
 
     void write_response(http_status status, std::string body, bool close_after = false,
                         const char* content_type = "application/json",
@@ -62,6 +67,10 @@ private:
 
     boost::asio::ip::tcp::socket socket_;
     MCPServer& server_;
+    // Closes the connection when a request does not arrive in full in time (also limits idle keep-alive).
+    boost::asio::steady_timer read_timer_;
+    std::uint64_t             read_generation_ = 0; // io thread only
+    std::shared_ptr<std::atomic<std::size_t>> connection_count_;
     boost::beast::flat_buffer buffer_;
     boost::optional<boost::beast::http::request_parser<boost::beast::http::string_body>> parser_;
     boost::beast::http::request<boost::beast::http::string_body> req_;
@@ -97,10 +106,15 @@ public:
     void unregister_sse_session(const std::string& session_id);
     std::shared_ptr<MCPSession> find_sse_session(const std::string& session_id);
 
-    // Keeps a session alive while its request is being handled on the GUI thread.
-    // Returns false if too many requests are already in flight.
-    bool begin_inflight(const std::shared_ptr<MCPSession>& session);
+    // Reserves one of max_inflight places for a request handed to the GUI thread, on either
+    // transport. Returns null when all are taken; the place is freed when the result is released.
+    std::shared_ptr<void> try_reserve_dispatch();
+
+    // Keeps a Streamable HTTP session alive while its request is being handled on the GUI thread.
+    void begin_inflight(const std::shared_ptr<MCPSession>& session);
     void end_inflight(const std::shared_ptr<MCPSession>& session);
+
+    const std::shared_ptr<std::atomic<std::size_t>>& connection_count() const { return connection_count_; }
 
     static constexpr int         default_port       = 27183;
     static constexpr int         min_port           = 1024;
@@ -108,6 +122,10 @@ public:
     static constexpr std::size_t max_body_bytes     = 256 * 1024;
     static constexpr std::size_t max_inflight       = 8;
     static constexpr std::size_t max_sse_sessions   = 8;
+    // Open connections, SSE streams included; further connections are closed on accept.
+    static constexpr std::size_t max_connections    = 64;
+    // Time to receive a complete request, and to wait for the next one on a kept-alive connection.
+    static constexpr std::chrono::seconds request_read_timeout{ 15 };
 
 private:
     void do_accept();
@@ -123,6 +141,9 @@ private:
     std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> guard_;
     boost::asio::ip::tcp::acceptor acceptor_{ io_ };
     boost::asio::steady_timer       accept_retry_timer_{ io_ };
+
+    std::shared_ptr<std::atomic<std::size_t>> connection_count_ = std::make_shared<std::atomic<std::size_t>>(0);
+    std::shared_ptr<std::atomic<std::size_t>> dispatch_count_   = std::make_shared<std::atomic<std::size_t>>(0);
 
     std::mutex sessions_mutex_;
     std::unordered_map<std::string, std::shared_ptr<MCPSession>> sse_sessions_;

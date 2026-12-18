@@ -19,6 +19,9 @@ public:
     static nlohmann::json make_error(const nlohmann::json& id, int code, const std::string& message);
     static nlohmann::json make_tool_result(const std::string& text, bool is_error = false);
 
+    // Protocol versions this server negotiates; also checked against the MCP-Protocol-Version header.
+    static bool is_supported_protocol_version(const std::string& version);
+
 private:
     static nlohmann::json dispatch(const nlohmann::json& request);
 

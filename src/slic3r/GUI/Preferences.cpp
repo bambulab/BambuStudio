@@ -1178,9 +1178,11 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
 }
 
 // Read-only row showing the MCP access token with a button that copies it to the clipboard.
+// Opening the dialog does not create a token: the server creates it when it first starts, and
+// Copy creates it if there is none yet.
 wxWindow* PreferencesDialog::create_item_mcp_token(wxWindow* parent)
 {
-    const wxString token      = wxString::FromUTF8(wxGetApp().get_or_create_mcp_token());
+    const wxString token      = wxString::FromUTF8(wxGetApp().app_config->get("mcp_server_token"));
     auto           item_panel = new wxWindow(parent, wxID_ANY);
     item_panel->SetBackgroundColour(*wxWHITE);
 
@@ -1195,6 +1197,7 @@ wxWindow* PreferencesDialog::create_item_mcp_token(wxWindow* parent)
     auto token_input = new ::TextInput(item_panel, token, wxEmptyString, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
     token_input->SetCornerRadius(FromDIP(4));
     token_input->GetTextCtrl()->SetFont(::Label::Body_13);
+    token_input->GetTextCtrl()->SetHint(_L("Created when the MCP server first starts, or when you press Copy"));
 
     auto copy_button = new Button(item_panel, _L("Copy"));
     m_button_list[m_button_list.size()] = copy_button;
@@ -1208,9 +1211,11 @@ wxWindow* PreferencesDialog::create_item_mcp_token(wxWindow* parent)
     copy_button->SetFont(Label::Body_10);
     copy_button->SetMinSize(wxSize(FromDIP(BTN_WIDTH), FromDIP(BTN_HEIGHT)));
     copy_button->SetCornerRadius(FromDIP(4));
-    copy_button->Bind(wxEVT_BUTTON, [token](wxCommandEvent &) {
+    copy_button->Bind(wxEVT_BUTTON, [token_input](wxCommandEvent &) {
+        const wxString current = wxString::FromUTF8(wxGetApp().get_or_create_mcp_token());
+        token_input->GetTextCtrl()->SetValue(current);
         if (wxTheClipboard->Open()) {
-            wxTheClipboard->SetData(new wxTextDataObject(token));
+            wxTheClipboard->SetData(new wxTextDataObject(current));
             wxTheClipboard->Close();
         }
     });

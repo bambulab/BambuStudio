@@ -132,8 +132,14 @@ constexpr std::size_t max_pending_sse_writes = 256;
 // ---------------------------------------------------------------------------------------------
 
 MCPSession::MCPSession(tcp::socket socket, MCPServer& server)
-    : socket_(std::move(socket)), server_(server)
+    : socket_(std::move(socket)), server_(server), read_timer_(socket_.get_executor()), connection_count_(server.connection_count())
 {
+    ++*connection_count_;
+}
+
+MCPSession::~MCPSession()
+{
+    --*connection_count_;
 }
 
 void MCPSession::run()
@@ -143,6 +149,10 @@ void MCPSession::run()
 
 void MCPSession::close()
 {
+    try {
+        read_timer_.cancel();
+    } catch (...) {
+    }
     boost::system::error_code ec;
     socket_.shutdown(tcp::socket::shutdown_both, ec);
     socket_.close(ec);
@@ -164,8 +174,23 @@ void MCPSession::do_read()
     parser_->header_limit(16 * 1024);
     parser_->body_limit(MCPServer::max_body_bytes);
 
+    // Silent or slow connections would otherwise stay open forever, before any authentication.
+    // The generation keeps a timeout that was already queued when its read finished from closing
+    // the connection later.
+    const std::uint64_t generation = ++read_generation_;
+    read_timer_.expires_after(MCPServer::request_read_timeout);
+    read_timer_.async_wait([weak = std::weak_ptr<MCPSession>(shared_from_this()), generation](boost::system::error_code ec) {
+        if (ec)
+            return; // cancelled: the request arrived or the session was closed
+        auto self = weak.lock();
+        if (self && self->read_generation_ == generation)
+            self->close(); // the pending read completes with an error and calls fail_close()
+    });
+
     auto self = shared_from_this();
     http::async_read(socket_, buffer_, *parser_, [self](boost::beast::error_code ec, std::size_t) {
+        ++self->read_generation_; // the read is over; its timeout no longer applies
+        self->read_timer_.cancel();
         if (ec) {
             // Includes body_limit / header_limit violations and normal client disconnects.
             self->fail_close();
@@ -276,6 +301,14 @@ bool MCPSession::parse_body(nlohmann::json& out)
 // Streamable HTTP transport (MCP 2025-03-26 / 2025-06-18), JSON response mode.
 void MCPSession::handle_streamable_post()
 {
+    // MCP 2025-06-18: an invalid or unsupported MCP-Protocol-Version header gets 400. Without the
+    // header the server goes by the version negotiated in initialize.
+    const boost::beast::string_view protocol_version = req_["MCP-Protocol-Version"];
+    if (!protocol_version.empty() && !MCPDispatcher::is_supported_protocol_version(std::string(protocol_version))) {
+        write_jsonrpc_error(http_status::bad_request, -32600, "Unsupported MCP-Protocol-Version");
+        return;
+    }
+
     nlohmann::json msg;
     if (!parse_body(msg))
         return;
@@ -285,12 +318,14 @@ void MCPSession::handle_streamable_post()
         return;
     }
 
-    if (!server_.begin_inflight(shared_from_this())) {
+    std::shared_ptr<void> slot = server_.try_reserve_dispatch();
+    if (!slot) {
         write_jsonrpc_error(http_status::service_unavailable, -32000, "Too many concurrent MCP requests");
         return;
     }
+    server_.begin_inflight(shared_from_this());
     // The response is written by deliver_http_response(); no read is pending meanwhile.
-    dispatch_on_gui(std::move(msg), false, {});
+    dispatch_on_gui(std::move(msg), false, {}, std::move(slot));
 }
 
 // HTTP+SSE transport (MCP 2024-11-05): the result is delivered on the client's SSE stream.
@@ -307,13 +342,23 @@ void MCPSession::handle_legacy_messages_post()
     if (!parse_body(msg))
         return;
 
-    const bool needs_response = expects_response(msg);
+    if (!expects_response(msg)) {
+        write_response(http_status::accepted, std::string());
+        return;
+    }
+    // Same limit as on /mcp: the results come back over the SSE stream, but the requests queue up
+    // on the GUI thread all the same.
+    std::shared_ptr<void> slot = server_.try_reserve_dispatch();
+    if (!slot) {
+        write_jsonrpc_error(http_status::service_unavailable, -32000, "Too many concurrent MCP requests");
+        return;
+    }
     write_response(http_status::accepted, std::string());
-    if (needs_response)
-        dispatch_on_gui(std::move(msg), true, target);
+    dispatch_on_gui(std::move(msg), true, target, std::move(slot));
 }
 
-void MCPSession::dispatch_on_gui(nlohmann::json request, bool reply_over_sse_session, std::weak_ptr<MCPSession> sse_target)
+void MCPSession::dispatch_on_gui(nlohmann::json request, bool reply_over_sse_session, std::weak_ptr<MCPSession> sse_target,
+                                 std::shared_ptr<void> dispatch_slot)
 {
     std::weak_ptr<MCPSession> http_target;
     if (!reply_over_sse_session)
@@ -332,7 +377,8 @@ void MCPSession::dispatch_on_gui(nlohmann::json request, bool reply_over_sse_ses
 
     // Only weak references cross into the GUI queue: if the server is torn down before the
     // callback runs (or the callback is discarded), nothing dangles.
-    wxTheApp->CallAfter([request = std::move(request), reply_over_sse_session, http_target, sse_target]() {
+    // dispatch_slot is released with the callback, after it ran or when it is discarded.
+    wxTheApp->CallAfter([request = std::move(request), reply_over_sse_session, http_target, sse_target, dispatch_slot]() {
         nlohmann::json response = MCPDispatcher::dispatch_on_main_thread(request);
         if (reply_over_sse_session) {
             if (auto s = sse_target.lock())
@@ -590,7 +636,13 @@ void MCPServer::do_accept()
             });
             return;
         }
-        std::make_shared<MCPSession>(std::move(socket), *this)->run();
+        if (connection_count_->load() >= max_connections) {
+            BOOST_LOG_TRIVIAL(warning) << "[MCP] Too many open connections; refusing a new one";
+            boost::system::error_code ignored;
+            socket.close(ignored);
+        } else {
+            std::make_shared<MCPSession>(std::move(socket), *this)->run();
+        }
         do_accept();
     });
 }
@@ -638,13 +690,22 @@ std::shared_ptr<MCPSession> MCPServer::find_sse_session(const std::string& sessi
     return it == sse_sessions_.end() ? nullptr : it->second;
 }
 
-bool MCPServer::begin_inflight(const std::shared_ptr<MCPSession>& session)
+std::shared_ptr<void> MCPServer::try_reserve_dispatch()
+{
+    std::size_t current = dispatch_count_->load();
+    do {
+        if (current >= max_inflight)
+            return nullptr;
+    } while (!dispatch_count_->compare_exchange_weak(current, current + 1));
+    // The counter is shared, so the place can be released after the server is gone.
+    std::shared_ptr<std::atomic<std::size_t>> counter = dispatch_count_;
+    return std::shared_ptr<void>(static_cast<void*>(counter.get()), [counter](void*) { --*counter; });
+}
+
+void MCPServer::begin_inflight(const std::shared_ptr<MCPSession>& session)
 {
     std::lock_guard<std::mutex> lock(sessions_mutex_);
-    if (inflight_.size() >= max_inflight)
-        return false;
     inflight_.insert(session);
-    return true;
 }
 
 void MCPServer::end_inflight(const std::shared_ptr<MCPSession>& session)
