@@ -4347,7 +4347,6 @@ void init_face_names(CurFacenames &face_names)
         if (face_names.faces_names.size() == 0) {//FIX by bbs
             face_names.faces_names.clear();
             face_names.faces_names.reserve(face_names.faces.size());
-            // Not ToUTF8().data() into a local: that points into a temporary buffer freed at the end of the statement.
             for (size_t i = 0; i < face_names.faces.size(); i++)
                 face_names.faces_names.push_back(face_names.faces[i].wx_name.utf8_string());
         }
