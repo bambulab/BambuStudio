@@ -76,8 +76,8 @@
             "generator": "Ninja",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O1 -g -DNDEBUG",
-                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O1 -g -DNDEBUG",
+                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O1 -g1 -DNDEBUG",
+                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O1 -g1 -DNDEBUG",
                 "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
                 "BBL_RELEASE_TO_PUBLIC": "1",
                 "BBL_INTERNAL_TESTING": "0",
