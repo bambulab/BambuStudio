@@ -7,7 +7,7 @@ add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests_main.cpp
 )
 
-target_link_libraries(${_TEST_NAME}_tests test_gui)
+target_link_libraries(${_TEST_NAME}_tests libslic3r test_gui)
 
 set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
 
@@ -17,4 +17,4 @@ if (WIN32)
     # bambustudio_copy_dlls(${_TEST_NAME}_tests <config> <postfix> <out>)
 endif()
 
-add_test(${_TEST_NAME}_tests ${_TEST_NAME}_tests "${CATCH_EXTRA_ARGS} exclude:[NotWorking]")
+add_test(NAME ${_TEST_NAME}_tests COMMAND ${_TEST_NAME}_tests "${CATCH_EXTRA_ARGS} exclude:[NotWorking]")
