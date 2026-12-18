@@ -6,12 +6,12 @@
 
 using namespace Slic3r;
 
-// Not triaged yet: eager_lift() emits nothing with z_hop 1.5 from this PrusaSlicer-era config.
-SCENARIO("lift() is not ignored after unlift() at normal values of Z", "[GCodeWriter][NotWorking]") {
+SCENARIO("lift() is not ignored after unlift() at normal values of Z", "[GCodeWriter]") {
     GIVEN("A config from a file and a single extruder.") {
         GCodeWriter writer;
         GCodeConfig &config = writer.config;
-        config.load(std::string(TEST_DATA_DIR) + "/fff_print_tests/test_gcodewriter/config_lift_unlift.ini", ForwardCompatibilitySubstitutionRule::Disable);
+        // ConfigBase::load() reads only G-code and JSON files.
+        config.load_from_ini(std::string(TEST_DATA_DIR) + "/fff_print_tests/test_gcodewriter/config_lift_unlift.ini", ForwardCompatibilitySubstitutionRule::Disable);
 
         std::vector<unsigned int> extruder_ids {0};
         writer.set_extruders(extruder_ids);

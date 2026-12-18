@@ -56,8 +56,7 @@ TEST_CASE("Fill: adjusted solid distance") {
 }
 #endif
 
-// Not triaged yet: test_if_solid_surface_filled finds a gap in the solid fill of the polygon checked at line 210.
-TEST_CASE("Fill: Pattern Path Length", "[Fill][NotWorking]") {
+TEST_CASE("Fill: Pattern Path Length", "[Fill]") {
     std::unique_ptr<Slic3r::Fill> filler(Slic3r::Fill::new_from_type(ipRectilinear));
     filler->angle = float(-(PI)/2.0);
 	FillParams fill_params;
@@ -207,7 +206,10 @@ TEST_CASE("Fill: Pattern Path Length", "[Fill][NotWorking]") {
                 Slic3r::Point(59515153,20697500),Slic3r::Point(58502480,20697500),Slic3r::Point(58502480,5422499)
         };
         Slic3r::ExPolygon expolygon(points);
-         
+        // These points are in PrusaSlicer's units (SCALING_FACTOR 1e-6); Bambu's are 1e-5, so bring the
+        // outline back to the 8 x 15 mm it was. At 10 times that, the fill leaves slivers about 3 x 0.3 mm
+        // where its arcs run tangent to the fill lines.
+        expolygon.scale(0.1);
         REQUIRE(test_if_solid_surface_filled(expolygon, 0.55) == true);
         REQUIRE(test_if_solid_surface_filled(expolygon, 0.55, PI/2.0) == true);
     }

@@ -93,23 +93,27 @@ SCENARIO("Print: Changing number of solid surfaces does not cause all surfaces t
     }
 }
 
-// Not triaged yet: no brim comes out for brim_width 3, 6 or 6 with two objects.
-SCENARIO("Print: Brim generation", "[Print][NotWorking]") {
+// brim_type is auto_brim by default, which picks its own width, so ask for a plain outer brim. Bambu
+// rounds the brim down to an even number of loops (outer_inner_brim_area() in Brim.cpp): 3 mm of a
+// 1 mm line is 2 loops, and 6 mm of a 0.5 mm line is 12.
+SCENARIO("Print: Brim generation", "[Print]") {
     GIVEN("20mm cube and default config, 1mm first layer width") {
         WHEN("Brim is set to 3mm")  {
 	        Slic3r::Print print;
 	        Slic3r::Test::init_and_process_print({TestMesh::cube_20x20x20}, print, {
-	        	{ "first_layer_extrusion_width", 	1 },
+	        	{ "initial_layer_line_width", 	1 },
+	        	{ "brim_type", 				"outer_only" },
 	        	{ "brim_width", 					3 }
 	        });
-            THEN("Brim Extrusion collection has 3 loops in it") {
-                REQUIRE(Slic3r::Test::brim_items_count(print) == 3);
+            THEN("Brim Extrusion collection has 2 loops in it") {
+                REQUIRE(Slic3r::Test::brim_items_count(print) == 2);
             }
         }
         WHEN("Brim is set to 6mm")  {
 	        Slic3r::Print print;
 	        Slic3r::Test::init_and_process_print({TestMesh::cube_20x20x20}, print, {
-	        	{ "first_layer_extrusion_width", 	1 },
+	        	{ "initial_layer_line_width", 	1 },
+	        	{ "brim_type", 				"outer_only" },
 	        	{ "brim_width", 					6 }
 	        });
             THEN("Brim Extrusion collection has 6 loops in it") {
@@ -119,13 +123,13 @@ SCENARIO("Print: Brim generation", "[Print][NotWorking]") {
         WHEN("Brim is set to 6mm, extrusion width 0.5mm")  {
 	        Slic3r::Print print;
 	        Slic3r::Test::init_and_process_print({TestMesh::cube_20x20x20}, print, {
-	        	{ "first_layer_extrusion_width", 	1 },
+	        	{ "brim_type", 				"outer_only" },
 	        	{ "brim_width", 					6 },
-	        	{ "first_layer_extrusion_width", 	0.5 }
+	        	{ "initial_layer_line_width", 	0.5 }
 	        });
 			print.process();
             THEN("Brim Extrusion collection has 12 loops in it") {
-                REQUIRE(Slic3r::Test::brim_items_count(print) == 14);
+                REQUIRE(Slic3r::Test::brim_items_count(print) == 12);
             }
         }
     }
