@@ -1119,6 +1119,12 @@ namespace Slic3r
                 const Transform3d& view_matrix = camera.get_view_matrix();
                 p_shader->set_uniform("view_model_matrix", view_matrix);
                 p_shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+                const auto& viewport = camera.get_viewport();
+                p_shader->set_uniform("viewport_size", Vec2f(viewport[2], viewport[3]));
+                const auto& config = *wxGetApp().app_config;
+                p_shader->set_uniform("enable_moire_filter", config.get_bool("gcode_moire_filter"));
+                p_shader->set_uniform("strong_moire_filter", config.get_bool("gcode_moire_strong"));
+                p_shader->set_uniform("enable_wall_texture", config.get_bool("gcode_wall_texture"));
                 p_shader->set_uniform("normal_matrix", (Matrix3d)view_matrix.matrix().block(0, 0, 3, 3).inverse().transpose());
 
                 auto data_range = get_range_according_to_view_type(m_view_type);
@@ -2101,7 +2107,7 @@ namespace Slic3r
                     const float t_move_range_data = get_move_data_from_view_type(t_view_type, t_move);
                     m_per_move_data_list.emplace_back(t_move_range_data);
                     m_per_move_data_list.emplace_back(t_move.delta_extruder);
-                    m_per_move_data_list.emplace_back(0.0f);
+                    m_per_move_data_list.emplace_back(is_perimeter(t_move.extrusion_role) ? 1.0f : 0.0f);
                 }
                 m_b_per_move_data_dirty = true;
             }
