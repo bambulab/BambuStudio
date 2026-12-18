@@ -2,6 +2,7 @@
 #define FG_TEST_UTILS_HPP
 
 #include "fg_test_serialization.hpp"
+#include <cstdint>
 #include <random>
 #include <algorithm>
 #include <cassert>
@@ -9,23 +10,27 @@
 namespace Slic3r {
 namespace FGTest {
 
+// Generates the same cases on every platform. std::mt19937's output is fixed by the standard, but
+// the std:: distributions and std::shuffle are not: libc++ and libstdc++ turned the same seed into
+// different property cases, so a case that failed on Linux could not be reproduced on macOS.
 class TestRng {
 public:
     explicit TestRng(int seed) : m_gen(seed) {}
 
+    // In [lo, hi].
     int rand_int(int lo, int hi) {
-        std::uniform_int_distribution<int> dist(lo, hi);
-        return dist(m_gen);
+        const uint64_t span = uint64_t(int64_t(hi) - lo + 1);
+        return int(lo + int64_t((uint64_t(m_gen()) * span) >> 32));
     }
 
+    // In [lo, hi]: rounding to float can reach hi.
     float rand_float(float lo, float hi) {
-        std::uniform_real_distribution<float> dist(lo, hi);
-        return dist(m_gen);
+        return float(rand_double(lo, hi));
     }
 
+    // In [lo, hi).
     double rand_double(double lo, double hi) {
-        std::uniform_real_distribution<double> dist(lo, hi);
-        return dist(m_gen);
+        return lo + (hi - lo) * (double(m_gen()) / 4294967296.0);
     }
 
     bool rand_bool(double prob = 0.5) {
@@ -34,7 +39,8 @@ public:
 
     template<typename T>
     void shuffle(std::vector<T>& v) {
-        std::shuffle(v.begin(), v.end(), m_gen);
+        for (int i = int(v.size()) - 1; i > 0; --i)
+            std::swap(v[i], v[rand_int(0, i)]);
     }
 
 private:
@@ -139,16 +145,22 @@ inline std::vector<std::vector<unsigned int>> generate_layer_filaments_uniform(
     return std::vector<std::vector<unsigned int>>(num_layers, used_filaments);
 }
 
+// Draws red, green and blue in that order. Drawn inside Color(...)'s argument list, the order would be
+// unspecified: GCC on x86-64 evaluates arguments right to left, so Linux CI got red and blue swapped.
+inline FilamentGroupUtils::Color random_color(TestRng& rng) {
+    const auto r = (unsigned char)rng.rand_int(0, 255);
+    const auto g = (unsigned char)rng.rand_int(0, 255);
+    const auto b = (unsigned char)rng.rand_int(0, 255);
+    return FilamentGroupUtils::Color(r, g, b);
+}
+
 // Generate filament info
 inline std::vector<FilamentGroupUtils::FilamentInfo> generate_filament_info(int count, TestRng& rng) {
     static const char* types[] = {"PLA", "ABS", "PETG", "TPU", "PA", "PLA-S"};
     std::vector<FilamentGroupUtils::FilamentInfo> infos;
     for (int i = 0; i < count; ++i) {
         FilamentGroupUtils::FilamentInfo fi;
-        fi.color = FilamentGroupUtils::Color(
-            (unsigned char)rng.rand_int(0, 255),
-            (unsigned char)rng.rand_int(0, 255),
-            (unsigned char)rng.rand_int(0, 255));
+        fi.color = random_color(rng);
         fi.type = types[rng.rand_int(0, 5)];
         fi.is_support = (fi.type == "PLA-S");
         fi.usage_type = fi.is_support ? FilamentUsageType::SupportOnly : FilamentUsageType::ModelOnly;
@@ -166,10 +178,7 @@ inline std::vector<std::vector<FilamentGroupUtils::MachineFilamentInfo>> generat
         std::vector<FilamentGroupUtils::MachineFilamentInfo> vec;
         for (int i = 0; i < filaments_per_extruder; ++i) {
             FilamentGroupUtils::MachineFilamentInfo mfi;
-            mfi.color = FilamentGroupUtils::Color(
-                (unsigned char)rng.rand_int(0, 255),
-                (unsigned char)rng.rand_int(0, 255),
-                (unsigned char)rng.rand_int(0, 255));
+            mfi.color = random_color(rng);
             mfi.type = "PLA";
             mfi.is_support = false;
             mfi.usage_type = FilamentUsageType::ModelOnly;
