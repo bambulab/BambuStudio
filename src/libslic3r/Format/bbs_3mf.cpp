@@ -5682,6 +5682,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         //unsigned int geo_tri_count = (unsigned int)geometry.triangles.size();
         unsigned int renamed_volumes_count = 0;
 
+        const bool multipart_bbl = m_is_bbl_3mf && sub_objects.size() > 1;
         for (unsigned int index = 0; index < sub_objects.size(); index++)
         {
             //find the volume metadata firstly
@@ -5715,7 +5716,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 for (const Metadata& metadata : volume_data->metadata) {
                     if (metadata.key == MATRIX_KEY) {
                         volume_matrix_to_object = Slic3r::Geometry::transform3d_from_string(metadata.value);
-                        has_transform 			= ! volume_matrix_to_object.isApprox(Transform3d::Identity(), 1e-10);
+                        has_transform = multipart_bbl || !volume_matrix_to_object.isApprox(Transform3d::Identity(), 1e-10);
                         found_count++;
                     }
                     else if (metadata.key == MESH_SHARED_KEY){
@@ -5820,10 +5821,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 volume = object.add_volume_with_shared_mesh(*shared_volume);
                 BOOST_LOG_TRIVIAL(info) << boost::format("create volume using shared_mesh %1%")%shared_volume;
             }
-            // stores the volume matrix taken from the metadata, if present
-            if (has_transform)
-                volume->source.transform = Slic3r::Geometry::Transformation(volume_matrix_to_object);
-
             volume->calculate_convex_hull();
 
             // Save the color data of this volume（TriangleColor）
@@ -5847,6 +5844,16 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 Vec3d shift = trangle_mesh.get_init_shift();
                 if (!shift.isApprox(Vec3d::Zero()))
                     volume->translate(shift);
+            }
+
+            if (has_transform) {
+                // BBS writes matrix = volume * source. Recover the source factor after
+                // mesh centering and shared-mesh shifts, or each save applies volume again.
+                // Single-volume objects move their offset to the instance later.
+                const Transform3d &local = volume->get_matrix();
+                if (multipart_bbl && local.linear().fullPivLu().isInvertible())
+                    volume_matrix_to_object = local.inverse() * volume_matrix_to_object;
+                volume->source.transform.set_matrix(volume_matrix_to_object);
             }
 
             // recreate custom supports, seam and mmu segmentation from previously loaded attribute
