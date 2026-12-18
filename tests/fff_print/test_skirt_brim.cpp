@@ -30,7 +30,8 @@ static int get_brim_tool(const std::string &gcode)
     return brim_tool;
 }
 
-TEST_CASE("Skirt height is honored", "[Skirt]") {
+// Reads support_material_speed, a PrusaSlicer option Bambu's config doesn't have, through a null pointer.
+TEST_CASE("Skirt height is honored", "[Skirt][NotWorking]") {
     DynamicPrintConfig config = Slic3r::DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
     	{ "skirts",					1 },
@@ -61,7 +62,8 @@ TEST_CASE("Skirt height is honored", "[Skirt]") {
     REQUIRE(layers_with_skirt.size() == (size_t)config.opt_int("skirt_height"));
 }
 
-SCENARIO("Original Slic3r Skirt/Brim tests", "[SkirtBrim]") {
+// Reads support_material_speed, a PrusaSlicer option Bambu's config doesn't have, through a null pointer.
+SCENARIO("Original Slic3r Skirt/Brim tests", "[SkirtBrim][NotWorking]") {
     GIVEN("A default configuration") {
 	    DynamicPrintConfig config = Slic3r::DynamicPrintConfig::full_print_config();
 		config.set_num_extruders(4);
@@ -162,7 +164,7 @@ SCENARIO("Original Slic3r Skirt/Brim tests", "[SkirtBrim]") {
             THEN("2 brim lines") {
 		        Slic3r::Print print;
 		        Slic3r::Test::init_and_process_print({TestMesh::cube_20x20x20}, print, config);
-                REQUIRE(print.brim().entities.size() == 2);
+                REQUIRE(Slic3r::Test::brim_loops_count(print) == 2);
             }
         }
 
@@ -178,7 +180,7 @@ SCENARIO("Original Slic3r Skirt/Brim tests", "[SkirtBrim]") {
 	        Slic3r::Print print;
 	        Slic3r::Test::init_and_process_print({TestMesh::cube_20x20x20}, print, config);
             THEN("Four brim ears") {
-                REQUIRE(print.brim().entities.size() == 4);
+                REQUIRE(Slic3r::Test::brim_loops_count(print) == 4);
             }
         }
 
@@ -193,7 +195,7 @@ SCENARIO("Original Slic3r Skirt/Brim tests", "[SkirtBrim]") {
             THEN("no brim") {
 		        Slic3r::Print print;
                 Slic3r::Test::init_and_process_print({ TestMesh::cube_20x20x20 }, print, config);
-                REQUIRE(print.brim().entities.size() == 0);
+                REQUIRE(Slic3r::Test::brim_loops_count(print) == 0);
             }
         }
 #endif

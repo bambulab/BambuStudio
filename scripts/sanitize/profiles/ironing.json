@@ -1,0 +1,10 @@
+{
+    "type": "process",
+    "name": "sanitize ironing",
+    "from": "User",
+    "inherits": "0.20mm Standard @BBL X1C",
+    "compatible_printers": [
+        "Bambu Lab X1 Carbon 0.4 nozzle"
+    ],
+    "ironing_type": "top"
+}
