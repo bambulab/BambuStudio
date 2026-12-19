@@ -17,6 +17,7 @@
 #include "MinimumSpanningTree.hpp"
 #include "Print.hpp"
 #include "ShortestPath.hpp"
+#include "SharpTail.hpp"
 #include "SupportCommon.hpp"
 #include "SVG.hpp"
 #include "Time.hpp"
@@ -1416,16 +1417,20 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                     }
 
                     // 2.2 If sharp tail below, check whether it support this region enough.
-#if 0
-                    // judge by area isn't reliable, failure cases include 45 degree rotated cube
-                    float       supported_area = area(supported_by_lower);
-                    if (supported_area > area_thresh_well_supported) {
-                        is_sharp_tail = false;
-                        break;
-                    }
-#endif
-                    BoundingBox bbox = get_extents(supported_by_lower);
-                    if (bbox.size().x() > length_thresh_well_supported && bbox.size().y() > length_thresh_well_supported) {
+                    // A bed-axis bounding box can grow in both dimensions on rotation
+                    // even though the actual contact is unchanged. Do not count empty
+                    // space between disconnected contacts or inside holes.
+                    const auto stable_contact = [&](const ExPolygon &patch) {
+                        const double contact_area = patch.area();
+                        if (contact_area <= area_thresh_well_supported)
+                            return false;
+                        double perimeter = patch.contour.length();
+                        for (const Polygon &hole : patch.holes)
+                            perimeter += hole.length();
+                        return sharp_tail_has_stable_contact(contact_area, perimeter, area_thresh_well_supported,
+                                                             radius_thresh_small_overhang);
+                    };
+                    if (std::any_of(supported_by_lower.begin(), supported_by_lower.end(), stable_contact)) {
                         is_sharp_tail = false;
                         break;
                     }
