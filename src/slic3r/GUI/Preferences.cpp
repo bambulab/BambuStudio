@@ -1,4 +1,6 @@
 #include "Preferences.hpp"
+#include "FilamentGroupingPreference.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
@@ -1480,6 +1482,39 @@ wxWindow *PreferencesDialog::create_general_tab()
     auto item_auto_flush = create_item_combobox(_L("Auto Calculate Flush Volume"), scrolled, _L("Auto calculate flush volumes"), "auto_calculate_flush", FlushOptionLabels,
                                                 FlushOptionValues, FlushOptionTooltips);
 
+    auto item_filament_grouping = create_item_combobox(
+        _L("Default filament grouping"), scrolled,
+        _L("Applies to new plates and updates the active plate if it uses Filament-Saving or Convenience Mode. "
+           "Convenience Mode requires a synced printer. Unavailable modes fall back to a supported mode."),
+        "default_filament_grouping", {_L("Printer Default"), _L("Filament-Saving Mode"), _L("Convenience Mode")},
+        {"printer", "saving", "convenience"}, {}, [](int) {
+            auto* plater = wxGetApp().plater();
+            auto* bundle = wxGetApp().preset_bundle;
+            if (!plater || !bundle || plater->is_background_process_slicing() || plater->only_gcode_mode())
+                return;
+
+            const auto& printer = bundle->printers.get_edited_preset().config;
+            const bool single_multi = is_single_ext_multi_nozzle(printer);
+            const auto* diameters = printer.option<ConfigOptionFloatsNullable>("nozzle_diameter");
+            if (!single_multi && (!diameters || diameters->size() < 2))
+                return;
+
+            auto& plates = plater->get_partplate_list();
+            auto* plate = plates.get_plate(plates.get_curr_plate_index());
+            if (!plate)
+                return;
+            const auto current = plate->get_real_filament_map_mode(bundle->project_config);
+            if (current != fmmAutoForFlush && current != fmmAutoForMatch)
+                return;
+
+            const auto mode = default_filament_grouping(wxGetApp().app_config->get("default_filament_grouping"), single_multi);
+            if (mode != current) {
+                plate->set_filament_map_mode(mode);
+                plater->mark_project_dirty();
+                plater->update();
+            }
+        });
+
     auto item_single_instance = create_item_checkbox(_L("Keep only one Bambu Studio instance"), scrolled,
 #if __APPLE__
                                                      _L("On OSX there is always only one instance of app running by default. However it is allowed to run multiple instances "
@@ -1530,6 +1565,7 @@ wxWindow *PreferencesDialog::create_general_tab()
     sizer->Add(wrap_option_row(scrolled, item_region), flags);
     sizer->Add(wrap_option_row(scrolled, item_currency), flags);
     sizer->Add(wrap_option_row(scrolled, item_auto_flush), flags);
+    sizer->Add(wrap_option_row(scrolled, item_filament_grouping), flags);
 #ifdef _WIN32
     sizer->Add(wrap_option_row(scrolled, item_darkmode), flags);
 #endif
@@ -2144,6 +2180,7 @@ void PreferencesDialog::on_reset_preferences()
         "use_inches",
         "dark_color_mode",
         "auto_calculate_flush",
+        "default_filament_grouping",
         "single_instance",
         FilaManagerEnabledConfigKey,
         "enable_multi_machine",
