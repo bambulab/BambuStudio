@@ -4,6 +4,7 @@ add_executable(object_clipboard_tests
     infill_paste_tests.cpp
     palette_history_tests.cpp
     placement_tests.cpp
+    plate_size_transfer_tests.cpp
 )
 target_link_libraries(object_clipboard_tests test_gui)
 target_compile_definitions(object_clipboard_tests PRIVATE CLIPBOARD_TEST_RESOURCES_DIR="${CMAKE_SOURCE_DIR}/resources")
