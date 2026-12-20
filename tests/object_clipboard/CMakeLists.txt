@@ -1,4 +1,10 @@
-add_executable(object_clipboard_tests object_clipboard_tests.cpp filament_mapping_tests.cpp palette_history_tests.cpp placement_tests.cpp)
+add_executable(object_clipboard_tests
+    object_clipboard_tests.cpp
+    filament_mapping_tests.cpp
+    infill_paste_tests.cpp
+    palette_history_tests.cpp
+    placement_tests.cpp
+)
 target_link_libraries(object_clipboard_tests test_gui)
 target_compile_definitions(object_clipboard_tests PRIVATE CLIPBOARD_TEST_RESOURCES_DIR="${CMAKE_SOURCE_DIR}/resources")
 set_property(TARGET object_clipboard_tests PROPERTY FOLDER "tests")
