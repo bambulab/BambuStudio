@@ -347,7 +347,10 @@ void SideButton::mouseDown(wxMouseEvent& event)
     event.Skip();
     pressedDown = true;
     SetFocus();
-    CaptureMouse();
+    // wx stacks captures and ReleaseMouse() pops only one, so capturing again after a lost
+    // mouse-up would leave this button holding the mouse for the whole app.
+    if (!HasCapture())
+        CaptureMouse();
 }
 
 void SideButton::mouseReleased(wxMouseEvent& event)
