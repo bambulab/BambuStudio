@@ -736,7 +736,7 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
         else {
             extruder = wxString::Format("%d", object->config.extruder());
         }
-        m_objects_model->SetExtruder(extruder, item);
+        m_objects_model->SetExtruder(extruder, item, false);
 
         static const char *keys[] = {"support_filament", "support_interface_filament"};
         for (auto key : keys)
@@ -756,7 +756,7 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
                     extruder = wxString::Format("%d", object->volumes[id]->config.extruder());
                 }
 
-                m_objects_model->SetExtruder(extruder, item);
+                m_objects_model->SetExtruder(extruder, item, false);
 
                 for (auto key : keys)
                     if (object->volumes[id]->config.has(key) && object->volumes[id]->config.opt_int(key) > filaments_count)
@@ -764,6 +764,8 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
             }
         }
     }
+
+    Refresh();
 
     // BBS
     wxGetApp().plater()->update();
@@ -834,7 +836,7 @@ void ObjectList::update_filament_values_for_items_when_delete_filament(const siz
             extruder = wxString::Format("%d", new_extruder);
             object->config.set_key_value("extruder", new ConfigOptionInt(new_extruder));
         }
-        m_objects_model->SetExtruder(extruder, item);
+        m_objects_model->SetExtruder(extruder, item, false);
 
         const std::vector<std::string>& keys = filament_index_object_keys();
         for (auto key : keys) {
@@ -877,7 +879,7 @@ void ObjectList::update_filament_values_for_items_when_delete_filament(const siz
                     object->volumes[id]->config.set_key_value("extruder", new ConfigOptionInt(new_extruder));
                 }
 
-                m_objects_model->SetExtruder(extruder, item);
+                m_objects_model->SetExtruder(extruder, item, false);
             }
         //}
 
@@ -919,11 +921,13 @@ void ObjectList::update_filament_values_for_items_when_delete_filament(const siz
                         extruder              = wxString::Format("%d", new_extruder);
                         layer_range_item.second.set("extruder", new_extruder);
                     }
-                    m_objects_model->SetExtruder(extruder, layer_item);
+                    m_objects_model->SetExtruder(extruder, layer_item, false);
                 }
             }
         }
     }
+
+    Refresh();
 }
 
 void ObjectList::update_filament_values_for_items_when_replace_filament(const size_t from_id, const size_t to_id)
@@ -948,7 +952,7 @@ void ObjectList::update_filament_values_for_items_when_replace_filament(const si
         if (obj_extruder == from) {
             object->config.set_key_value("extruder", new ConfigOptionInt(to));
             if (wxDataViewItem item = m_objects_model->GetItemById(i))
-                m_objects_model->SetExtruder(to_str, item);
+                m_objects_model->SetExtruder(to_str, item, false);
         }
         replace_features(object->config);
 
@@ -958,7 +962,7 @@ void ObjectList::update_filament_values_for_items_when_replace_filament(const si
             if (volume->config.has("extruder") && volume->config.extruder() == from) {
                 volume->config.set_key_value("extruder", new ConfigOptionInt(to));
                 if (wxDataViewItem item = m_objects_model->GetItemByVolumeId(i, id))
-                    m_objects_model->SetExtruder(to_str, item);
+                    m_objects_model->SetExtruder(to_str, item, false);
             }
         }
 
@@ -981,10 +985,12 @@ void ObjectList::update_filament_values_for_items_when_replace_filament(const si
                 auto l_iter = object->layer_config_ranges.find(layer_node->GetLayerRange());
                 if (l_iter != object->layer_config_ranges.end() && l_iter->second.has("extruder") &&
                     l_iter->second.option("extruder")->getInt() == to)
-                    m_objects_model->SetExtruder(to_str, wxDataViewItem((void *) layer_node));
+                    m_objects_model->SetExtruder(to_str, wxDataViewItem((void *) layer_node), false);
             }
         }
     }
+
+    Refresh();
 }
 
 void ObjectList::update_layer_range_filament_values()
@@ -1007,10 +1013,12 @@ void ObjectList::update_layer_range_filament_values()
                 auto l_iter = object->layer_config_ranges.find(layer_node->GetLayerRange());
                 if (l_iter != object->layer_config_ranges.end() && l_iter->second.has("extruder"))
                     m_objects_model->SetExtruder(wxString::Format("%d", l_iter->second.option("extruder")->getInt()),
-                                                 wxDataViewItem((void *) layer_node));
+                                                 wxDataViewItem((void *) layer_node), false);
             }
         }
     }
+
+    Refresh();
 }
 
 
@@ -1183,6 +1191,14 @@ void ObjectList::update_filament_colors()
     // BBS: fix color not refresh
     Refresh();
 }
+
+#ifdef __WXOSX__
+void ObjectList::DoThaw()
+{
+    wxDataViewCtrl::DoThaw();
+    Refresh();
+}
+#endif
 
 void ObjectList::update_name_column_width() const
 {

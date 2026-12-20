@@ -249,6 +249,11 @@ public:
     void                update_objects_list_filament_column(size_t filaments_count);
     void                update_objects_list_filament_column_when_delete_filament(size_t filament_id, size_t filaments_count, int replace_filament_id = -1);
     void                update_filament_colors();
+#ifdef __WXOSX__
+    // wxOSX drops Refresh() while the window or a parent is frozen, and thawing doesn't redraw the rows inside the
+    // scroll view. Repaint here so silent model updates made during a freeze become visible.
+    void                DoThaw() override;
+#endif
     // show/hide "Extruder" column for Objects List
     void                set_filament_column_hidden(const bool hide) const;
     // show/hide variable height column for Objects List

@@ -1824,7 +1824,7 @@ bool ObjectDataViewModel::SetValue(const wxVariant &variant, const int item_idx,
 	return m_objects[item_idx]->SetValue(variant, col);
 }
 
-void ObjectDataViewModel::SetExtruder(const wxString& extruder, wxDataViewItem item)
+void ObjectDataViewModel::SetExtruder(const wxString& extruder, wxDataViewItem item, bool notify /*= true*/)
 {
     if (!item.IsOk())
         return;
@@ -1840,7 +1840,8 @@ void ObjectDataViewModel::SetExtruder(const wxString& extruder, wxDataViewItem i
         UpdateVolumesExtruderBitmap(item, true);
 
     // BBS
-    ItemChanged(item);
+    if (notify)
+        ItemChanged(item);
 }
 
 bool ObjectDataViewModel::SetName(const wxString& new_name, wxDataViewItem item)
