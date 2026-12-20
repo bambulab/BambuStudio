@@ -8,7 +8,6 @@ add_executable(${_TEST_NAME}_tests
 	test_clipper_utils.cpp
 	test_config.cpp
 	test_elephant_foot_compensation.cpp
-	test_sharp_tail.cpp
 	test_geometry.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp

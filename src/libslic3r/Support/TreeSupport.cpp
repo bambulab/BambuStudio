@@ -17,7 +17,6 @@
 #include "MinimumSpanningTree.hpp"
 #include "Print.hpp"
 #include "ShortestPath.hpp"
-#include "SharpTail.hpp"
 #include "SupportCommon.hpp"
 #include "SVG.hpp"
 #include "Time.hpp"
@@ -1417,20 +1416,12 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                     }
 
                     // 2.2 If sharp tail below, check whether it support this region enough.
-                    // A bed-axis bounding box can grow in both dimensions on rotation
-                    // even though the actual contact is unchanged. Do not count empty
-                    // space between disconnected contacts or inside holes.
-                    const auto stable_contact = [&](const ExPolygon &patch) {
-                        const double contact_area = patch.area();
-                        if (contact_area <= area_thresh_well_supported)
-                            return false;
-                        double perimeter = patch.contour.length();
-                        for (const Polygon &hole : patch.holes)
-                            perimeter += hole.length();
-                        return sharp_tail_has_stable_contact(contact_area, perimeter, area_thresh_well_supported,
-                                                             radius_thresh_small_overhang);
-                    };
-                    if (std::any_of(supported_by_lower.begin(), supported_by_lower.end(), stable_contact)) {
+                    // The bed-axis bounds grow on rotation. Require one large contact
+                    // patch that survives the same inset used for thin loops.
+                    if (std::any_of(supported_by_lower.begin(), supported_by_lower.end(), [&](const ExPolygon &patch) {
+                            return patch.area() > area_thresh_well_supported &&
+                                   !offset_ex(patch, -radius_thresh_small_overhang).empty();
+                        })) {
                         is_sharp_tail = false;
                         break;
                     }

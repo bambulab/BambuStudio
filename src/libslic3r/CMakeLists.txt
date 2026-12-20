@@ -371,7 +371,6 @@ set(lisbslic3r_sources
     Support/TreeSupport3D.cpp
     Support/TreeModelVolumes.hpp
     Support/TreeModelVolumes.cpp
-    Support/SharpTail.hpp
     Support/TreeSupportCommon.hpp
     Support/SupportParameters.hpp
     MinimumSpanningTree.hpp
