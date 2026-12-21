@@ -4544,43 +4544,19 @@ void TabPrintPart::notify_changed(ObjectBase * object)
     wxGetApp().obj_list()->object_config_options_changed({vol->get_object(), vol});
 }
 
-static std::string layer_height = "layer_height";
 TabPrintLayer::TabPrintLayer(ParamsPanel* parent) :
-    TabPrintModel(parent, substruct(concat({ layer_height }, PrintRegionConfig().keys()), { "cross_part_color_penetration" }))
+    TabPrintModel(parent, substruct(concat({ "layer_height" }, PrintRegionConfig().keys()), { "cross_part_color_penetration" }))
 {
     m_parent_tab = wxGetApp().get_model_tab();
 }
 
-void TabPrintLayer::notify_changed(ObjectBase * object)
+void TabPrintLayer::notify_changed(ObjectBase *)
 {
-    for (auto config : m_object_configs) {
-        if (!config.second->has(layer_height)) {
-            auto option = m_parent_tab->get_config()->option(layer_height);
-            config.second->set_key_value(layer_height, option->clone());
-        }
-        auto objects_list = wxGetApp().obj_list();
-        wxDataViewItemArray items;
-        objects_list->GetSelections(items);
-        for (auto item : items)
-            objects_list->add_settings_item(item, &config.second->get());
-    }
-}
-
-void TabPrintLayer::update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options)
-{
-    TabPrintModel::update_custom_dirty(dirty_options, nonsys_options);
-    auto option = m_parent_tab->get_config()->option(layer_height);
-    for (auto config : m_object_configs) {
-        if (!config.second->has(layer_height)) {
-            config.second->set_key_value(layer_height, option->clone());
-            dirty_options.erase(std::remove(dirty_options.begin(), dirty_options.end(), layer_height), dirty_options.end());
-            nonsys_options.erase(std::remove(nonsys_options.begin(), nonsys_options.end(), layer_height), nonsys_options.end());
-        }
-        else if (config.second->opt_float(layer_height) == option->getFloat()) {
-            dirty_options.erase(std::remove(dirty_options.begin(), dirty_options.end(), layer_height), dirty_options.end());
-            nonsys_options.erase(std::remove(nonsys_options.begin(), nonsys_options.end(), layer_height), nonsys_options.end());
-        }
-    }
+    auto objects_list = wxGetApp().obj_list();
+    wxDataViewItemArray items;
+    objects_list->GetSelections(items);
+    for (const auto &item : items)
+        objects_list->add_settings_item(item, &objects_list->get_item_config(item).get());
 }
 
 bool Tab::validate_custom_gcode(const wxString& title, const std::string& gcode)

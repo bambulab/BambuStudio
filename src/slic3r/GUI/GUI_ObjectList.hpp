@@ -334,7 +334,7 @@ public:
     int                 add_text_part(const TriangleMesh &mesh, const wxString &name, const TextInfo &text_info,const Transform3d& text_in_object_tran, bool is_temp);
     bool                del_object(const int obj_idx, bool refresh_immediately = true);
     void                del_subobject_item(wxDataViewItem& item);
-    void                del_settings_from_config(const wxDataViewItem& parent_item);
+    void                del_settings_from_config();
     void                del_instances_from_object(const int obj_idx);
     void                del_layer_from_object(const int obj_idx, const t_layer_height_range& layer_range);
     void                del_layers_from_object(const int obj_idx);
@@ -366,7 +366,7 @@ public:
     wxDataViewItem      add_layer_root_item(const wxDataViewItem obj_item);
     wxDataViewItem      add_settings_item(wxDataViewItem parent_item, const DynamicPrintConfig* config);
 
-    DynamicPrintConfig  get_default_layer_config(const int obj_idx);
+    static DynamicPrintConfig get_default_layer_config();
     bool                get_volume_by_item(const wxDataViewItem& item, ModelVolume*& volume);
     bool                is_splittable(bool to_objects);
     bool                selected_instances_of_same_object();

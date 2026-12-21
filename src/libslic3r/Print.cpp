@@ -1602,10 +1602,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 }
             }
 
-            // A height-range modifier always carries its default layer_height, even when the user only
-            // changes its filament. In multi-diameter mode that authored height may span several base-grid
-            // layers, so requiring identical Z series rejects a valid modifier. The wipe tower can merge
-            // those layers as long as every configured height is an integer multiple of the base grid.
+            // In multi-diameter mode an explicit height may span several base-grid layers. The wipe
+            // tower can merge them if every configured height is an integer multiple of the base grid.
             const bool allow_commensurate_custom_layering =
                 multi_nozzle_diameter_mode_enabled(m_full_print_config) &&
                 has_custom_layering;

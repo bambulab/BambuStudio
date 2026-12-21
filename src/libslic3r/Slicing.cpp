@@ -258,7 +258,8 @@ bool custom_layer_heights_within_limits(
         return true;
     }
     return std::all_of(layer_config_ranges.begin(), layer_config_ranges.end(), [&within_limits](const auto &range) {
-        return within_limits(range.second.option("layer_height")->getFloat());
+        const auto *height = range.second.option("layer_height");
+        return !height || within_limits(height->getFloat());
     });
 }
 
@@ -279,8 +280,9 @@ std::vector<coordf_t> layer_height_profile_from_ranges(
     for (t_layer_config_ranges::const_iterator it_range = layer_config_ranges.begin(); it_range != layer_config_ranges.end(); ++it_range) {
         coordf_t lo = it_range->first.first;
         coordf_t hi = std::min(it_range->first.second, slicing_params.object_print_z_height());
-        coordf_t height = slicing_params.to_base_layer_height(
-            it_range->second.option("layer_height")->getFloat());
+        // The inherited height is already on the slicing grid.
+        const auto *override_height = it_range->second.option("layer_height");
+        const coordf_t height = override_height ? slicing_params.to_base_layer_height(override_height->getFloat()) : slicing_params.layer_height;
         if (!ranges_non_overlapping.empty())
             // Trim current low with the last high.
             lo = std::max(lo, ranges_non_overlapping.back().first.second);
