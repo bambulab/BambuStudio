@@ -507,6 +507,8 @@ private:
 		// For sequential print, the instance of the object to be printing has to be defined.
 		const size_t                     				 single_object_instance_idx);
 
+    // Split the extrusions of one island into its disconnected patches, ordered by a short travel from the last position.
+    std::vector<std::vector<ObjectByExtruder::Island::Region>> split_island_into_patches(const Layer &layer, size_t island_idx, const std::vector<ObjectByExtruder::Island::Region> &by_region) const;
     std::string     extrude_perimeters(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region);
     std::string     extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing);
     std::string     extrude_support(const ExtrusionEntityCollection &support_fills);
