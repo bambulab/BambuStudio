@@ -41,4 +41,4 @@ if (MSVC)
     target_link_options(${_TEST_NAME}_tests PRIVATE /FORCE:UNRESOLVED)
 endif()
 
-add_test(${_TEST_NAME}_tests ${_TEST_NAME}_tests ${CATCH_EXTRA_ARGS})
+add_test(NAME ${_TEST_NAME}_tests COMMAND ${_TEST_NAME}_tests ${CATCH_EXTRA_ARGS})

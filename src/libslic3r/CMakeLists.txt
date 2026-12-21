@@ -649,6 +649,15 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
     set_source_files_properties(PrintConfig.cpp PresetBundle.cpp PROPERTIES COMPILE_OPTIONS -fno-vectorize)
 endif()
 
+# GCC has no -fsanitize-ignorelist, so the two dep-header checks that
+# scripts/sanitize/ubsan_ignorelist.txt turns off for Clang (OpenVDB's Coord::hash overflow, oneTBB's
+# marker-pointer downcast) are turned off here for every file that includes OpenVDB. That has to be
+# all of them: the headers' inline functions are emitted in each, and the linker keeps any one copy.
+if (SLIC3R_UBSAN AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(OpenVDBUtils.cpp SLA/Hollowing.cpp Support/TreeSupport3D.cpp
+        PROPERTIES COMPILE_OPTIONS -fno-sanitize=signed-integer-overflow,alignment)
+endif()
+
 target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} libigl mcut)
 if(SLIC3R_HAS_OPENMESHCRAFT_BOOLEAN)
     # GMP/MPFR usually come with CGAL/DEP, but may not be visible to find_library

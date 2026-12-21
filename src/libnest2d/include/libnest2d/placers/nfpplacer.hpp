@@ -130,7 +130,9 @@ struct NfpPConfig {
     //BBS: sort function for selector
     std::function<bool(_Item<RawShape>& i1, _Item<RawShape>& i2)> sortfunc;
 
-    std::function<void(const std::string &)> progressFunc = {};
+    // A no-op by default: the placer calls it unconditionally once a plate has items, and an
+    // empty std::function throws bad_function_call there.
+    std::function<void(const std::string &)> progressFunc = [](const std::string &) {};
 
     //BBS: excluded region for V4 bed
     std::vector<_Item<RawShape> > m_excluded_regions;
