@@ -201,6 +201,12 @@ void AppConfig::set_defaults()
         set_bool("enable_text_styles", false);
     if (get("use_last_fold_state_gcodeview_option_panel").empty())
         set_bool("use_last_fold_state_gcodeview_option_panel", true);
+    if (get("gcode_moire_filter").empty())
+        set_bool("gcode_moire_filter", true);
+    if (get("gcode_wall_texture").empty())
+        set_bool("gcode_wall_texture", true);
+    if (get("gcode_moire_strong").empty())
+        set_bool("gcode_moire_strong", false);
     if (get("enable_lod").empty())
         set_bool("enable_lod", true);
     if (get("enable_assemble_view_preview").empty())
