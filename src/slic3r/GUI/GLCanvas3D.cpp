@@ -4197,39 +4197,9 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                     if (avoided_size(0) > EPSILON && avoided_size(1) > EPSILON) {
                         // Prefer seating the tower next to the parts (optimal position) when enabled;
                         // otherwise fall back to the machine default, avoided via the shared helper.
-                        Vec2d optimal_pos;
-                        if (wipe_tower_optimal_pos_enabled()) {
-                            if (part_plate->compute_optimal_wipe_tower_pos(full_cfg_for_avoid, avoided_size, optimal_pos)) {
-                                avoided_pos(0) = optimal_pos.x();
-                                avoided_pos(1) = optimal_pos.y();
-                            }
-                            // Hug failed: keep estimate_wipe_tower_polygon's avoided_pos; do not use machine default.
-                        } else {
-                            const Vec3d plate_org = part_plate->get_origin();
-                            const Vec2d def_local = ppl.get_machine_default_wipe_tower_pos();
-                            float px = (float) (def_local.x() + plate_org.x());
-                            float py = (float) (def_local.y() + plate_org.y());
-
-                            std::vector<ForbiddenRect2d> forbidden;
-                            for (const BoundingBoxf3 &b : part_plate->get_exclude_areas())
-                                forbidden.push_back({b.min.x(), b.min.y(), b.max.x(), b.max.y()});
-                            if (dynamic_cast<const ConfigOptionBool*>(dconfig.option("enable_wrapping_detection"))->value) {
-                                const Pointfs wrap_pts = ppl.get_wrapping_exclude_area();
-                                if (!wrap_pts.empty()) {
-                                    BoundingBoxf wrap_bb(wrap_pts);
-                                    forbidden.push_back({wrap_bb.min.x() + plate_org.x(), wrap_bb.min.y() + plate_org.y(),
-                                                          wrap_bb.max.x() + plate_org.x(), wrap_bb.max.y() + plate_org.y()});
-                                }
-                            }
-                            const double fallback_brim = wipe_tower_brim_width(full_cfg_for_avoid, avoided_size(2));
-                            wipe_tower_pullback_then_avoid(px, py, Vec2d(avoided_size(0), avoided_size(1)),
-                                                            part_plate->get_build_volume(true), fallback_brim,
-                                                            wipe_tower_line_width(full_cfg_for_avoid), forbidden);
-                            avoided_pos(0) = px - plate_org.x();
-                            avoided_pos(1) = py - plate_org.y();
-                        }
-                        x = (float) avoided_pos(0);
-                        y = (float) avoided_pos(1);
+                        const Vec2d position = part_plate->initial_wipe_tower_position(full_cfg_for_avoid, avoided_size, to_2d(avoided_pos));
+                        x = float(position.x());
+                        y = float(position.y());
                         ConfigOptionFloat wt_x_opt(x), wt_y_opt(y);
                         dynamic_cast<ConfigOptionFloats*>(proj_cfg.option("wipe_tower_x"))->set_at(&wt_x_opt, plate_id, 0);
                         dynamic_cast<ConfigOptionFloats*>(proj_cfg.option("wipe_tower_y"))->set_at(&wt_y_opt, plate_id, 0);

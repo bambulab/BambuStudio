@@ -173,6 +173,9 @@ extern std::vector<coordf_t> layer_height_profile_from_ranges(
     const SlicingParameters     &slicing_params,
     const t_layer_config_ranges &layer_config_ranges);
 
+// An empty profile uses the object layer ranges. Repeated Z coordinates encode height steps.
+extern bool valid_layer_height_profile(const std::vector<coordf_t>& profile);
+
 // Whether every authored height the object is sliced with, converted with slicing_params, lies within
 // slicing_params' min / max layer height: those of the variable layer height profile, or of the height ranges
 // when there is no profile. A profile failing this is reset when the object is sliced.

@@ -30,10 +30,12 @@ TEST_CASE("Remote web commands are limited by source", "[WebView][Security]")
 
     REQUIRE(WebViewSecurity::IsAllowedCommand(WebRequestSource::MakerWorld, "homepage_leftmenu_switch"));
     REQUIRE(WebViewSecurity::IsAllowedCommand(WebRequestSource::MakerWorld, "get_web_shortcut"));
+    REQUIRE_FALSE(WebViewSecurity::IsAllowedCommand(WebRequestSource::MakerWorld, "modelmall_model_open"));
     REQUIRE_FALSE(WebViewSecurity::IsAllowedCommand(WebRequestSource::MakerWorld, "homepage_leftmenu_change_width"));
     REQUIRE_FALSE(WebViewSecurity::IsAllowedCommand(WebRequestSource::MakerWorld, ""));
 
     REQUIRE(WebViewSecurity::IsAllowedCommand(WebRequestSource::PrintHistory, "common_openurl"));
+    REQUIRE(WebViewSecurity::IsAllowedCommand(WebRequestSource::PrintHistory, "modelmall_model_open"));
     REQUIRE_FALSE(WebViewSecurity::IsAllowedCommand(WebRequestSource::PrintHistory, "homepage_logout"));
     REQUIRE_FALSE(WebViewSecurity::IsAllowedCommand(WebRequestSource::PrintHistory, "open_project"));
     REQUIRE_FALSE(WebViewSecurity::IsAllowedCommand(WebRequestSource::PrintHistory, "homepage_leftmenu_clicked"));

@@ -57,6 +57,7 @@ struct SnapshotData
 	// Bitmap of Flags (see the Flags enum).
 	unsigned int        flags { 0 };
     int                 layer_range_idx { -1 };
+    std::vector<size_t> filament_slot_ids;
 
 	// Bitmask of various binary flags to be stored with the snapshot.
 	enum Flags {

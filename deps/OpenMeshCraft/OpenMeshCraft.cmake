@@ -290,9 +290,11 @@ bambustudio_add_cmake_project(OpenMeshCraft
     <SOURCE_DIR>/OpenMeshCraftConfig.cmake.in
   # 0001: coplanar input crashes/hangs; 0002: coincident face winding, no input
   # limit, labeled arrangement export (used by wrapper/OpenMeshCraftBoolean.cpp).
+  # 0003: Windows SDK headers must be included outside the OMC namespace.
   COMMAND git apply ${OMC_DIRECTORY_FLAG} --verbose --ignore-space-change --whitespace=fix
     ${_OMC_DIR}/0001-OpenMeshCraft-coplanar-crash-fix.patch
     ${_OMC_DIR}/0002-OpenMeshCraft-coincident-winding-labels-export.patch
+    ${_OMC_DIR}/0003-OpenMeshCraft-global-windows-headers.patch
   CMAKE_ARGS
     -DOMC_BUILD_TEST=OFF
     -DOMC_MASTER_PROJECT=OFF
