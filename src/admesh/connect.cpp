@@ -26,6 +26,7 @@
 #include <math.h>
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include <boost/predef/other/endian.h>
@@ -88,9 +89,11 @@ struct HashEdge {
 	{
 		// Index of a grid cell spaced by tolerance.
 		typedef Eigen::Matrix<int32_t,  3, 1, Eigen::DontAlign> Vec3i;
-		Vec3i vertex1 = ((a - stl->stats.min) / tolerance).cast<int32_t>();
-		Vec3i vertex2 = ((b - stl->stats.min) / tolerance).cast<int32_t>();
+		Vec3i vertex1, vertex2;
 		static_assert(sizeof(Vec3i) == 12, "size of Vec3i incorrect");
+		if (! grid_cell(a, stl->stats.min, tolerance, vertex1) || ! grid_cell(b, stl->stats.min, tolerance, vertex2))
+			// A vertex with no cell is left as it is, like an edge that is already short.
+			return false;
 
 		if (vertex1 == vertex2)
 			// Both vertices hash to the same value
@@ -114,6 +117,21 @@ struct HashEdge {
 	}
 
 private:
+	// A vertex's grid cell, or false when it has none: a broken file can hold coordinates so far
+	// from the others (1e30) that the cell index does not fit an int32, or a NaN. Casting those is
+	// undefined, and in practice lands distant vertices in the same cell.
+	static bool grid_cell(const stl_vertex &v, const stl_vertex &min, float tolerance, Eigen::Matrix<int32_t, 3, 1, Eigen::DontAlign> &cell)
+	{
+		const stl_vertex c = (v - min) / tolerance;
+		for (int i = 0; i < 3; ++ i) {
+			// float(INT32_MAX) rounds up to 2^31, hence the strict bound. NaN fails both tests.
+			if (! (c(i) >= float(std::numeric_limits<int32_t>::min()) && c(i) < float(std::numeric_limits<int32_t>::max())))
+				return false;
+			cell(i) = int32_t(c(i));
+		}
+		return true;
+	}
+
 	inline bool vertex_lower(const stl_vertex &a, const stl_vertex &b) {
 	  	return (a(0) != b(0)) ? (a(0) < b(0)) :
 	           ((a(1) != b(1)) ? (a(1) < b(1)) : (a(2) < b(2)));
