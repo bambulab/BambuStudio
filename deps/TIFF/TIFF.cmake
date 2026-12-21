@@ -6,6 +6,7 @@ bambustudio_add_cmake_project(TIFF
     DEPENDS ${ZLIB_PKG} ${PNG_PKG} ${JPEG_PKG}
     CMAKE_ARGS
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        -DCMAKE_DISABLE_FIND_PACKAGE_GLUT:BOOL=ON
         -Dlzma:BOOL=OFF
         -Dwebp:BOOL=OFF
         -Djbig:BOOL=OFF
