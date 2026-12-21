@@ -647,23 +647,31 @@ inline void tree_supports_show_error(std::string_view message, bool critical)
 
 inline double layer_z(const SlicingParameters &slicing_params, const TreeSupportSettings &config, const size_t layer_idx)
 {
-    return layer_idx >= config.raft_layers.size() ?
-        slicing_params.object_print_z_min + slicing_params.first_object_layer_height + (layer_idx - config.raft_layers.size()) * slicing_params.layer_height :
-        config.raft_layers[layer_idx];
+    if (layer_idx < config.raft_layers.size())
+        return config.raft_layers[layer_idx];
+    const size_t steps = layer_idx - config.raft_layers.size() + 1;
+    const size_t first = std::min(steps, slicing_params.first_layer_steps());
+    return slicing_params.object_print_z_min + first * slicing_params.first_object_layer_height + (steps - first) * slicing_params.layer_height;
+}
+inline double object_layer_index(const SlicingParameters &params, double z, double epsilon)
+{
+    const size_t first = params.first_layer_steps();
+    const double dz = z - params.object_print_z_min - params.first_layer_top() + (first > 1 ? epsilon : 0.);
+    return (first - 1) + dz / (dz < 0 ? params.first_object_layer_height : params.layer_height);
 }
 // Lowest collision layer
 inline LayerIndex layer_idx_ceil(const SlicingParameters &slicing_params, const TreeSupportSettings &config, const double z)
 {
     return
         LayerIndex(config.raft_layers.size()) +
-        std::max<LayerIndex>(0, ceil((z - slicing_params.object_print_z_min - slicing_params.first_object_layer_height) / slicing_params.layer_height));
+        std::max<LayerIndex>(0, ceil(object_layer_index(slicing_params, z, -EPSILON)));
 }
 // Highest collision layer
 inline LayerIndex layer_idx_floor(const SlicingParameters &slicing_params, const TreeSupportSettings &config, const double z)
 {
     return
         LayerIndex(config.raft_layers.size()) +
-        std::max<LayerIndex>(0, floor((z - slicing_params.object_print_z_min - slicing_params.first_object_layer_height) / slicing_params.layer_height));
+        std::max<LayerIndex>(0, floor(object_layer_index(slicing_params, z, EPSILON)));
 }
 
 // Mid-plane Z used when slicing organic tubes: 0.5 * (bottom_z + print_z).

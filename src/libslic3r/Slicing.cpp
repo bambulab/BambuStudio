@@ -273,7 +273,7 @@ std::vector<coordf_t> layer_height_profile_from_ranges(
     ranges_non_overlapping.reserve(layer_config_ranges.size() * 4);
     if (slicing_params.first_object_layer_height_fixed())
         ranges_non_overlapping.push_back(std::pair<t_layer_height_range, coordf_t>(
-            t_layer_height_range(0., slicing_params.first_object_layer_height),
+            t_layer_height_range(0., slicing_params.first_layer_top()),
             slicing_params.first_object_layer_height));
     // The height ranges are sorted lexicographically by low / high layer boundaries.
     for (t_layer_config_ranges::const_iterator it_range = layer_config_ranges.begin(); it_range != layer_config_ranges.end(); ++it_range) {
@@ -737,9 +737,8 @@ bool adjust_layer_series_to_align_object_height(const SlicingParameters &slicing
     if (is_approx(layer_series.back(), object_height))
         return true;
 
-    // need at least 5 + 1(first_layer) layers to adjust the height
     size_t layer_size = layer_series.size();
-    if (layer_size < 12)
+    if (layer_size / 2 < slicing_params.first_layer_steps() + 5)
         return false;
 
     std::vector<coordf_t> last_5_layers_heght;
@@ -838,9 +837,13 @@ std::vector<coordf_t> generate_object_layers(
     std::vector<coordf_t> out;
 
     if (slicing_params.first_object_layer_height_fixed()) {
-        out.push_back(0);
-        print_z = slicing_params.first_object_layer_height;
-        out.push_back(print_z);
+        const coordf_t step = slicing_params.first_object_layer_height;
+        for (size_t i = 0; i < slicing_params.first_layer_steps(); ++i) {
+            if (i > 0 && print_z + 0.5 * step >= slicing_params.object_print_z_height())
+                return out;
+            out.insert(out.end(), { print_z, print_z + step });
+            print_z += step;
+        }
     }
 
     size_t idx_layer_height_profile = 0;
@@ -906,7 +909,7 @@ bool check_object_layers_fixed(
         return false;
 
     double z_max = layer_height_profile[layer_height_profile.size() - 2];
-    double z_2nd = slicing_params.first_object_layer_height + 0.5 * slicing_params.layer_height;
+    double z_2nd = slicing_params.first_layer_top() + 0.5 * slicing_params.layer_height;
     if (z_2nd > z_max)
         return true;
     if (z_2nd < *(layer_height_profile.end() - 4) + EPSILON ||
