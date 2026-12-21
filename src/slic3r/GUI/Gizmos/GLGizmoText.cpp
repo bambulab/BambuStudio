@@ -3260,7 +3260,7 @@ void GLGizmoText::draw_font_list()
         }
     }
     // name of actual selected font
-    const char *selected = (!actual_face_name.empty()) ? (const char *) actual_face_name.c_str() : " --- ";
+    const std::string selected = actual_face_name.empty() ? " --- " : actual_face_name.utf8_string();
 
     // Do not remove font face during enumeration
     // When deletation of font appear this variable is set
