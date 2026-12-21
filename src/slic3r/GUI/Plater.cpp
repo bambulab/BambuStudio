@@ -11711,6 +11711,8 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     } else {
         camera.set_type(Camera::EType::Ortho);
     }
+    if (const auto focal_length = get_config("viewport_focal_length_mm"); !focal_length.empty())
+        camera.set_focal_length_mm(string_to_double_decimal_point(focal_length));
 
     // Load the 3DConnexion device database.
     mouse3d_controller.load_config(*wxGetApp().app_config);
