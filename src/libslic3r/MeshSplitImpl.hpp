@@ -303,9 +303,12 @@ std::vector<Vec3i> create_face_neighbors_index(ExPolicy &&ex, const indexed_tria
     std::vector<Vec3i> neighbors(indices.size(),
                                  Vec3i(no_value, no_value, no_value));
 
-    //for (int face_idx = 0; face_idx < indices.size(); face_idx++) {
-    execution::for_each(ex, size_t(0), indices.size(),
-        [&neighbors, &indices, &vertex_triangles] (size_t face_idx)
+    // Sequential whatever the policy: a face fills in the row of the higher face it pairs with
+    // (neighbors[other_face] below), while the task for that face reads and writes the same row.
+    // In parallel that is a data race, and where three or more faces share an edge the pairing
+    // depends on thread timing. In order, each edge pairs with the lowest-numbered free partner.
+    (void) ex;
+    for (size_t face_idx = 0; face_idx < indices.size(); ++face_idx)
         {
             Vec3i& neighbor = neighbors[face_idx];
             const stl_triangle_vertex_indices & triangle_indices = indices[face_idx];
@@ -336,7 +339,7 @@ std::vector<Vec3i> create_face_neighbors_index(ExPolicy &&ex, const indexed_tria
                     break;
                 }
             }
-        }, execution::max_concurrency(ex));
+        }
 
     return neighbors;
 }
