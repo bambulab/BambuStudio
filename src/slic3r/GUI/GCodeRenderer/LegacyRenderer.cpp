@@ -1995,7 +1995,7 @@ namespace Slic3r {
                     case EMoveType::Seam: { color = option_color(path.type); break; }
                     case EMoveType::Extrude: {
                         if (!top_layer_only ||
-                            p_sequential_view->current.last == global_endpoints.last ||
+                            (!m_highlight_top_layer && p_sequential_view->current.last == global_endpoints.last) ||
                             is_in_layers_range(path, m_layers_z_range[1], m_layers_z_range[1]))
                             color = extrusion_color(path);
                         else
@@ -2003,7 +2003,7 @@ namespace Slic3r {
                         break;
                     }
                     case EMoveType::Travel: {
-                        if (!top_layer_only || p_sequential_view->current.last == global_endpoints.last || is_travel_in_layers_range(path_id, m_layers_z_range[1], m_layers_z_range[1]))
+                        if (!top_layer_only || (!m_highlight_top_layer && p_sequential_view->current.last == global_endpoints.last) || is_travel_in_layers_range(path_id, m_layers_z_range[1], m_layers_z_range[1]))
                             color = (m_view_type == EViewType::Feedrate || m_view_type == EViewType::Tool) ? extrusion_color(path) : travel_color(path);
                         else
                             color = Neutral_Color;
@@ -2085,7 +2085,7 @@ namespace Slic3r {
                     if (!buffer.visible || buffer.model.instances.s_ids.empty())
                         continue;
                     buffer.model.instances.render_ranges.ranges.push_back({ 0, 0, 0, buffer.model.color });
-                    bool has_second_range = top_layer_only && p_sequential_view->current.last != p_sequential_view->global.last;
+                    bool has_second_range = top_layer_only && (m_highlight_top_layer || p_sequential_view->current.last != p_sequential_view->global.last);
                     if (has_second_range)
                         buffer.model.instances.render_ranges.ranges.push_back({ 0, 0, 0, Neutral_Color });
                     if (p_sequential_view->current.first <= buffer.model.instances.s_ids.back() && buffer.model.instances.s_ids.front() <= p_sequential_view->current.last) {

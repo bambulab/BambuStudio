@@ -517,6 +517,15 @@ namespace Slic3r
                 }
             }
 
+            void BaseRenderer::set_highlight_top_layer(bool highlight)
+            {
+                if (m_highlight_top_layer == highlight)
+                    return;
+                m_highlight_top_layer = highlight;
+                // the legacy renderer bakes the colors into its render paths
+                refresh_render_paths();
+            }
+
             const std::shared_ptr<SequentialView>& BaseRenderer::get_sequential_view() const
             {
                 if (!m_p_sequential_view) {
