@@ -53,6 +53,8 @@ struct SlicingParameters
 
     // Is the 1st object layer height fixed, or could it be varied?
     bool        first_object_layer_height_fixed()  const { return ! has_raft() || first_object_layer_bridging; }
+    size_t      first_layer_steps() const { return single_diameter_layering || has_raft() ? 1 : layer_grid_subdivision; }
+    coordf_t    first_layer_top() const { return first_layer_steps() * first_object_layer_height; }
 
     // Height of the object to be printed. This value does not contain the raft height.
     coordf_t    object_print_z_height() const { return object_print_z_max - object_print_z_min; }
