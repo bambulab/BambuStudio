@@ -157,6 +157,8 @@ namespace Slic3r
         using MemoryedGroupHeap = FilamentGroupUtils::MemoryedGroupHeap;
     public:
         explicit FilamentGroup(const FilamentGroupContext& ctx_) :ctx(ctx_) {}
+        // Wall-clock limit of the k-medoids search, used when there are too many groupings to enumerate.
+        static constexpr int KMEDOIDS_TIMEOUT_MS = 3000;
     public:
         std::vector<int> calc_filament_group(int * cost = nullptr);
         std::vector<std::vector<int>> get_memoryed_groups()const { return m_memoryed_groups; }
