@@ -235,6 +235,20 @@ public:
                                                    ForwardCompatibilitySubstitutionRule    rule,
                                                    int &                                   overwrite,
                                                    std::vector<std::string> &              result);
+    // The user's own default price (money/kg) of a filament, applied over the price in the system profiles.
+    // Every system filament preset with this alias takes the price, as do user presets based on one of them that
+    // still carry the inherited price. An empty price restores the system profile's own. Returns true if a preset
+    // changed. The selected preset's edited copy follows unless it holds a price of its own.
+    bool set_filament_default_price(const std::string &alias, std::optional<double> price);
+    // Applies AppConfig::SECTION_FILAMENT_PRICES (alias -> price). Invalid entries are logged and skipped.
+    void apply_filament_default_prices(const std::map<std::string, std::string> &prices);
+    // The price in the system profile of a system filament preset, while a default of the user's replaces it.
+    std::optional<double> stock_filament_price(const std::string &system_preset_name) const;
+    // Parses a stored price: a finite, non-negative number written with a decimal point.
+    static std::optional<double> parse_filament_price(const std::string &text);
+    // Writes a price for AppConfig::SECTION_FILAMENT_PRICES, without trailing zeros.
+    static std::string format_filament_price(double price);
+
     void save_user_presets(AppConfig& config, std::vector<std::string>& need_to_delete_list);
     void remove_users_preset(AppConfig &config, std::map<std::string, std::map<std::string, std::string>> * my_presets = nullptr);
     void update_user_presets_directory(const std::string preset_folder);
@@ -590,6 +604,8 @@ private:
     std::pair<PresetsConfigSubstitutions, std::string> load_system_presets_from_json(ForwardCompatibilitySubstitutionRule compatibility_rule);
     // Merge one vendor's presets with the other vendor's presets, report duplicates.
     std::vector<std::string>    merge_presets(PresetBundle &&other);
+    // filament_cost of system filament presets whose price a default of the user's replaces, by preset name.
+    std::map<std::string, double> m_stock_filament_costs;
     // Update the multicolor information for filaments.
     void update_filament_multi_color();
     // Update renamed_from and alias maps of system profiles.

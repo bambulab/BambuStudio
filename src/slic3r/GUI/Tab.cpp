@@ -4904,7 +4904,11 @@ void TabFilament::build_filament_page(const PageShp& page)
         optgroup->append_single_option_line("filament_density");
         optgroup->append_single_option_line("filament_shrink");
         optgroup->append_single_option_line("filament_velocity_adaptation_factor");
-        optgroup->append_single_option_line("filament_cost");
+        {
+            Line line = optgroup->create_single_option_line("filament_cost");
+            line.append_widget([this](wxWindow* parent) { return create_default_price_link(parent); });
+            optgroup->append_line(line);
+        }
         optgroup->append_single_option_line("temperature_vitrification");
         optgroup->append_single_option_line("fins_extrude_safe_temp");
         optgroup->append_single_option_line("filament_printable");
@@ -5263,6 +5267,97 @@ void TabFilament::build()
 #endif
 }
 
+// Prices of the edited filament: the one in the Price field and the one saved with the selected preset.
+static std::pair<double, double> edited_and_saved_filament_price(const PresetCollection &presets)
+{
+    auto first = [](const Preset &preset) {
+        const auto *opt = preset.config.option<ConfigOptionFloats>("filament_cost");
+        return opt == nullptr || opt->values.empty() ? 0. : opt->values.front();
+    };
+    return {first(presets.get_edited_preset()), first(presets.get_selected_preset())};
+}
+
+wxSizer* TabFilament::create_default_price_link(wxWindow* parent)
+{
+    m_default_price_link = new wxStaticText(parent, wxID_ANY, wxEmptyString);
+    m_default_price_link->SetFont(wxGetApp().normal_font());
+    m_default_price_link->SetForegroundColour(wxColour("#00AE42"));
+    m_default_price_link->SetCursor(wxCursor(wxCURSOR_HAND));
+    // Not wxEVT_LEFT_UP: macOS sends it twice for a static text, and the second would undo the first.
+    m_default_price_link->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) { on_default_price_link_clicked(); });
+    // The page can be cleared without clear_pages(), e.g. when it is rebuilt in the background.
+    m_default_price_link->Bind(wxEVT_DESTROY, [this](wxWindowDestroyEvent& evt) {
+        if (evt.GetEventObject() == m_default_price_link)
+            m_default_price_link = nullptr;
+        evt.Skip();
+    });
+
+    auto sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->Add(m_default_price_link, 0, wxALIGN_CENTER_VERTICAL);
+    update_default_price_link();
+    return sizer;
+}
+
+// The user's own default price replaces the price in the system profiles for every variant of the filament,
+// and is kept in the app settings, which profile updates leave alone. Offered on system presets only: a user
+// preset keeps its own price by saving it.
+void TabFilament::update_default_price_link()
+{
+    if (m_default_price_link == nullptr)
+        return;
+    const Preset &selected = m_presets->get_selected_preset();
+    wxString      text;
+    if (selected.is_system && !selected.alias.empty()) {
+        const auto [edited, saved] = edited_and_saved_filament_price(*m_presets);
+        if (edited != saved)
+            text = _L("Use as my default");
+        else if (const std::optional<double> stock = m_preset_bundle->stock_filament_price(selected.name))
+            text = wxString::Format(_L("Restore stock price (%s)"), from_u8(PresetBundle::format_filament_price(*stock)));
+    }
+    // Keeps the link clear of the reset arrow, which is drawn right before it.
+    if (!text.empty())
+        text.Prepend("  ");
+    if (m_default_price_link->GetLabel() != text)
+        m_default_price_link->SetLabel(text);
+    m_default_price_link->SetToolTip(text.empty() ? wxString() :
+        _L("Your own default price applies to every printer and nozzle variant of this filament and is kept across updates."));
+    m_default_price_link->Show(!text.empty());
+}
+
+void TabFilament::on_default_price_link_clicked()
+{
+    const Preset &selected = m_presets->get_selected_preset();
+    if (!selected.is_system || selected.alias.empty())
+        return;
+    const std::string alias = selected.alias;
+
+    const auto [edited, saved] = edited_and_saved_filament_price(*m_presets);
+    const std::optional<double> stock = m_preset_bundle->stock_filament_price(selected.name);
+    std::optional<double>       price;
+    if (edited != saved)
+        price = edited;
+    else if (!stock)
+        return;
+    // Typing the stock price back in is the same as restoring it: nothing of the user's to keep.
+    if (price && stock && *price == *stock)
+        price.reset();
+
+    AppConfig &app_config = *wxGetApp().app_config;
+    if (price)
+        app_config.set(AppConfig::SECTION_FILAMENT_PRICES, alias, PresetBundle::format_filament_price(*price));
+    else
+        app_config.erase(AppConfig::SECTION_FILAMENT_PRICES, alias);
+    app_config.set_dirty();
+
+    m_preset_bundle->set_filament_default_price(alias, price);
+    // The Price field now matches the saved preset, so the tab is no longer marked modified.
+    reload_config();
+    update_dirty();
+    update();
+    // Every slot using this filament changed, not only the one shown here.
+    wxGetApp().plater()->on_config_change(m_preset_bundle->full_config());
+}
+
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
 void TabFilament::reload_config()
 {
@@ -5552,6 +5647,7 @@ void TabFilament::update()
     m_update_cnt++;
 
     update_description_lines();
+    update_default_price_link();
     //BBS: GUI refactor
     //Layout();
     m_parent->Layout();
@@ -5570,6 +5666,7 @@ void TabFilament::clear_pages()
 
     m_volumetric_speed_description_line = nullptr;
 	m_cooling_description_line = nullptr;
+	m_default_price_link = nullptr;
 	m_flush_mode_switch = nullptr;
 	m_flush_mode_panel = nullptr;
 

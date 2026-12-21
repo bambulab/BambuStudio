@@ -3322,20 +3322,33 @@ std::vector<std::string> PresetCollection::dirty_options_without_option_list(con
     return changed;
 }
 
+// Sets a float option, or every entry of a per-extruder float vector, to value.
+static void set_all_float_values(ConfigOption &opt, double value)
+{
+    if (auto *scalar = dynamic_cast<ConfigOptionFloat *>(&opt))
+        scalar->value = value;
+    else if (auto *vec = dynamic_cast<ConfigOptionFloats *>(&opt))
+        std::fill(vec->values.begin(), vec->values.end(), value);
+    else
+        assert(false);
+}
+
 void PresetCollection::set_preset_float(size_t idx, const std::string &opt_key, double value, bool copies_follow)
 {
-    Preset            &preset   = m_presets[idx];
-    ConfigOptionFloat *opt      = preset.config.option<ConfigOptionFloat>(opt_key);
-    const double       previous = opt->value;
-    opt->value = value;
+    Preset       &preset = m_presets[idx];
+    ConfigOption *opt    = preset.config.option(opt_key);
+    if (opt == nullptr)
+        return;
+    const std::unique_ptr<ConfigOption> previous(opt->clone());
+    set_all_float_values(*opt, value);
     if (!copies_follow)
         return;
     for (Preset *copy : { &m_edited_preset, &m_saved_preset }) {
         if (copy->name != preset.name)
             continue;
-        ConfigOptionFloat *copy_opt = copy->config.option<ConfigOptionFloat>(opt_key);
-        if (copy_opt->value == previous)
-            copy_opt->value = value;
+        ConfigOption *copy_opt = copy->config.option(opt_key);
+        if (copy_opt != nullptr && *copy_opt == *previous)
+            set_all_float_values(*copy_opt, value);
     }
 }
 

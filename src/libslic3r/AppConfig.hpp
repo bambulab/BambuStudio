@@ -259,6 +259,9 @@ public:
 
 	static const std::string SECTION_FILAMENTS;
     static const std::string SECTION_MATERIALS;
+    // The user's own default price per filament, keyed by preset alias ("Bambu PLA Basic").
+    // Kept here rather than in the system profiles, which profile updates replace.
+    static const std::string SECTION_FILAMENT_PRICES;
     static const std::string SECTION_EMBOSS_STYLE;
 
 private:
