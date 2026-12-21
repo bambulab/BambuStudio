@@ -3300,7 +3300,7 @@ void ObjectList::del_subobject_item(wxDataViewItem& item)
 
     InfoItemType item_info_type = m_objects_model->GetInfoItemType(item);
     if (type & itSettings)
-        del_settings_from_config(parent);
+        del_settings_from_config();
     else if (type & itInstanceRoot && obj_idx != -1)
         del_instances_from_object(obj_idx);
     else if (type & itLayerRoot && obj_idx != -1)
@@ -3370,29 +3370,19 @@ void ObjectList::del_info_item(const int obj_idx, InfoItemType type)
     cnv->post_event(SimpleEvent(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS));
 }
 
-void ObjectList::del_settings_from_config(const wxDataViewItem& parent_item)
+void ObjectList::del_settings_from_config()
 {
-    const bool is_layer_settings = m_objects_model->GetItemType(parent_item) == itLayer;
-
-    const size_t opt_cnt = m_config->keys().size();
-    if ((opt_cnt == 1 && m_config->has("extruder")) ||
-        (is_layer_settings && opt_cnt == 2 && m_config->has("extruder") && m_config->has("layer_height")))
+    if (m_config->size() == 1 && m_config->has("extruder"))
         return;
 
     take_snapshot("Delete Settings");
 
     int extruder = m_config->has("extruder") ? m_config->extruder() : -1;
 
-    coordf_t layer_height = 0.0;
-    if (is_layer_settings)
-        layer_height = m_config->opt_float("layer_height");
-
     m_config->reset();
 
     if (extruder >= 0)
         m_config->set_key_value("extruder", new ConfigOptionInt(extruder));
-    if (is_layer_settings)
-        m_config->set_key_value("layer_height", new ConfigOptionFloat(layer_height));
 
     changed_object();
 }
@@ -3995,7 +3985,7 @@ void ObjectList::layers_editing()
         if (ranges.empty()) {
             // BBS: remove snapshot name "Add layers"
             take_snapshot("Add layers");
-            ranges[{ 0.0f, 2.0f }].assign_config(get_default_layer_config(obj_idx));
+            ranges[{ 0.0f, 2.0f }].assign_config(get_default_layer_config());
         }
 
         // create layer root item
@@ -4050,19 +4040,11 @@ wxDataViewItem ObjectList::add_layer_root_item(const wxDataViewItem obj_item)
     return layers_item;
 }
 
-DynamicPrintConfig ObjectList::get_default_layer_config(const int obj_idx)
+DynamicPrintConfig ObjectList::get_default_layer_config()
 {
+    // An absent layer_height inherits the object or global setting until the user overrides it.
     DynamicPrintConfig config;
-    coordf_t layer_height = object(obj_idx)->config.has("layer_height") ?
-                            object(obj_idx)->config.opt_float("layer_height") :
-                            wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_float("layer_height");
-    config.set_key_value("layer_height",new ConfigOptionFloat(layer_height));
-    // BBS
-    int extruder = object(obj_idx)->config.has("extruder") ?
-        object(obj_idx)->config.opt_int("extruder") :
-        wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_float("extruder");
-    config.set_key_value("extruder",    new ConfigOptionInt(0));
-
+    config.set_key_value("extruder", new ConfigOptionInt(0));
     return config;
 }
 
@@ -4589,23 +4571,6 @@ wxDataViewItem ObjectList::add_settings_item(wxDataViewItem parent_item, const D
     }
 
     SettingsFactory::Bundle cat_options = SettingsFactory::get_bundle(config, is_object_settings, is_layer_settings);
-    if (is_layer_settings) {
-        auto tab_object = dynamic_cast<TabPrintModel*>(wxGetApp().get_model_tab());
-        auto object_cfg = tab_object->get_config();
-        if (config->opt_float("layer_height") == object_cfg->opt_float("layer_height")) {
-            SettingsFactory::Bundle new_cat_options;
-            for (auto cat_opt : cat_options) {
-                std::vector<string> temp;
-                for (auto value : cat_opt.second) {
-                    if (value != "layer_height")
-                        temp.push_back(value);
-                }
-                if (!temp.empty())
-                    new_cat_options[cat_opt.first] = temp;
-            }
-            cat_options = new_cat_options;
-        }
-    }
 
     if (cat_options.empty()) {
 #if NEW_OBJECT_SETTING
@@ -5402,7 +5367,7 @@ void ObjectList::add_layer_range_after_current(const t_layer_height_range curren
         changed = true;
 
         const t_layer_height_range new_range = { current_range.second, current_range.second + 2. };
-        ranges[new_range].assign_config(get_default_layer_config(obj_idx));
+        ranges[new_range].assign_config(get_default_layer_config());
         add_layer_item(new_range, layers_item);
     }
     else if (const std::pair<coordf_t, coordf_t> &next_range = it_next_range->first; current_range.second <= next_range.first)
@@ -5440,7 +5405,7 @@ void ObjectList::add_layer_range_after_current(const t_layer_height_range curren
                     add_layer_item(new_range, layers_item, layer_idx);
 
                     new_range = { current_range.second, middle_layer_z };
-                    ranges[new_range].assign_config(get_default_layer_config(obj_idx));
+                    ranges[new_range].assign_config(get_default_layer_config());
                     add_layer_item(new_range, layers_item, layer_idx);
                 }
             }
@@ -5452,7 +5417,7 @@ void ObjectList::add_layer_range_after_current(const t_layer_height_range curren
                 changed = true;
 
                 const t_layer_height_range new_range = { current_range.second, next_range.first };
-                ranges[new_range].assign_config(get_default_layer_config(obj_idx));
+                ranges[new_range].assign_config(get_default_layer_config());
                 add_layer_item(new_range, layers_item, layer_idx);
             }
         }
@@ -5524,7 +5489,7 @@ bool ObjectList::edit_layer_range(const t_layer_height_range& range, coordf_t la
         return false;
 
     ModelConfig* config = &object(obj_idx)->layer_config_ranges[range];
-    if (fabs(layer_height - config->opt_float("layer_height")) < EPSILON)
+    if (config->has("layer_height") && fabs(layer_height - config->opt_float("layer_height")) < EPSILON)
         return false;
 
     const int extruder_idx = config->opt_int("extruder");
