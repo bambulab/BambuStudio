@@ -12475,6 +12475,9 @@ msgstr ""
 msgid "Failed to send the print job. Please try again."
 msgstr ""
 
+msgid "Could not send the LAN print command. Check whether the printer started before trying again."
+msgstr ""
+
 msgid "Failed to upload file to ftp. Please try again."
 msgstr ""
 
