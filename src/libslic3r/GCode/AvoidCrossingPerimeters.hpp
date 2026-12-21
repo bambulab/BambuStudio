@@ -88,6 +88,42 @@ private:
     ObjectBoundaryCache m_object_boundary_cache;
 };
 
+// Plans a travel that stays off a set of convex obstacles, such as the parts on the plate plus a clearance.
+// AvoidCrossingPerimeters keeps a travel from crossing walls, but its routes follow each object's outline
+// shrunk inwards, so they still fly over the parts. Some travels must not: right after a filament flush
+// the nozzle can carry a strand that drags across anything it passes over.
+class TravelObstacles
+{
+public:
+    // Each obstacle is convex: `keep_out` is the area the travel stays out of, `outline` the shape inside it
+    // that the travel must never cross. A travel that starts or ends inside a keep-out area, as the tower's
+    // start point does when the tower sits close to a part, only has to stay off that obstacle's outline
+    // on its first or last hop.
+    struct Obstacle
+    {
+        Polygon keep_out;
+        Polygon outline;
+    };
+
+    TravelObstacles() = default;
+    TravelObstacles(std::vector<Obstacle> obstacles, const BoundingBox &bounds);
+
+    // Shortest path from `from` to `to` that bends only at obstacle corners inside `bounds`: just {from, to}
+    // when the straight line is clear, and empty when there is no such path.
+    Polyline route(const Point &from, const Point &to) const;
+
+private:
+    bool blocked(const Point &a, const Point &b, const Point *from, const Point *to) const;
+
+    std::vector<Obstacle>    m_obstacles;
+    std::vector<BoundingBox> m_keep_out_bboxes;
+    // Obstacle corners a route may bend at: inside the bounds and outside every keep-out area.
+    Points                   m_corners;
+    // Memoised visibility between corners: -1 unknown, 0 blocked, 1 clear. The obstacles never change
+    // during a print, so each pair is tested at most once however many travels are planned.
+    mutable std::vector<int8_t> m_corner_visible;
+};
+
 } // namespace Slic3r
 
 #endif // slic3r_AvoidCrossingPerimeters_hpp_
