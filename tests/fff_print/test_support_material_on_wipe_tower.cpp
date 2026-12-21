@@ -2,6 +2,8 @@
 
 #include "libslic3r/Print.hpp"
 
+#include <boost/algorithm/string/predicate.hpp>
+
 #include "test_data.hpp"
 
 using namespace Slic3r;
@@ -65,8 +67,15 @@ void init_support_on_wipe_tower_print(
         configure_model(model);
 
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_num_filaments(config_in.option<ConfigOptionFloats>("filament_diameter")->size());
+    const size_t num_filaments = config_in.option<ConfigOptionFloats>("filament_diameter")->size();
+    config.set_num_filaments(num_filaments);
     config.apply(config_in);
+    // Loaded presets give every filament_* option one value per filament; set_num_filaments() only
+    // resizes a few, and slicing indexes the rest per filament.
+    for (const std::string &key : config.keys())
+        if (boost::starts_with(key, "filament_"))
+            if (auto *opt = dynamic_cast<ConfigOptionVectorBase *>(config.optptr(key)); opt && opt->size() == 1)
+                opt->resize(num_filaments, nullptr);
 
     for (ModelObject *mo : model.objects) {
         mo->ensure_on_bed();
@@ -78,17 +87,27 @@ void init_support_on_wipe_tower_print(
     print.set_no_check_flag(true);
 }
 
+// The per-filament value of a config vector. set_num_filaments() leaves these options at their
+// default length, and get_at() falls back to element 0 past the end, so grow the vector first.
+template<class Option>
+auto &filament_value(DynamicPrintConfig &config, const char *key, unsigned filament_idx)
+{
+    auto &values = config.option<Option>(key, true)->values;
+    if (values.size() <= filament_idx)
+        values.resize(filament_idx + 1, values.front());
+    return values[filament_idx];
+}
+
 void set_filament_is_support(DynamicPrintConfig &config, unsigned filament_idx, bool is_support)
 {
-    auto *opt = config.option<ConfigOptionBools>("filament_is_support", true);
-    opt->get_at(filament_idx) = is_support;
+    filament_value<ConfigOptionBools>(config, "filament_is_support", filament_idx) = is_support;
 }
 
 void set_mixed_filament(DynamicPrintConfig &config, unsigned filament_idx, const std::string &components, const std::string &ratios)
 {
-    config.option<ConfigOptionBools>("filament_is_mixed", true)->get_at(filament_idx) = true;
-    config.option<ConfigOptionStrings>("filament_mixed_components", true)->get_at(filament_idx) = components;
-    config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios", true)->get_at(filament_idx) = ratios;
+    filament_value<ConfigOptionBools>(config, "filament_is_mixed", filament_idx) = true;
+    filament_value<ConfigOptionStrings>(config, "filament_mixed_components", filament_idx) = components;
+    filament_value<ConfigOptionStrings>(config, "filament_mixed_sublayer_ratios", filament_idx) = ratios;
     config.set_key_value("enable_mixed_color_sublayer", new ConfigOptionBool(true));
 }
 
