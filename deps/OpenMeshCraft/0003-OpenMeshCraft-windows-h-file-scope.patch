@@ -1,0 +1,33 @@
+diff --git a/src/OpenMeshCraft/Utils/Logger.cpp b/src/OpenMeshCraft/Utils/Logger.cpp
+index 03a72ba..d15d1d2 100644
+--- a/src/OpenMeshCraft/Utils/Logger.cpp
++++ b/src/OpenMeshCraft/Utils/Logger.cpp
+@@ -2,6 +2,17 @@
+ 
+ #include <iostream>
+ 
++#ifdef _MSC_VER
++  // Include at file scope: inside namespace OMC, native ARM64 builds declare
++  // the <intrin.h> intrinsics as OMC::_Interlocked*, breaking winbase.h.
++  #ifndef NOMINMAX
++    #define NOMINMAX
++  #endif
++  #include <windows.h>
++
++  #include <psapi.h>
++#endif
++
+ namespace OMC {
+ 
+ void Logger::trace(OMC_UNUSED const std::string &msg)
+@@ -55,10 +66,6 @@ Logger::elapsed(const std::chrono::steady_clock::time_point &last)
+ 
+ #ifdef _MSC_VER
+ 
+-  #include <windows.h>
+-
+-  #include <psapi.h>
+-
+ // To ensure correct resolution of symbols, add Psapi.lib to TARGETLIBS
+ // and compile with -DPSAPI_VERSION=1
+ 
