@@ -12234,7 +12234,8 @@ void read_binary_stl(const std::string& filename, std::string& model_id, std::st
         }
 
         /*include ml info*/
-        std::string ext_content(data);
+        // The header needn't contain a NUL, and the start of a text STL never does.
+        std::string ext_content(data, strnlen(data, sizeof(data)));
         std::string ml_content;
         std::string mw_content;
 
