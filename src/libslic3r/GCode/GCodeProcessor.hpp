@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <optional>
+#include <cmath>
 #include "libslic3r/Log.hpp"
 
 namespace Slic3r {
@@ -227,6 +228,9 @@ namespace Slic3r {
             float thermal_index_min{0.0f};
             float thermal_index_max{0.0f};
             float thermal_index_mean{0.0f};
+            float warpage_risk{ NAN };
+            float warpage_hull_shrinkage{ NAN };
+            std::array<float, 2> warpage_values() const { return { warpage_risk, warpage_hull_shrinkage }; }
 
             std::array<float, 2>time{ 0.f,0.f }; // prefix sum of time, assigned during finalize()
 
@@ -270,6 +274,9 @@ namespace Slic3r {
             unsigned int layer_id{0};
         };
 
+        // Actual emitted layers, set when export or file parsing is finalized.
+        // Matches the final G-code header; not a planned or render-layer count.
+        unsigned int sliced_layer_count = 0;
         std::string filename;
         unsigned int id;
         std::vector<MoveVertex> moves;
@@ -292,6 +299,9 @@ namespace Slic3r {
         bool support_traditional_timelapse{true};
         bool update_imgui_flag{false};
         bool is_helio_gcode{false};
+        // Helio values found on the extrusions, recorded while parsing.
+        bool has_thermal_index{false};
+        std::array<bool, 2> has_warpage{}; // same order as MoveVertex::warpage_values()
         float printable_height;
         SettingsIds settings_ids;
         size_t filaments_count;
@@ -339,6 +349,7 @@ namespace Slic3r {
         mutable std::mutex result_mutex;
         GCodeProcessorResult& operator=(const GCodeProcessorResult &other)
         {
+            sliced_layer_count = other.sliced_layer_count;
             filename = other.filename;
             id = other.id;
             moves = other.moves;
@@ -351,6 +362,8 @@ namespace Slic3r {
             support_material_on_wipe_tower = other.support_material_on_wipe_tower;
             update_imgui_flag         = other.update_imgui_flag;
             is_helio_gcode            = other.is_helio_gcode;
+            has_thermal_index         = other.has_thermal_index;
+            has_warpage               = other.has_warpage;
             long_retraction_when_cut = other.long_retraction_when_cut;
             timelapse_warning_code = other.timelapse_warning_code;
             support_traditional_timelapse = other.support_traditional_timelapse;
@@ -1247,6 +1260,8 @@ namespace Slic3r {
         ExtruderColors m_extruder_colors;
         ExtruderTemps m_extruder_temps;
         ThermalIndex m_thermal_index;
+        std::array<float, 2> m_warpage_fields{ NAN, NAN };
+        std::optional<unsigned int> m_pending_helio_gcode_id;
         bool m_is_helio_gcode{false};
         int m_highest_bed_temp;
         float m_extruded_last_z;

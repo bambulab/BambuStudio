@@ -6,6 +6,7 @@
 #include "MainFrame.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
+#include "../Utils/HelioDragon.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Config.hpp"
@@ -306,6 +307,11 @@ void HintDatabase::init()
 {
 	load_hints_from_file(std::move(boost::filesystem::path(resources_dir()) / "data" / "hints.ini"), m_loaded_hints);
 	load_hints_from_file(std::move(boost::filesystem::path(resources_dir()) / "data" / "helio_hints.ini"), m_loaded_helio_hints);
+	// helio_hints.ini has no per-language links: map its English wiki links to the UI language.
+	const std::string helio_wiki_en = "https://wiki.helioadditive.com/en/";
+	for (HintData& hint : m_loaded_helio_hints)
+		if (boost::starts_with(hint.documentation_link, helio_wiki_en))
+			hint.documentation_link = HelioQuery::wiki_url(hint.documentation_link.substr(helio_wiki_en.size()));
 	m_initialized = true;
 	init_random_hint_id();
 }
