@@ -65,3 +65,12 @@ add_executable(libslic3r_meshboolean_tests cut_mesh_catch_main.cpp test_meshbool
 target_link_libraries(libslic3r_meshboolean_tests PRIVATE test_common libslic3r)
 set_property(TARGET libslic3r_meshboolean_tests PROPERTY FOLDER "tests")
 add_test(NAME libslic3r_meshboolean_tests COMMAND libslic3r_meshboolean_tests "[MeshBoolean]" ${CATCH_EXTRA_ARGS})
+
+# ExPolygon::overlaps() regressions, runnable without the legacy full suite.
+add_executable(libslic3r_expolygon_overlaps_tests cut_mesh_catch_main.cpp test_expolygon_overlaps.cpp)
+target_link_libraries(libslic3r_expolygon_overlaps_tests PRIVATE test_common libslic3r)
+set_property(TARGET libslic3r_expolygon_overlaps_tests PROPERTY FOLDER "tests")
+if (MSVC)
+    target_link_options(libslic3r_expolygon_overlaps_tests PRIVATE /FORCE:UNRESOLVED)
+endif()
+add_test(NAME libslic3r_expolygon_overlaps_tests COMMAND libslic3r_expolygon_overlaps_tests "[overlaps]" ${CATCH_EXTRA_ARGS})
