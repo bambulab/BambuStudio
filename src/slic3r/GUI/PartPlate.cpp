@@ -41,6 +41,7 @@
 #include "Widgets/Label.hpp"
 #include "3DBed.hpp"
 #include "PartPlate.hpp"
+#include "FilamentGroupingPreference.hpp"
 #include "WipeTowerPlacement.hpp"
 #include "GLCanvas3D.hpp"
 #include "Camera.hpp"
@@ -4409,11 +4410,9 @@ void PartPlate::clear_filament_map_mode()
 
 void PartPlate::reset_default_filament_map_mode(const ConfigBase* printer_config)
 {
-    // 单挤出机多喷嘴机型默认使用便捷分组模式，其余机型默认使用省料模式
-    const FilamentMapMode default_mode =
-        (printer_config && is_single_ext_multi_nozzle(*printer_config))
-            ? FilamentMapMode::fmmAutoForMatch
-            : FilamentMapMode::fmmAutoForFlush;
+    // CLI and calibration plates have no plater. Keep the printer default there.
+    const auto preference = m_plater && wxGetApp().app_config ? wxGetApp().app_config->get("default_filament_grouping") : std::string{};
+    const auto default_mode = default_filament_grouping(preference, printer_config && is_single_ext_multi_nozzle(*printer_config));
     m_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = default_mode;
 }
 
