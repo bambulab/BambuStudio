@@ -1992,20 +1992,20 @@ void HelioInputDialog::update_mode_card_styling(int selected_action)
     float max_speed = 0.0;
     if (plater) { plater->get_preview_min_max_value_of_option((int) gcode::EViewType::Feedrate, min_speed, max_speed); }
     wxBoxSizer* min_velocity_item = create_input_item(panel_velocity_volumetric, "min_velocity", _L("Min Velocity"), wxT("mm/s"), { double_min_checker } );
-    m_input_items["min_velocity"]->GetTextCtrl()->SetLabel(wxString::Format("%.0f", s_round(min_speed, 0)));
+    m_input_items["min_velocity"]->GetTextCtrl()->ChangeValue(wxString::Format("%.0f", s_round(min_speed, 0)));
 
     wxBoxSizer* max_velocity_item = create_input_item(panel_velocity_volumetric, "max_velocity", _L("Max Velocity"), wxT("mm/s"), { double_min_checker });
-    m_input_items["max_velocity"]->GetTextCtrl()->SetLabel(wxString::Format("%.0f", s_round(max_speed, 0)));
+    m_input_items["max_velocity"]->GetTextCtrl()->ChangeValue(wxString::Format("%.0f", s_round(max_speed, 0)));
 
     // volumetric speed
     float min_volumetric_speed = 0.0;
     float max_volumetric_speed = 0.0;
     if (plater) { plater->get_preview_min_max_value_of_option((int) gcode::EViewType::VolumetricRate, min_volumetric_speed, max_volumetric_speed); }
     wxBoxSizer* min_volumetric_speed_item = create_input_item(panel_velocity_volumetric, "min_volumetric_speed", _L("Min Volumetric Speed"), wxT("mm\u00B3/s"), { double_min_checker });
-    m_input_items["min_volumetric_speed"]->GetTextCtrl()->SetLabel(wxString::Format("%.2f", s_round(min_volumetric_speed, 2)));
+    m_input_items["min_volumetric_speed"]->GetTextCtrl()->ChangeValue(wxString::Format("%.2f", s_round(min_volumetric_speed, 2)));
 
     wxBoxSizer* max_volumetric_speed_item = create_input_item(panel_velocity_volumetric, "max_volumetric_speed", _L("Max Volumetric Speed"), wxT("mm\u00B3/s"), { double_min_checker });
-    m_input_items["max_volumetric_speed"]->GetTextCtrl()->SetLabel(wxString::Format("%.2f", s_round(max_volumetric_speed, 2)));
+    m_input_items["max_volumetric_speed"]->GetTextCtrl()->ChangeValue(wxString::Format("%.2f", s_round(max_volumetric_speed, 2)));
 
     sizer_velocity_volumetric->Add(min_velocity_item, 0, wxEXPAND, 0);
     sizer_velocity_volumetric->Add(max_velocity_item, 0, wxEXPAND|wxTOP, FromDIP(6));
@@ -2611,7 +2611,7 @@ wxBoxSizer* HelioInputDialog::create_input_optimize_layers(wxWindow* parent, int
     });
     m_layer_min_item->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
     m_layer_min_item->GetTextCtrl()->SetMaxLength(10);
-    m_layer_min_item->GetTextCtrl()->SetLabel("2");
+    m_layer_min_item->GetTextCtrl()->ChangeValue("2");
     m_layer_min_item->SetValCheckers({layer_range_checker});
     m_layer_min_item->SetToolTip(layers_tooltip);
     m_layer_min_item->GetTextCtrl()->SetToolTip(layers_tooltip);
@@ -2631,7 +2631,7 @@ wxBoxSizer* HelioInputDialog::create_input_optimize_layers(wxWindow* parent, int
     });
     m_layer_max_item->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
     m_layer_max_item->GetTextCtrl()->SetMaxLength(10);
-    m_layer_max_item->GetTextCtrl()->SetLabel(wxString::Format("%d", layer_count));
+    m_layer_max_item->GetTextCtrl()->ChangeValue(wxString::Format("%d", layer_count));
     m_layer_max_item->SetValCheckers({ layer_range_checker });
     m_layer_max_item->SetToolTip(layers_tooltip);
     m_layer_max_item->GetTextCtrl()->SetToolTip(layers_tooltip);
