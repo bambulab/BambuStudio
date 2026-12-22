@@ -230,6 +230,13 @@ private:
             this->EnsureVisible(item);
     }
 
+protected:
+#ifdef __WXOSX__
+    // wxOSX drops Refresh() while the window or a parent is frozen, and thawing doesn't redraw the rows inside the
+    // scroll view. Repaint here so model updates (SetExtruder only repaints) made during a freeze become visible.
+    void DoThaw() override;
+#endif
+
 public:
     ObjectList(wxWindow* parent);
     ~ObjectList();
