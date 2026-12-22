@@ -1824,7 +1824,7 @@ bool ObjectDataViewModel::SetValue(const wxVariant &variant, const int item_idx,
 	return m_objects[item_idx]->SetValue(variant, col);
 }
 
-void ObjectDataViewModel::SetExtruder(const wxString& extruder, wxDataViewItem item, bool notify /*= true*/)
+void ObjectDataViewModel::SetExtruder(const wxString& extruder, wxDataViewItem item)
 {
     if (!item.IsOk())
         return;
@@ -1839,9 +1839,11 @@ void ObjectDataViewModel::SetExtruder(const wxString& extruder, wxDataViewItem i
     if (node->GetType() == itObject)
         UpdateVolumesExtruderBitmap(item, true);
 
-    // BBS
-    if (notify)
-        ItemChanged(item);
+    // Repaint instead of ItemChanged(item): cells read the filament at draw time, and on macOS every ItemChanged
+    // reloads the row and re-measures all columns, which blocks the UI for minutes when updating hundreds of parts.
+    // Repeated Refresh() calls coalesce into one paint.
+    if (m_ctrl)
+        m_ctrl->Refresh();
 }
 
 bool ObjectDataViewModel::SetName(const wxString& new_name, wxDataViewItem item)

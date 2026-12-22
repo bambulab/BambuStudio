@@ -457,9 +457,7 @@ public:
                     const int item_idx,
                     unsigned int col);
 
-    // Pass notify = false when updating many rows, then Refresh() the control once. On macOS every ItemChanged
-    // reloads the row and re-measures all columns, which blocks the UI for minutes with hundreds of parts.
-    void SetExtruder(const wxString& extruder, wxDataViewItem item, bool notify = true);
+    void SetExtruder(const wxString& extruder, wxDataViewItem item);
     void OnPlateChange(const int plate_idx, wxDataViewItem item);
     void SetPlateIdx(const int plate_idx, wxDataViewItem item);
     bool SetName    (const wxString& new_name, wxDataViewItem item);
