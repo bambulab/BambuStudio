@@ -2536,6 +2536,9 @@ void generate_support_toolpaths(
             auto extrude_interface = [&](SupportGeneratorLayerExtruded &layer_ex, InterfaceLayerType interface_layer_type) {
                 if (! layer_ex.empty() && ! layer_ex.polygons_to_extrude().empty()) {
                     bool interface_as_base = interface_layer_type == InterfaceLayerType::InterfaceAsBase;
+                    const ExtrusionRole extrusion_role = interface_as_base ?
+                         ExtrusionRole::erSupportMaterial :
+                         ExtrusionRole::erSupportMaterialInterface;
                     bool raft_contact      = interface_layer_type == InterfaceLayerType::RaftContact;
                     //FIXME Bottom interfaces are extruded with the briding flow. Some bridging layers have its height slightly reduced, therefore
                     // the bridging flow does not quite apply. Reduce the flow to area of an ellipse? (A = pi * a * b)
@@ -2575,8 +2578,7 @@ void generate_support_toolpaths(
                         auto oldSize = layer_ex.extrusions.size();
                         // Keep the polygon for the outline fallback when a coarse nozzle cannot fit
                         // the configured interface pattern into a narrow contact region.
-                        fill_expolygon_generate_paths(layer_ex.extrusions, ExPolygon(expoly), filler, fill_params, density, ExtrusionRole::erSupportMaterialInterface,
-                                                    interface_flow);
+                        fill_expolygon_generate_paths(layer_ex.extrusions, ExPolygon(expoly), filler, fill_params, density, extrusion_role, interface_flow);
                         // no any infill extrusions generated
                         if (oldSize != layer_ex.extrusions.size())
                         {
@@ -2587,7 +2589,7 @@ void generate_support_toolpaths(
                         const double clip_length = spacing * 0.5;
                         ExPolygons fallback_regions = offset_ex(expoly, -clip_length);
                         for (auto &shrinkExpoly : fallback_regions) {
-                            extrusion_entities_append_paths(layer_ex.extrusions, draw_perimeters(shrinkExpoly, clip_length), ExtrusionRole::erSupportMaterialInterface,
+                            extrusion_entities_append_paths(layer_ex.extrusions, draw_perimeters(shrinkExpoly, clip_length), extrusion_role,
                                                             interface_flow.mm3_per_mm(), interface_flow.width(), interface_flow.height(),
                                                             // Disable reversal of the path, always start with the anchor, always print CCW.
                                                             false);
