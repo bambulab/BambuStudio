@@ -366,3 +366,124 @@ TEST_CASE("Paint depth percentage respects negative volume cutouts", "[MultiMate
     CHECK(span_mm == Approx(2.0).margin(0.2));
     CHECK(layer_filament_area_mm2(object, 10, 1) > 320.0);
 }
+
+TEST_CASE("Vertically adjacent painted colors smooth independently to d_min at their seam while preserving zero-base fully painted stacks", "[MultiMaterialSegmentation]")
+{
+    // Part A: 20x20x16 mm box split at z = 8 mm (80 layers at 0.2 mm).
+    // +X side: lower half (z <= 8) painted Extruder3, upper half (z >= 8) painted Extruder2; other sides unpainted base (Extruder1).
+    {
+        DynamicPrintConfig config = make_multifilament_config(3, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "60"},
+            {"mmu_segmented_region_min_walls", "6"},
+            {"mmu_segmented_region_smooth_transition", "1"},
+        });
+
+        Print        print;
+        Model        model;
+        ModelObject *mo     = model.add_object();
+        ModelVolume *volume = mo->add_volume(make_z_split_box(20.f, 20.f, 16.f, 8.f));
+        const TriangleMesh &mesh  = volume->mesh();
+        const BoundingBoxf3 bbox  = mesh.bounding_box();
+        const double        z_mid = 0.5 * (bbox.min.z() + bbox.max.z());
+        const double        max_x = bbox.max.x();
+        TriangleSelector    selector(mesh);
+        for (int i = 0; i < int(mesh.its.indices.size()); ++i) {
+            double min_z = 1e9, max_z = -1e9;
+            bool   on_max_x = true;
+            for (int j = 0; j < 3; ++j) {
+                const Vec3f &v = mesh.its.vertices[mesh.its.indices[i][j]];
+                min_z    = std::min(min_z, double(v.z()));
+                max_z    = std::max(max_z, double(v.z()));
+                on_max_x = on_max_x && std::abs(double(v.x()) - max_x) < EPSILON;
+            }
+            if (max_z - min_z < EPSILON || !on_max_x)
+                continue;
+            selector.set_facet(i, (max_z <= z_mid + EPSILON) ? EnforcerBlockerType::Extruder3 : EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(volume->mmu_segmentation_facets.set(selector));
+        mo->add_instance();
+        mo->ensure_on_bed();
+        print.apply(model, config);
+
+        REQUIRE(print.objects().size() == 1);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 80);
+
+        const double g_far  = layer_filament_x_span_mm(object, 15, 3);
+        const double g_mid  = layer_filament_x_span_mm(object, 35, 3);
+        const double g_seam = layer_filament_x_span_mm(object, 39, 3);
+        CHECK(g_far == Approx(6.0).margin(0.25));
+        CHECK(g_seam >= 2.25);
+        CHECK(g_seam <= 2.85);
+        CHECK(g_mid > g_seam);
+        CHECK(g_mid < g_far);
+
+        const double y_seam = layer_filament_x_span_mm(object, 40, 2);
+        const double y_mid  = layer_filament_x_span_mm(object, 44, 2);
+        const double y_far  = layer_filament_x_span_mm(object, 65, 2);
+        CHECK(y_seam >= 2.25);
+        CHECK(y_seam <= 2.85);
+        CHECK(y_mid > y_seam);
+        CHECK(y_mid < y_far);
+        CHECK(y_far == Approx(6.0).margin(0.25));
+
+        CHECK(layer_filament_area_mm2(object, 39, 1) > layer_filament_area_mm2(object, 15, 1) + 25.0);
+        CHECK(layer_filament_area_mm2(object, 40, 1) > layer_filament_area_mm2(object, 65, 1) + 25.0);
+    }
+
+    // Part B: Purely 2-color fully painted stack (no base filament anywhere) must not inject phantom base filament.
+    {
+        DynamicPrintConfig config = make_multifilament_config(3, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "40"},
+            {"mmu_segmented_region_min_walls", "6"},
+            {"mmu_segmented_region_smooth_transition", "1"},
+        });
+
+        Print        print;
+        Model        model;
+        ModelObject *mo     = model.add_object();
+        ModelVolume *volume = mo->add_volume(make_z_split_box(20.f, 20.f, 16.f, 8.f));
+        const TriangleMesh &mesh  = volume->mesh();
+        const BoundingBoxf3 bbox  = mesh.bounding_box();
+        const double        z_mid = 0.5 * (bbox.min.z() + bbox.max.z());
+        TriangleSelector    selector(mesh);
+        for (int i = 0; i < int(mesh.its.indices.size()); ++i) {
+            double min_z = 1e9, max_z = -1e9;
+            for (int j = 0; j < 3; ++j) {
+                const Vec3f &v = mesh.its.vertices[mesh.its.indices[i][j]];
+                min_z = std::min(min_z, double(v.z()));
+                max_z = std::max(max_z, double(v.z()));
+            }
+            if (max_z - min_z < EPSILON)
+                continue;
+            selector.set_facet(i, (max_z <= z_mid + EPSILON) ? EnforcerBlockerType::Extruder3 : EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(volume->mmu_segmentation_facets.set(selector));
+        mo->add_instance();
+        mo->ensure_on_bed();
+        print.apply(model, config);
+
+        REQUIRE(print.objects().size() == 1);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 80);
+
+        CHECK(layer_filament_area_mm2(object, 15, 1) == 0.0);
+        CHECK(layer_filament_area_mm2(object, 39, 1) == 0.0);
+        CHECK(layer_filament_area_mm2(object, 40, 1) == 0.0);
+        CHECK(layer_filament_area_mm2(object, 65, 1) == 0.0);
+    }
+}
