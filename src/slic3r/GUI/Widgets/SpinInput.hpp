@@ -26,6 +26,7 @@ class SpinInput : public wxNavigationEnabled<StaticBox>
     int val;
     int min;
     int max;
+    int m_step{1};
     int delta;
     bool text_updating;
     std::function<void(long)> m_out_of_range_handler;
@@ -80,6 +81,8 @@ public:
     int GetValue () const;
 
     void SetRange(int min, int max);
+
+    void SetStep(int step);
 
     /**
      * \brief Set a handler called on commit with the typed value when it is outside the range

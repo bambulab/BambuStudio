@@ -2395,6 +2395,8 @@ public:
     static constexpr double             max_default = DBL_MAX;
     double                              min = min_default;
     double                              max = max_default;
+    // Increment step for integer spin controls.
+    int                                 step = 1;
     // To check if it's not a typo and a % is missing
     double                              max_literal = 1;
     ConfigOptionMode                    mode = comSimple;

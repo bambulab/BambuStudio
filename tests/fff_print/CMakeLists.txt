@@ -79,3 +79,19 @@ endif()
 set_property(TARGET filament_group_capacity_tests PROPERTY FOLDER "tests")
 # test_data.cpp brings in its own [test_data] cases; run only this target's tests.
 add_test(filament_group_capacity_tests filament_group_capacity_tests "[FilamentGroupCapacity]" ${CATCH_EXTRA_ARGS})
+
+add_executable(multimaterial_segmentation_tests
+	fff_print_tests.cpp
+	test_data.cpp
+	test_data.hpp
+	test_multimaterial_segmentation.cpp
+	)
+target_link_libraries(multimaterial_segmentation_tests test_common libslic3r
+	libcurl
+	OpenSSL::SSL OpenSSL::Crypto
+)
+if (MSVC)
+	target_link_options(multimaterial_segmentation_tests PRIVATE /FORCE:UNRESOLVED)
+endif()
+set_property(TARGET multimaterial_segmentation_tests PROPERTY FOLDER "tests")
+add_test(multimaterial_segmentation_tests multimaterial_segmentation_tests "[MultiMaterialSegmentation]" ${CATCH_EXTRA_ARGS})

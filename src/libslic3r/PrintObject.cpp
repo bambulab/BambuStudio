@@ -1590,9 +1590,12 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_area_threshold"
             || opt_key == "only_one_wall_first_layer"
             || opt_key == "initial_layer_line_width"
-            || opt_key == "inner_wall_line_width"
             || opt_key == "infill_wall_overlap"
             || opt_key == "apply_scarf_seam_on_circles") {
+            steps.emplace_back(posPerimeters);
+        } else if (opt_key == "inner_wall_line_width") {
+            if (this->is_mm_painted() && m_config.mmu_segmented_region_depth_percent.value < 100.)
+                steps.emplace_back(posSlice);
             steps.emplace_back(posPerimeters);
         } else if (opt_key == "gap_infill_speed" || opt_key == "filter_out_gap_fill") {
             // Return true if gap-fill speed has changed from zero value to non-zero or from non-zero value to zero.
@@ -1616,6 +1619,9 @@ bool PrintObject::invalidate_state_by_config_options(
         } else if (
                opt_key == "layer_height"
             || opt_key == "mmu_segmented_region_max_width"
+            || opt_key == "mmu_segmented_region_depth_percent"
+            || opt_key == "mmu_segmented_region_min_walls"
+            || opt_key == "mmu_segmented_region_smooth_transition"
             || opt_key == "mmu_segmented_region_interlocking_depth"
             || opt_key == "raft_layers"
             || opt_key == "raft_contact_distance"
