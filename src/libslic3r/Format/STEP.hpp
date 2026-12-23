@@ -113,12 +113,16 @@ public:
         LOAD_ERROR,
         CANCEL,
         MESH_SUCCESS,
-        MESH_ERROR
+        MESH_ERROR,
+        REFERS_TO_OTHER_FILES
     };
     Step(fs::path path, ImportStepProgressFn stepFn = nullptr, StepIsUtf8Fn isUtf8Fn = nullptr);
     Step(std::string path, ImportStepProgressFn stepFn = nullptr, StepIsUtf8Fn isUtf8Fn = nullptr);
     ~Step();
     Step_Status load();
+    // A STEP file can name other files to read, on any path or network share. When set, load()
+    // returns REFERS_TO_OTHER_FILES instead of opening them.
+    void set_refuse_other_files(bool refuse) { m_refuse_other_files = refuse; }
     void dump_structure_tree() const;
     unsigned int get_triangle_num(double linear_defletion, double angle_defletion);
     unsigned int get_triangle_num_tbb(double linear_defletion, double angle_defletion);
@@ -145,6 +149,7 @@ private:
     std::vector<NamedSolid> m_name_solids;
     std::vector<std::string> m_unclosed_shells;
     bool m_has_unit{false};
+    bool m_refuse_other_files{false};
 };
 
 }; // namespace Slic3r

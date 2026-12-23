@@ -28,7 +28,18 @@
 
 namespace Slic3r {
 
-bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo &obj_info, std::string &message, bool gamma_correct, ObjParser::MtlData *out_mtl)
+// A plain file name that is not a link. Checked before the file is touched: a path to a network
+// share would already make Windows connect to it.
+static bool is_file_in_own_folder(const boost::filesystem::path &obj_dir, const boost::filesystem::path &requested)
+{
+    const std::string name = requested.string();
+    if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\:") != std::string::npos)
+        return false;
+    boost::system::error_code ec;
+    return !boost::filesystem::is_symlink(boost::filesystem::symlink_status(obj_dir / requested, ec));
+}
+
+bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo &obj_info, std::string &message, bool gamma_correct, ObjParser::MtlData *out_mtl, bool own_folder_only)
 {
     if (meshptr == nullptr)
         return false;
@@ -58,10 +69,17 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo &obj_info, std::s
             }
             const boost::filesystem::path requested_mtl_path(wide_mtl_name);
             const boost::filesystem::path obj_dir = boost::filesystem::path(path).parent_path();
+            if (own_folder_only && !is_file_in_own_folder(obj_dir, requested_mtl_path)) {
+                BOOST_LOG_TRIVIAL(warning) << "load_obj: skipped a material file outside the folder of the model";
+                continue;
+            }
             const boost::filesystem::path mtl_path = requested_mtl_path.is_absolute() ?
                 resource_path::resolve_existing_path_case_insensitive(requested_mtl_path, "load_obj: mtllib") :
                 resource_path::resolve_existing_relative_path_case_insensitive(obj_dir, requested_mtl_path, "load_obj: mtllib");
 
+            // The file may have been found under a name with other upper and lower case letters.
+            if (own_folder_only && !mtl_path.empty() && !is_file_in_own_folder(obj_dir, mtl_path.filename()))
+                continue;
             if (!mtl_path.empty()) {
                 const std::string mtl_path_string = mtl_path.string();
                 if (!ObjParser::mtlparse(mtl_path_string.c_str(), mtl_data)) {
@@ -246,11 +264,11 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo &obj_info, std::s
     return true;
 }
 
-bool load_obj(const char *path, Model *model, ObjInfo& obj_info, std::string &message, const char *object_name_in, bool gamma_correct, ObjParser::MtlData *out_mtl)
+bool load_obj(const char *path, Model *model, ObjInfo& obj_info, std::string &message, const char *object_name_in, bool gamma_correct, ObjParser::MtlData *out_mtl, bool own_folder_only)
 {
     TriangleMesh mesh;
 
-    bool ret = load_obj(path, &mesh, obj_info, message, gamma_correct, out_mtl);
+    bool ret = load_obj(path, &mesh, obj_info, message, gamma_correct, out_mtl, own_folder_only);
 
     if (ret) {
         std::string  object_name;

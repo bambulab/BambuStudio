@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -139,7 +142,8 @@ bool read_int(const nlohmann::json& args, const char* key, bool& present, int& o
     const auto it = args.find(key);
     if (it == args.end() || it->is_null())
         return true;
-    if (!it->is_number_integer())
+    if (!it->is_number_integer() ||
+        (it->is_number_unsigned() && it->get<unsigned long long>() > static_cast<unsigned long long>(std::numeric_limits<int>::max())))
         return false;
     const long long v = it->get<long long>();
     if (v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max())
@@ -182,6 +186,12 @@ bool is_settable_type(ConfigOptionType type)
     }
 }
 
+// JSON integers above INT64_MAX are stored unsigned; get<long long>() would turn them negative.
+std::string json_integer_to_string(const nlohmann::json& v)
+{
+    return v.is_number_unsigned() ? std::to_string(v.get<unsigned long long>()) : std::to_string(v.get<long long>());
+}
+
 // Locale-independent: std::to_string(double) follows LC_NUMERIC and yields "0,1" in
 // comma-decimal locales, which the config parser would misread.
 bool json_scalar_to_config_string(const nlohmann::json& v, std::string& out)
@@ -191,7 +201,7 @@ bool json_scalar_to_config_string(const nlohmann::json& v, std::string& out)
         return true;
     }
     if (v.is_number_integer()) {
-        out = std::to_string(v.get<long long>());
+        out = json_integer_to_string(v);
         return true;
     }
     if (v.is_number_float()) {
@@ -262,8 +272,11 @@ bool element_to_config_string(const nlohmann::json& v, const ConfigOptionDef* de
     switch (base) {
     case coInt: {
         if (v.is_number_integer()) {
-            out = std::to_string(v.get<long long>());
-            return true;
+            out = json_integer_to_string(v);
+            if (is_plain_integer(out))
+                return true;
+            err = "is out of range";
+            return false;
         }
         if (v.is_number_float()) {
             const double d = v.get<double>();
@@ -284,7 +297,7 @@ bool element_to_config_string(const nlohmann::json& v, const ConfigOptionDef* de
     case coFloatOrPercent: {
         const bool percent_allowed = base != coFloat;
         if (v.is_number_integer()) {
-            out = std::to_string(v.get<long long>());
+            out = json_integer_to_string(v);
         } else if (v.is_number_float()) {
             if (!std::isfinite(v.get<double>())) {
                 err = "expects a finite number";
@@ -321,9 +334,14 @@ bool element_to_config_string(const nlohmann::json& v, const ConfigOptionDef* de
         return true;
     }
     default:
-        // Booleans and enums: deserialize() rejects invalid text.
+        // Booleans and enums: deserialize() rejects invalid text, but drops an empty last element.
         if (!json_scalar_to_config_string(v, out)) {
             err = "unsupported value type";
+            return false;
+        }
+        boost::algorithm::trim(out);
+        if (out.empty()) {
+            err = "has an empty value";
             return false;
         }
         return true;
@@ -376,8 +394,11 @@ bool build_config_value(const nlohmann::json& value, const ConfigOptionDef* def,
             return false;
         parts.push_back(std::move(part));
     }
-    if (is_vector && !is_list)
-        parts.assign(n, parts.front());
+    if (is_vector && !is_list) {
+        // A copy: assign() must not be given a reference into the vector it refills.
+        const std::string single = parts.front();
+        parts.assign(n, single);
+    }
     out = boost::algorithm::join(parts, ",");
     return true;
 }
@@ -435,6 +456,50 @@ const char* volume_type_name(ModelVolumeType type)
     }
 }
 
+#ifdef _WIN32
+// Only paths on a local drive: no share, device or object manager prefix (\\server, \\?\, \??\),
+// no alternate data stream (notes.txt:cube.stl) and no drive letter mapped to a share.
+bool is_local_drive_path(const boost::filesystem::path& p)
+{
+    const std::wstring full = p.wstring();
+    const std::wstring root = p.root_name().wstring();
+    if (root.size() != 2 || root[1] != L':' || full.find(L':', 2) != std::wstring::npos)
+        return false;
+    return ::GetDriveTypeW((root + L"\\").c_str()) != DRIVE_REMOTE;
+}
+
+// Follows the links in an absolute path one by one. canonical() opens the target of a link, which
+// for a share already makes Windows connect to it with the user's credentials.
+bool links_stay_on_local_drives(boost::filesystem::path p)
+{
+    for (int links = 0; links < 32; ++links) {
+        if (!is_local_drive_path(p))
+            return false;
+        boost::filesystem::path       done     = p.root_path();
+        const boost::filesystem::path relative = p.relative_path();
+        bool                          is_link  = false;
+        for (auto it = relative.begin(); it != relative.end() && !is_link; ++it) {
+            done /= *it;
+            boost::system::error_code ec;
+            if (!boost::filesystem::is_symlink(boost::filesystem::symlink_status(done, ec)))
+                continue;
+            const boost::filesystem::path target = boost::filesystem::read_symlink(done, ec);
+            if (ec)
+                return false;
+            is_link = true;
+            p = target.has_root_name()      ? target :
+                target.has_root_directory() ? done.root_name() / target :
+                                              done.parent_path() / target;
+            for (auto rest = std::next(it); rest != relative.end(); ++rest)
+                p /= *rest;
+        }
+        if (!is_link)
+            return true;
+    }
+    return false;
+}
+#endif
+
 // Validates a path for load_model and returns its canonical form. Error messages never echo the path.
 bool validate_model_path(const std::string& raw, boost::filesystem::path& out, std::string& err)
 {
@@ -465,22 +530,34 @@ bool validate_model_path(const std::string& raw, boost::filesystem::path& out, s
         return false;
     }
 #ifdef _WIN32
-    // A network share mapped to a drive letter passes the UNC check above. Ask before touching it.
-    if (!p.root_name().empty()) {
-        const std::wstring root = p.root_name().wstring() + L"\\";
-        if (::GetDriveTypeW(root.c_str()) == DRIVE_REMOTE) {
-            err = "Files on network drives are not allowed";
-            return false;
-        }
+    if (!links_stay_on_local_drives(p)) {
+        err = "Only files on local drives are allowed";
+        return false;
     }
 #endif
 
     boost::system::error_code ec;
-    const boost::filesystem::path canon = boost::filesystem::canonical(p, ec);
+    boost::filesystem::path   canon = boost::filesystem::canonical(p, ec);
     if (ec || !boost::filesystem::is_regular_file(canon, ec) || ec) {
         err = "File not found or not a regular file";
         return false;
     }
+
+#ifdef _WIN32
+    if (!is_local_drive_path(canon)) {
+        err = "Only files on local drives are allowed";
+        return false;
+    }
+    // The short name of a file (NOTAMO~1.STL) can have another ending than its long name.
+    std::wstring long_name(32768, L'\0');
+    const DWORD  length = ::GetLongPathNameW(canon.wstring().c_str(), &long_name[0], static_cast<DWORD>(long_name.size()));
+    if (length == 0 || length >= long_name.size()) {
+        err = "The full name of the file could not be read";
+        return false;
+    }
+    long_name.resize(length);
+    canon = boost::filesystem::path(long_name);
+#endif
 
     std::string ext = canon.extension().string();
     boost::algorithm::to_lower(ext);
@@ -507,21 +584,46 @@ nlohmann::json objects_summary(Plater* plater)
         const ModelObject* obj = model.objects[i];
         if (!obj)
             continue;
+        const Vec3d size = obj->raw_bounding_box().size();
         objects.push_back({{"index", i}, {"name", obj->name}, {"plate_index", object_plate_index(plater, i)},
+                           {"dimensions_mm", {{"x", size.x()}, {"y", size.y()}, {"z", size.z()}}},
                            {"volumes_count", obj->volumes.size()}});
     }
     return objects;
 }
 
-// The check Plater::reslice() runs before it asks about post-processing scripts.
-bool has_post_process_scripts(const PresetBundle& bundle)
+// Bambu Studio asks whether to scale an object down when it is more than 10 times larger than the
+// plate (Plater::priv::load_model_objects()). A tool cannot answer, and the object cannot be printed.
+std::string too_large_for_plate(const Model& model, const BuildVolume& build_volume)
 {
-    const DynamicPrintConfig& config = bundle.prints.get_edited_preset().config;
-    const auto*               opt    = config.option<ConfigOptionStrings>("post_process");
-    if (opt == nullptr)
-        return false;
-    return std::any_of(opt->values.begin(), opt->values.end(),
-                       [](const std::string& script) { return !boost::algorithm::trim_copy(script).empty(); });
+    const Vec2d bed = build_volume.bounding_volume2d().size() - 2. * Vec2d::Ones();
+    for (const ModelObject* object : model.objects) {
+        std::vector<Vec3d> sizes;
+        for (size_t i = 0; i < object->instances.size(); ++i)
+            sizes.push_back(object->instance_bounding_box(i).size());
+        if (sizes.empty())
+            sizes.push_back(object->raw_mesh_bounding_box().size());
+        for (const Vec3d& size : sizes)
+            if (size.x() > 10. * bed.x() || size.y() > 10. * bed.y())
+                return "The model is " + float_to_string_decimal_point(size.x(), 1) + " x " + float_to_string_decimal_point(size.y(), 1) +
+                       " x " + float_to_string_decimal_point(size.z(), 1) +
+                       " mm, more than 10 times larger than the plate. It was not loaded; check the unit of the file.";
+    }
+    return std::string();
+}
+
+// Settings whose value differs between two states of the same config, with the new value (null when
+// the setting is gone).
+nlohmann::json changed_settings(const DynamicPrintConfig& before, const DynamicPrintConfig& after)
+{
+    nlohmann::json changed = nlohmann::json::object();
+    for (const std::string& key : after.keys())
+        if (!before.has(key) || *before.option(key) != *after.option(key))
+            changed[key] = after.opt_serialize(key);
+    for (const std::string& key : before.keys())
+        if (!after.has(key))
+            changed[key] = nullptr;
+    return changed;
 }
 
 // Validation and slicing errors Bambu Studio currently shows as notifications.
@@ -649,7 +751,7 @@ nlohmann::json MCPDispatcher::handle_initialize(const nlohmann::json& params, co
     return make_response(id, result);
 }
 
-nlohmann::json MCPDispatcher::handle_tools_list(const nlohmann::json& id)
+static nlohmann::json build_tool_definitions()
 {
     const nlohmann::json no_args = {{"type", "object"}, {"properties", nlohmann::json::object()}};
     nlohmann::json       tools   = nlohmann::json::array();
@@ -690,7 +792,8 @@ nlohmann::json MCPDispatcher::handle_tools_list(const nlohmann::json& id)
                         "Values must be complete numbers ('.' as decimal separator), whole numbers for counts, and percentages "
                         "only where a setting takes them; they are checked against each setting's range. Bambu Studio then checks "
                         "them against the other settings and may change or reset some: 'applied_parameters' holds the values as "
-                        "they are afterwards, and changed values are reported under 'errors'. A per-extruder setting takes one "
+                        "they are afterwards, and changed values are reported under 'errors'. Other settings it changes along are "
+                        "listed under 'also_changed', settings of single plates under 'plate_settings_changed'. A per-extruder setting takes one "
                         "value per extruder (array or comma-separated text, as get_slicing_params returns it) or a single value "
                         "for all. Text settings (custom G-code, post-processing scripts, file name format) and filament/printer "
                         "settings cannot be changed."},
@@ -732,8 +835,8 @@ nlohmann::json MCPDispatcher::handle_tools_list(const nlohmann::json& id)
     tools.push_back({
         {"name", "slice_project"},
         {"description", "Slices the current plate (current_plate_index in get_plater_info), the same way as the Slice button. "
-                        "Returns immediately; poll get_slice_status. Refused when the process preset has post-processing scripts, "
-                        "which Bambu Studio asks the user about before slicing."},
+                        "Returns immediately; poll get_slice_status. Refused when the process preset has post-processing scripts and "
+                        "the user has not decided yet whether Bambu Studio may run them."},
         {"inputSchema", no_args}
     });
 
@@ -746,8 +849,11 @@ nlohmann::json MCPDispatcher::handle_tools_list(const nlohmann::json& id)
     tools.push_back({
         {"name", "load_model"},
         {"description", "Imports a model file (.stl, .step, .stp, .3mf, .obj, .amf) from an absolute local path as one undo step. "
-                        "Only geometry is imported: settings, G-code and scripts stored in .3mf projects are ignored. Network paths "
-                        "are rejected. If the file cannot be loaded, the project is left as it was."},
+                        "Only geometry is imported: settings, G-code and scripts stored in .3mf projects are ignored, and so are "
+                        "colors, textures and .obj material files outside the folder of the model. STEP files that refer "
+                        "to other files and network paths are rejected. If the file cannot be loaded or is more than 10 "
+                        "times larger than the plate, the project is left as it was. Files without a unit are read as "
+                        "millimeters; check dimensions_mm in the result."},
         {"inputSchema", {
             {"type", "object"},
             {"properties", {
@@ -764,7 +870,41 @@ nlohmann::json MCPDispatcher::handle_tools_list(const nlohmann::json& id)
         {"inputSchema", no_args}
     });
 
-    return make_response(id, {{"tools", tools}});
+    // handle_tools_call() refuses arguments that are not listed.
+    for (nlohmann::json& tool : tools)
+        tool["inputSchema"]["additionalProperties"] = false;
+    return tools;
+}
+
+static const nlohmann::json& tool_definitions()
+{
+    static const nlohmann::json definitions = build_tool_definitions();
+    return definitions;
+}
+
+// Empty when every argument is one the tool knows.
+static std::string unknown_argument_error(const std::string& tool_name, const nlohmann::json& args)
+{
+    for (const nlohmann::json& tool : tool_definitions()) {
+        if (tool["name"] != tool_name)
+            continue;
+        const nlohmann::json& properties = tool["inputSchema"]["properties"];
+        for (auto arg = args.begin(); arg != args.end(); ++arg) {
+            if (properties.contains(arg.key()))
+                continue;
+            std::vector<std::string> known;
+            for (auto property = properties.begin(); property != properties.end(); ++property)
+                known.push_back(property.key());
+            return "Unknown argument '" + arg.key().substr(0, 64) + "'. " +
+                   (known.empty() ? "This tool takes no arguments." : "Known arguments: " + boost::algorithm::join(known, ", "));
+        }
+    }
+    return std::string();
+}
+
+nlohmann::json MCPDispatcher::handle_tools_list(const nlohmann::json& id)
+{
+    return make_response(id, {{"tools", tool_definitions()}});
 }
 
 nlohmann::json MCPDispatcher::handle_tools_call(const nlohmann::json& params, const nlohmann::json& id)
@@ -797,6 +937,9 @@ nlohmann::json MCPDispatcher::handle_tools_call(const nlohmann::json& params, co
     const auto tool = tools.find(tool_name);
     if (tool == tools.end())
         return make_error(id, -32602, "Unknown tool: " + tool_name);
+    const std::string argument_error = unknown_argument_error(tool_name, args);
+    if (!argument_error.empty())
+        return make_response(id, make_tool_result(dump_pretty({{"error", argument_error}}), true));
 
     // Tools change the project and the presets. They must not run inside a nested event loop
     // (a dialog the user has open, a progress window, another tool waiting in one) or while a
@@ -1048,6 +1191,14 @@ nlohmann::json MCPDispatcher::tool_set_slicing_params(const nlohmann::json& args
 
     DynamicPrintConfig& cfg = bundle->prints.get_edited_preset().config;
 
+    // To report what Tab::update() changes along: other settings, and settings of single plates
+    // (spiral mode).
+    PartPlateList&                  plates        = wxGetApp().plater()->get_partplate_list();
+    const DynamicPrintConfig        config_before = cfg;
+    std::vector<DynamicPrintConfig> plates_before;
+    for (int i = 0; i < plates.get_plate_count(); ++i)
+        plates_before.push_back(*plates.get_plate(i)->config());
+
     nlohmann::json written = nlohmann::json::object();
     nlohmann::json errors  = nlohmann::json::object();
     for (auto it = params_it->begin(); it != params_it->end(); ++it) {
@@ -1081,6 +1232,12 @@ nlohmann::json MCPDispatcher::tool_set_slicing_params(const nlohmann::json& args
             errors[key] = "Invalid value for this setting";
             continue;
         }
+        const auto* candidate_vec = dynamic_cast<const ConfigOptionVectorBase*>(candidate.get());
+        const auto* current_vec   = dynamic_cast<const ConfigOptionVectorBase*>(current);
+        if (candidate_vec != nullptr && current_vec != nullptr && candidate_vec->size() != std::max<size_t>(1, current_vec->size())) {
+            errors[key] = "Invalid value: wrong number of values";
+            continue;
+        }
         if (!value_in_range(candidate.get(), def)) {
             errors[key] = "Value out of range (" + describe_range(def) + ")";
             continue;
@@ -1090,7 +1247,10 @@ nlohmann::json MCPDispatcher::tool_set_slicing_params(const nlohmann::json& args
         written[key] = cfg.opt_serialize(key);
     }
 
-    nlohmann::json applied = nlohmann::json::object();
+    nlohmann::json applied       = nlohmann::json::object();
+    nlohmann::json also_changed  = nlohmann::json::object();
+    nlohmann::json plate_changes = nlohmann::json::array();
+    bool           any_change    = false;
     if (!written.empty()) {
         // Tab::update() checks the settings against each other (ConfigManipulation) and may change
         // or reset them, possibly after a question the dialog interceptor answers with "no".
@@ -1112,13 +1272,30 @@ nlohmann::json MCPDispatcher::tool_set_slicing_params(const nlohmann::json& args
                 errors[it.key()] = "Bambu Studio changed this value to '" + value +
                                    "' after checking it against the other settings (see dialogs_answered_no, if any)";
         }
+
+        also_changed = changed_settings(config_before, now);
+        any_change   = !also_changed.empty();
+        for (auto it = written.begin(); it != written.end(); ++it)
+            also_changed.erase(it.key());
+        for (int i = 0; i < plates.get_plate_count() && i < static_cast<int>(plates_before.size()); ++i) {
+            const nlohmann::json changed = changed_settings(plates_before[i], *plates.get_plate(i)->config());
+            if (!changed.empty())
+                plate_changes.push_back({{"plate_index", i}, {"settings", changed}});
+        }
+        any_change = any_change || !plate_changes.empty();
     }
 
     nlohmann::json res;
     if (applied.empty() && !errors.empty())
-        res["error"] = "No setting was changed";
+        res["error"] = any_change ? "No setting has the requested value, but some settings changed. See 'errors', 'also_changed' "
+                                    "and 'plate_settings_changed'." :
+                                    "No setting was changed";
     res["success"]            = errors.empty();
     res["applied_parameters"] = applied;
+    if (!also_changed.empty())
+        res["also_changed"] = also_changed;
+    if (!plate_changes.empty())
+        res["plate_settings_changed"] = plate_changes;
     if (!errors.empty())
         res["errors"] = errors;
     return res;
@@ -1303,9 +1480,9 @@ nlohmann::json MCPDispatcher::tool_slice_project(const nlohmann::json& /*args*/)
         return {{"error", "Cannot slice: a mixed filament used on this plate is broken. Fix it in the filament list."}};
     if (plater->sidebar().has_incompatible_filament())
         return {{"error", "Cannot slice: this plate uses a filament that is flagged as incompatible with the nozzle."}};
-    if (has_post_process_scripts(*wxGetApp().preset_bundle))
-        return {{"error", "Cannot slice over MCP: the process preset has post-processing scripts, which Bambu Studio asks "
-                          "the user to confirm before slicing. Slice from Bambu Studio instead."}};
+    if (plater->needs_post_process_script_confirmation())
+        return {{"error", "Cannot slice over MCP: the process preset has post-processing scripts, and Bambu Studio has to ask "
+                          "the user first whether to run them. Slice once from Bambu Studio and answer the question."}};
 
     // Same event as the Slice button (Plater::priv::on_action_slice_plate), which prepares the
     // filament and speed tables before reslice().
@@ -1353,25 +1530,48 @@ nlohmann::json MCPDispatcher::tool_load_model(const nlohmann::json& args)
     if (!validate_model_path(file_path, path, err))
         return {{"error", err}};
 
-    Plater*    plater         = wxGetApp().plater();
+    Plater* plater = wxGetApp().plater();
+    // Bambu Studio does not add models either while it shows a G-code file.
+    if (plater->only_gcode_mode() || plater->using_exported_file())
+        return {{"error", "Cannot load a model while Bambu Studio shows a G-code file. Open or create a project first."}};
     const bool remove_objects = clear_first && !plater->model().objects.empty();
 
-    std::vector<size_t> loaded;
-    {
-        // One undo step for removing the old objects and importing the new ones; load_files() takes
-        // none of its own, and the snapshot suppresses the one of delete_all_objects_from_model().
-        Plater::TakeSnapshot snapshot(plater, remove_objects ? "Replace Objects" : "Import Object");
+    // Runs once the file has been read, so a file that cannot be loaded leaves the objects, the undo
+    // history and the slicing result alone. One undo step covers removing the old objects and
+    // importing the new ones: load_files() takes none of its own, and the snapshot suppresses the one
+    // of delete_all_objects_from_model().
+    std::optional<Plater::TakeSnapshot> snapshot;
+    std::string                         refused;
+    auto before_import = [&](const Model& model) {
+        refused = too_large_for_plate(model, plater->build_volume());
+        if (!refused.empty())
+            return false;
+        snapshot.emplace(plater, remove_objects ? "Replace Objects" : "Import Object");
         if (remove_objects)
             plater->delete_all_objects_from_model();
-        // Geometry only: settings, custom G-code and scripts stored in .3mf projects are not imported.
-        loaded = plater->load_files(std::vector<boost::filesystem::path>{path}, LoadStrategy::LoadModel);
+        return true;
+    };
+    // Geometry only: settings, custom G-code and scripts stored in .3mf projects are not imported.
+    std::vector<size_t> loaded;
+    std::exception_ptr  failure;
+    try {
+        loaded = plater->load_files(std::vector<boost::filesystem::path>{path}, LoadStrategy::LoadModel | LoadStrategy::NonInteractive,
+                                    false, before_import);
+    } catch (...) {
+        failure = std::current_exception();
+        loaded.clear();
     }
-    if (loaded.empty()) {
-        // Nothing was imported: bring the removed objects back from the snapshot taken above.
-        if (remove_objects)
-            plater->undo();
-        return {{"error", "The file could not be loaded; the project was not changed"}};
-    }
+    const bool project_changed = snapshot.has_value();
+    snapshot.reset();
+    // The import had begun: the user pressed Cancel in the progress window, or it failed half way.
+    if (loaded.empty() && project_changed)
+        plater->undo();
+    if (failure)
+        std::rethrow_exception(failure);
+    if (!refused.empty())
+        return {{"error", refused}};
+    if (loaded.empty())
+        return {{"error", "The file could not be loaded or has no geometry; the project was not changed"}};
 
     nlohmann::json res;
     res["success"]                = true;
