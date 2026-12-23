@@ -104,6 +104,22 @@ double layer_filament_x_span_mm(const PrintObject &object, size_t layer_idx, int
 
 TEST_CASE("Paint depth percentage limits side paint penetration with a minimum wall line floor", "[MultiMaterialSegmentation]")
 {
+    {
+        const PrintConfigDef &def = print_config_def;
+        const ConfigOptionDef *depth_def  = def.get("mmu_segmented_region_depth_percent");
+        const ConfigOptionDef *walls_def  = def.get("mmu_segmented_region_min_walls");
+        const ConfigOptionDef *smooth_def = def.get("mmu_segmented_region_smooth_transition");
+        REQUIRE(depth_def != nullptr);
+        REQUIRE(walls_def != nullptr);
+        REQUIRE(smooth_def != nullptr);
+        CHECK(depth_def->mode == comSimple);
+        CHECK(walls_def->mode == comSimple);
+        CHECK(smooth_def->mode == comSimple);
+        CHECK(depth_def->get_default_value<ConfigOptionPercent>()->value == 100.);
+        CHECK(walls_def->get_default_value<ConfigOptionInt>()->value == 2);
+        CHECK(smooth_def->get_default_value<ConfigOptionBool>()->value == true);
+    }
+
     // A 20x20x4 mm cube has an inscribed half-width of 10 mm and 20 layers at 0.2 mm layer height.
     // With 0.4 mm nozzle (outer wall 0.42 mm, inner wall 0.45 mm), 2 wall lines ≈ 0.82 mm and 6 wall lines ≈ 2.45 mm.
     struct Case {
