@@ -1622,6 +1622,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "mmu_segmented_region_depth_percent"
             || opt_key == "mmu_segmented_region_min_walls"
             || opt_key == "mmu_segmented_region_smooth_transition"
+            || opt_key == "mmu_segmented_region_base_filament"
             || opt_key == "mmu_segmented_region_interlocking_depth"
             || opt_key == "raft_layers"
             || opt_key == "raft_contact_distance"
@@ -2791,6 +2792,8 @@ void PrintObject::discover_vertical_shells()
 
 bool PrintObject::has_interlocking_beam() const
 {
+    if (!m_shared_regions)
+        return m_print != nullptr && m_print->default_region_config().interlocking_beam.value;
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id)
         if (this->printing_region(region_id).config().interlocking_beam.value)
             return true;
@@ -4067,6 +4070,13 @@ std::vector<unsigned int> PrintObject::object_extruders() const
             assert(extruder > 0);
             extruders.push_back(extruder - 1);
         }
+    }
+    if (m_config.mmu_segmented_region_depth_percent.value < 100. &&
+        m_config.mmu_segmented_region_base_filament.value > 0 && !this->has_interlocking_beam() && this->is_mm_painted()) {
+        const size_t num_filaments = this->print()->config().filament_diameter.size();
+        const size_t base_idx      = size_t(m_config.mmu_segmented_region_base_filament.value - 1);
+        if (base_idx < num_filaments)
+            extruders.push_back(static_cast<unsigned int>(base_idx));
     }
 #endif
     sort_remove_duplicates(extruders);

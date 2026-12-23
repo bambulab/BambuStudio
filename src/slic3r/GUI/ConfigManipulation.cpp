@@ -675,7 +675,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
 
     // BBS
     static const char* filament_slot_keys[] = { "support_filament", "support_interface_filament",
-        "wall_filament", "sparse_infill_filament", "solid_infill_filament"};
+        "wall_filament", "sparse_infill_filament", "solid_infill_filament", "mmu_segmented_region_base_filament"};
     for (int i = 0; i < sizeof(filament_slot_keys) / sizeof(filament_slot_keys[0]); i++) {
         std::string key = std::string(filament_slot_keys[i]);
         auto* opt = dynamic_cast<ConfigOptionInt*>(config->option(key, false));
@@ -1135,6 +1135,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("mmu_segmented_region_depth_percent", !use_beam_interlocking);
     toggle_line("mmu_segmented_region_min_walls", use_paint_depth_limit);
     toggle_line("mmu_segmented_region_smooth_transition", use_paint_depth_limit);
+    toggle_line("mmu_segmented_region_base_filament", use_paint_depth_limit);
     toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking);
     toggle_line("interlocking_beam_width", use_beam_interlocking);
     toggle_line("interlocking_orientation", use_beam_interlocking);

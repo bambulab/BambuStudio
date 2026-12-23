@@ -1322,6 +1322,8 @@ struct SegmentationDepthParams {
     int   min_walls          = 2;
     // Enable variable-slope dome Z-axis smoothing between adjacent layers.
     bool  smooth_transition  = true;
+    // Explicit base filament override (0 = follow object's own filament; 1..N = 1-based filament slot).
+    int   base_filament      = 0;
 };
 
 static int normalize_min_paint_walls(const int min_walls)
@@ -1393,6 +1395,8 @@ struct LayerPaintCoverage {
     std::vector<uint8_t> island_has_surface_body;
     // Base-filament regions on this layer before depth cutting.
     ExPolygons           base_regions_before_cut;
+    // True when unpainted regions (index 0) belong to a filament other than an explicit base_filament override.
+    bool                 unpainted_is_non_base = false;
 };
 
 // Keeps only connected ExPolygons of `candidates` that overlap `anchor`, so per-color Z smoothing
@@ -1446,6 +1450,26 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
     const float  depth_ratio            = std::clamp(depth_params.depth_percent, 0.f, 100.f) * 0.01f;
     const float  interlocking_scaled    = depth_params.interlocking_depth > 0.f ? float(scale_(depth_params.interlocking_depth)) : 0.f;
     const size_t num_extruders_plus_one = segmented_regions.front().size();
+    const int    base_filament          = (depth_params.base_filament > 0 && depth_params.base_filament < int(num_extruders_plus_one)) ?
+                                              depth_params.base_filament : 0;
+
+    // If an explicit base_filament override never appears on any outer surface (e.g. a dedicated internal filler),
+    // treat all non-base islands as eligible to receive the interior base core; otherwise respect per-island surface exposure.
+    bool any_layer_exposes_base = (base_filament == 0);
+    if (base_filament > 0) {
+        for (size_t z = 0; z < num_layers && !any_layer_exposes_base; ++z)
+            for (uint8_t v : coverage[z].island_has_surface_body)
+                if (v != 0) {
+                    any_layer_exposes_base = true;
+                    break;
+                }
+    }
+
+    auto is_non_base_ext = [base_filament, &coverage](const size_t z, const size_t ext) -> bool {
+        if (ext == 0)
+            return base_filament > 0 && coverage[z].unpainted_is_non_base;
+        return int(ext) != base_filament;
+    };
 
     std::vector<LayerWallMetrics> layer_metrics(num_layers);
     std::vector<ExPolygons>       safe_inner(num_layers);
@@ -1461,14 +1485,14 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
             layer_metrics[z]  = compute_layer_wall_metrics(print_object, float(layers[z]->height), depth_params.min_walls);
             const float d_min = layer_metrics[z].min_strip_depth;
 
-            bool has_paint = false;
-            for (size_t ext = 1; ext < segmented_regions[z].size(); ++ext) {
-                if (!segmented_regions[z][ext].empty()) {
-                    has_paint = true;
+            bool has_non_base = false;
+            for (size_t ext = 0; ext < segmented_regions[z].size(); ++ext) {
+                if (is_non_base_ext(z, ext) && !segmented_regions[z][ext].empty()) {
+                    has_non_base = true;
                     break;
                 }
             }
-            layer_has_paint[z] = has_paint ? 1 : 0;
+            layer_has_paint[z] = has_non_base ? 1 : 0;
 
             const ExPolygons &islands          = input_expolygons[z];
             const bool        use_interlocking = (z % 2 == 0) && (interlocking_scaled > 0.f);
@@ -1480,9 +1504,10 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                     continue;
                 append(safe_inner[z], island_safe);
 
-                const bool has_surface_body = island_idx < coverage[z].island_has_surface_body.size() &&
-                                              coverage[z].island_has_surface_body[island_idx] != 0;
-                if (!has_paint || !has_surface_body)
+                const bool has_surface_body = !any_layer_exposes_base ||
+                                              (island_idx < coverage[z].island_has_surface_body.size() &&
+                                               coverage[z].island_has_surface_body[island_idx] != 0);
+                if (!has_non_base || !has_surface_body)
                     continue;
 
                 const float r_max = compute_max_inscribed_radius({island}, d_min);
@@ -1496,7 +1521,7 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
             }
 
             if (depth_params.smooth_transition && !safe_inner[z].empty()) {
-                if (!has_paint) {
+                if (!has_non_base) {
                     raw_body_in_safe[z] = safe_inner[z];
                 } else {
                     ExPolygons body_z = coverage[z].base_regions_before_cut;
@@ -1619,7 +1644,7 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
         // Phase 2A: Global base core smoothing (base/paint transitions, geometry steps, fully painted bands).
         propagate_field(raw_body_in_safe, smoothed_extra);
 
-        // Phase 2B: Per-color independent smoothing when multiple painted accent colors are active.
+        // Phase 2B: Per-color independent smoothing when multiple non-base colors are active.
         std::vector<std::vector<ExPolygons>> color_in_safe(num_extruders_plus_one, std::vector<ExPolygons>(num_layers));
         std::vector<uint8_t>                 color_is_active(num_extruders_plus_one, 0);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
@@ -1627,8 +1652,8 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                 throw_on_cancel_callback();
                 if (!layer_has_paint[z] || safe_inner[z].empty())
                     continue;
-                for (size_t ext = 1; ext < num_extruders_plus_one; ++ext) {
-                    if (segmented_regions[z][ext].empty())
+                for (size_t ext = 0; ext < num_extruders_plus_one; ++ext) {
+                    if (!is_non_base_ext(z, ext) || segmented_regions[z][ext].empty())
                         continue;
                     ExPolygons non_base = coverage[z].base_regions_before_cut.empty() ?
                                               segmented_regions[z][ext] :
@@ -1647,7 +1672,7 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
         });
 
         size_t active_color_count = 0;
-        for (size_t ext = 1; ext < num_extruders_plus_one; ++ext) {
+        for (size_t ext = 0; ext < num_extruders_plus_one; ++ext) {
             for (size_t z = 0; z < num_layers; ++z) {
                 if (!color_in_safe[ext][z].empty()) {
                     color_is_active[ext] = 1;
@@ -1659,7 +1684,7 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
 
         if (active_color_count >= 2) {
             color_smoothed_extra.resize(num_extruders_plus_one);
-            for (size_t ext = 1; ext < num_extruders_plus_one; ++ext) {
+            for (size_t ext = 0; ext < num_extruders_plus_one; ++ext) {
                 if (!color_is_active[ext])
                     continue;
                 // Complement of color `ext` inside safe_inner: wherever color `ext` is absent on a layer,
@@ -1705,27 +1730,32 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                 continue;
             const ExPolygons global_cut_mask = intersection_ex(total_base, safe_inner[z]);
 
-            for (size_t extruder_idx = 1; extruder_idx < num_extruders_plus_one; ++extruder_idx) {
-                if (segmented_regions[z][extruder_idx].empty())
+            ExPolygons added_to_base;
+            for (size_t extruder_idx = 0; extruder_idx < num_extruders_plus_one; ++extruder_idx) {
+                if (!is_non_base_ext(z, extruder_idx) || segmented_regions[z][extruder_idx].empty())
                     continue;
                 const bool has_per_color = extruder_idx < color_smoothed_extra.size() &&
                                            z < color_smoothed_extra[extruder_idx].size() &&
                                            !color_smoothed_extra[extruder_idx][z].empty();
+                ExPolygons active_mask;
                 if (!has_per_color) {
-                    if (!global_cut_mask.empty())
-                        segmented_regions[z][extruder_idx] = diff_ex(segmented_regions[z][extruder_idx], global_cut_mask);
-                    continue;
+                    active_mask = global_cut_mask;
+                } else {
+                    ExPolygons cand_base = total_base;
+                    append(cand_base, color_smoothed_extra[extruder_idx][z]);
+                    cand_base   = opening_ex(union_ex(cand_base), layer_metrics[z].min_core_radius);
+                    cand_base   = filter_overlapping_islands(cand_base, total_base);
+                    active_mask = intersection_ex(cand_base, safe_inner[z]);
                 }
-
-                ExPolygons cand_base = total_base;
-                append(cand_base, color_smoothed_extra[extruder_idx][z]);
-                cand_base = opening_ex(union_ex(cand_base), layer_metrics[z].min_core_radius);
-                // Only keep base pockets connected to the layer's real base core so purely multi-color
-                // islands with zero base filament never get phantom base islands injected.
-                cand_base = filter_overlapping_islands(cand_base, total_base);
-                const ExPolygons color_cut_mask = intersection_ex(cand_base, safe_inner[z]);
-                if (!color_cut_mask.empty())
-                    segmented_regions[z][extruder_idx] = diff_ex(segmented_regions[z][extruder_idx], color_cut_mask);
+                if (active_mask.empty())
+                    continue;
+                if (base_filament > 0)
+                    append(added_to_base, intersection_ex(segmented_regions[z][extruder_idx], active_mask));
+                segmented_regions[z][extruder_idx] = diff_ex(segmented_regions[z][extruder_idx], active_mask);
+            }
+            if (base_filament > 0 && !added_to_base.empty()) {
+                append(segmented_regions[z][size_t(base_filament)], std::move(added_to_base));
+                segmented_regions[z][size_t(base_filament)] = union_ex(segmented_regions[z][size_t(base_filament)]);
             }
         }
     });
@@ -2977,20 +3007,60 @@ std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(con
         float(obj_cfg.mmu_segmented_region_interlocking_depth.value),
         float(obj_cfg.mmu_segmented_region_depth_percent.value),
         obj_cfg.mmu_segmented_region_min_walls.value,
-        obj_cfg.mmu_segmented_region_smooth_transition.value
+        obj_cfg.mmu_segmented_region_smooth_transition.value,
+        obj_cfg.mmu_segmented_region_base_filament.value
     };
-    const bool use_depth_percent = !interlocking_beam && depth_params.depth_percent < 100.f;
+    const bool use_depth_percent   = !interlocking_beam && depth_params.depth_percent < 100.f;
+    const int  valid_base_override = (use_depth_percent && depth_params.base_filament > 0 && depth_params.base_filament <= int(num_extruders)) ?
+                                         depth_params.base_filament : 0;
     std::vector<LayerPaintCoverage> paint_coverage(use_depth_percent ? num_layers : 0);
 
     BOOST_LOG_TRIVIAL(debug) << "MM segmentation - layers segmentation in parallel - begin";
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&edge_grids, &input_for_edge_grid, &layers, &painted_lines, &segmented_regions, &num_extruders, use_depth_percent, &paint_coverage, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&edge_grids, &input_for_edge_grid, &layers, &painted_lines, &segmented_regions, &num_extruders, use_depth_percent, valid_base_override, &paint_coverage, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             throw_on_cancel_callback();
             if (painted_lines[layer_idx].empty()) {
                 if (use_depth_percent) {
-                    LayerPaintCoverage &cov = paint_coverage[layer_idx];
-                    cov.island_has_surface_body.assign(input_for_edge_grid[layer_idx].size(), 1);
-                    cov.base_regions_before_cut = input_for_edge_grid[layer_idx];
+                    LayerPaintCoverage &cov     = paint_coverage[layer_idx];
+                    const ExPolygons   &islands = input_for_edge_grid[layer_idx];
+                    if (valid_base_override == 0) {
+                        cov.island_has_surface_body.assign(islands.size(), 1);
+                        cov.base_regions_before_cut = islands;
+                    } else {
+                        cov.island_has_surface_body.assign(islands.size(), 0);
+                        std::vector<std::pair<int, BoundingBox>> active_region_filaments;
+                        int uniform_base_filament = -1;
+                        for (const LayerRegion *lr : layers[layer_idx]->regions()) {
+                            if (lr->slices.empty())
+                                continue;
+                            const int fid = lr->region().config().wall_filament.value;
+                            if (uniform_base_filament == -1)
+                                uniform_base_filament = fid;
+                            else if (uniform_base_filament != fid)
+                                uniform_base_filament = 0;
+                            active_region_filaments.emplace_back(fid, get_extents(lr->slices.surfaces));
+                        }
+                        for (size_t island_idx = 0; island_idx < islands.size(); ++island_idx) {
+                            bool matches_base = (uniform_base_filament == valid_base_override);
+                            if (uniform_base_filament == 0) {
+                                const BoundingBox ibb = get_extents(islands[island_idx]);
+                                bool any_match = false, any_other = false;
+                                for (const auto &[fid, rbb] : active_region_filaments)
+                                    if (rbb.overlap(ibb)) {
+                                        if (fid == valid_base_override) any_match = true;
+                                        else                            any_other = true;
+                                    }
+                                matches_base = any_match && !any_other;
+                            }
+                            if (matches_base) {
+                                cov.island_has_surface_body[island_idx] = 1;
+                                cov.base_regions_before_cut.push_back(islands[island_idx]);
+                            } else {
+                                cov.unpainted_is_non_base = true;
+                                segmented_regions[layer_idx][0].push_back(islands[island_idx]);
+                            }
+                        }
+                    }
                 }
                 continue;
             }
@@ -3067,7 +3137,11 @@ std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(con
                             std::sort(island_base_ids.begin(), island_base_ids.end());
                             island_base_ids.erase(std::unique(island_base_ids.begin(), island_base_ids.end()), island_base_ids.end());
                         }
-                        auto is_body_color = [&island_base_ids](const int color) {
+                        const bool default_matches_base = (valid_base_override == 0) ||
+                                                          (island_base_ids.size() == 1 && island_base_ids.front() == valid_base_override);
+                        auto is_body_color = [valid_base_override, default_matches_base, &island_base_ids](const int color) {
+                            if (valid_base_override > 0)
+                                return color == valid_base_override || (color == 0 && default_matches_base);
                             return color == 0 || std::find(island_base_ids.begin(), island_base_ids.end(), color) != island_base_ids.end();
                         };
 
@@ -3084,18 +3158,37 @@ std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(con
                     }
 
                     // Collect base-filament regions on this layer before depth cutting.
-                    if (!segmented_regions[layer_idx][0].empty())
-                        append(cov.base_regions_before_cut, segmented_regions[layer_idx][0]);
-                    if (uniform_base_filament > 0 && size_t(uniform_base_filament) < segmented_regions[layer_idx].size() &&
-                        !segmented_regions[layer_idx][size_t(uniform_base_filament)].empty()) {
-                        append(cov.base_regions_before_cut, segmented_regions[layer_idx][size_t(uniform_base_filament)]);
-                    } else if (uniform_base_filament == 0) {
-                        for (const LayerRegion *lr : layers[layer_idx]->regions()) {
-                            if (lr->slices.empty())
-                                continue;
-                            const int fid = lr->region().config().wall_filament.value;
-                            if (fid > 0 && size_t(fid) < segmented_regions[layer_idx].size() && !segmented_regions[layer_idx][size_t(fid)].empty())
-                                append(cov.base_regions_before_cut, intersection_ex(segmented_regions[layer_idx][size_t(fid)], to_expolygons(lr->slices.surfaces)));
+                    if (valid_base_override == 0) {
+                        if (!segmented_regions[layer_idx][0].empty())
+                            append(cov.base_regions_before_cut, segmented_regions[layer_idx][0]);
+                        if (uniform_base_filament > 0 && size_t(uniform_base_filament) < segmented_regions[layer_idx].size() &&
+                            !segmented_regions[layer_idx][size_t(uniform_base_filament)].empty()) {
+                            append(cov.base_regions_before_cut, segmented_regions[layer_idx][size_t(uniform_base_filament)]);
+                        } else if (uniform_base_filament == 0) {
+                            for (const LayerRegion *lr : layers[layer_idx]->regions()) {
+                                if (lr->slices.empty())
+                                    continue;
+                                const int fid = lr->region().config().wall_filament.value;
+                                if (fid > 0 && size_t(fid) < segmented_regions[layer_idx].size() && !segmented_regions[layer_idx][size_t(fid)].empty())
+                                    append(cov.base_regions_before_cut, intersection_ex(segmented_regions[layer_idx][size_t(fid)], to_expolygons(lr->slices.surfaces)));
+                            }
+                        }
+                    } else {
+                        if (size_t(valid_base_override) < segmented_regions[layer_idx].size() &&
+                            !segmented_regions[layer_idx][size_t(valid_base_override)].empty())
+                            append(cov.base_regions_before_cut, segmented_regions[layer_idx][size_t(valid_base_override)]);
+                        if (!segmented_regions[layer_idx][0].empty()) {
+                            if (uniform_base_filament == valid_base_override) {
+                                append(cov.base_regions_before_cut, segmented_regions[layer_idx][0]);
+                            } else {
+                                cov.unpainted_is_non_base = true;
+                                if (uniform_base_filament == 0) {
+                                    for (const LayerRegion *lr : layers[layer_idx]->regions()) {
+                                        if (!lr->slices.empty() && lr->region().config().wall_filament.value == valid_base_override)
+                                            append(cov.base_regions_before_cut, intersection_ex(segmented_regions[layer_idx][0], to_expolygons(lr->slices.surfaces)));
+                                    }
+                                }
+                            }
                         }
                     }
                 }

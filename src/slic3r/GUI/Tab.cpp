@@ -3482,6 +3482,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("mmu_segmented_region_depth_percent");
         optgroup->append_single_option_line("mmu_segmented_region_min_walls");
         optgroup->append_single_option_line("mmu_segmented_region_smooth_transition");
+        optgroup->append_single_option_line("mmu_segmented_region_base_filament");
         optgroup->append_single_option_line("mmu_segmented_region_interlocking_depth");
         optgroup->append_single_option_line("interlocking_beam_width");
         optgroup->append_single_option_line("interlocking_orientation");
