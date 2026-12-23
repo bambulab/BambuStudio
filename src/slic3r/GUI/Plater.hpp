@@ -1,6 +1,7 @@
 #ifndef slic3r_Plater_hpp_
 #define slic3r_Plater_hpp_
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -463,6 +464,8 @@ public:
     std::vector<size_t> physical_filament_config_indices() const;
 
     void reset_post_process_script_choice();
+    // True when reslice() would first ask whether to run the preset's post-processing scripts.
+    bool needs_post_process_script_confirmation();
     void reset_flags_when_new_or_close_project();
     int new_project(bool skip_confirm = false, bool silent = false, const wxString &project_name = wxString());
     // BBS: save & backup
@@ -534,7 +537,10 @@ public:
     static wxString get_slice_warning_string(GCodeProcessorResult::SliceWarning& warning);
 
     // BBS: restore
-    std::vector<size_t> load_files(const std::vector<boost::filesystem::path>& input_files, LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig,  bool ask_multi = false);
+    // before_import runs for a single input file once it has been read and has geometry, before the
+    // project is changed. It gets the model that was read; returning false stops the import.
+    std::vector<size_t> load_files(const std::vector<boost::filesystem::path>& input_files, LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig,  bool ask_multi = false,
+                                   std::function<bool(const Model&)> before_import = {});
     // To be called when providing a list of files to the GUI slic3r on command line.
     std::vector<size_t> load_files(const std::vector<std::string>& input_files, LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig,  bool ask_multi = false);
     // to be called on drag and drop

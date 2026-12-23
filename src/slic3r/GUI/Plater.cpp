@@ -10754,7 +10754,8 @@ public:
 
     // BBS: backup & restore
     using LoadProgressCallback = std::function<bool(int, const wxString&)>;
-    std::vector<size_t> load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi = false);
+    std::vector<size_t> load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi = false,
+                                   std::function<bool(const Model&)> before_import = {});
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false,
                                            bool split_object = false, LoadProgressCallback progress_callback = {});
 
@@ -12296,7 +12297,8 @@ void read_binary_stl(const std::string& filename, std::string& model_id, std::st
 }
 
 // BBS: backup & restore
-std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi)
+std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
+                                             std::function<bool(const Model&)> before_import)
 {
     std::vector<size_t> empty_result;
     bool dlg_cont = true;
@@ -12328,6 +12330,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     const bool open_as_project = load_config;
     bool imperial_units = strategy & LoadStrategy::ImperialUnits;
     bool silence = strategy & LoadStrategy::Silence;
+    const bool non_interactive = strategy & LoadStrategy::NonInteractive;
 
     BOOST_LOG_TRIVIAL(info) << boost::format("load_model %1%, load_config %2%, input_files size %3%")%load_model %load_config %input_files.size();
 
@@ -12431,6 +12434,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         bool has_3mf_textures = false;
         bool has_file_unit = false;
         En3mfType en_3mf_file_type = En3mfType::From_BBS;
+        // With before_import, the changes the .3mf branch makes to the project wait until it has agreed.
+        bool missing_filaments_wait = false;
+        bool reload_plates_wait     = false;
         auto add_missing_filaments = [this, &model]() {
             std::set<int> extruderIds;
             for (ModelObject *o : model.objects) {
@@ -12570,8 +12576,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // Other non-Bambu models may open the color import dialog, which adds only the filaments the user
                     // confirms there, so their filaments are added below once it is known the dialog is not shown.
                     const bool defer_filament_add = load_model && en_3mf_file_type == En3mfType::From_Other;
-                    if (need_filament_add && !defer_filament_add)
-                        add_missing_filaments();
+                    if (need_filament_add && !defer_filament_add) {
+                        if (before_import)
+                            missing_filaments_wait = true;
+                        else
+                            add_missing_filaments();
+                    }
 
                     std::string import_project_action = wxGetApp().app_config->get("import_project_action");
                     LoadType load_type;
@@ -12724,6 +12734,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             release_PlateData_list(plate_data);
                             sidebar->obj_list()->reload_all_plates();
                             q->suppress_background_process(true);
+                        } else if (before_import) {
+                            reload_plates_wait = true;
                         } else {
                             partplate_list.reload_all_objects();
                         }
@@ -13158,8 +13170,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 Slic3r::GUI::show_info(nullptr, _L("Name of components inside step file is not UTF8 format!") + "\n\n" + _L("The name may show garbage characters!"),
                                                     _L("Attention!"));
                         },
-                        [this, &path, &is_user_cancel, &linear, &angle, &split_compound](Slic3r::Step& file, double& linear_value, double& angle_value, bool& is_split)-> int {
-                            if (wxGetApp().app_config->get_bool("enable_step_mesh_setting")) {
+                        [this, &path, &is_user_cancel, &linear, &angle, &split_compound, non_interactive](Slic3r::Step& file, double& linear_value, double& angle_value, bool& is_split)-> int {
+                            if (!non_interactive && wxGetApp().app_config->get_bool("enable_step_mesh_setting")) {
                                 StepMeshDialog mesh_dlg(nullptr, file, linear, angle);
                                 if (mesh_dlg.ShowModal() == wxID_OK) {
                                     linear_value = mesh_dlg.get_linear_defletion();
@@ -13409,8 +13421,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // Opened as a project: take over the source's filament list so its mixed filament ids
                     // stay valid; an import (even into an empty scene) keeps the current list.
                     const bool replace_filaments = open_as_project && total_files == 1 && q->model().objects.empty() && !external_mixed.empty();
-                    if (!load_config && !(replace_filaments && apply_external_mixed_filaments(sidebar, external_mixed)))
-                        add_missing_filaments();
+                    if (!load_config && !(replace_filaments && apply_external_mixed_filaments(sidebar, external_mixed))) {
+                        if (before_import)
+                            missing_filaments_wait = true;
+                        else
+                            add_missing_filaments();
+                    }
                 }
             }
 
@@ -13551,6 +13567,17 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             if (type_3mf && !is_project_file && !load_old_project)
                 // if (type_3mf && !is_project_file)
                 model.center_instances_around_point(this->bed.build_volume().bed_center());
+            if (before_import && (model.objects.empty() || !before_import(model))) {
+                q->skip_thumbnail_invalid = false;
+                return empty_result;
+            }
+            if (missing_filaments_wait)
+                add_missing_filaments();
+            if (reload_plates_wait)
+                partplate_list.reload_all_objects();
+            // Matching colors to filaments takes the texture dialog; without it, import the geometry.
+            if (non_interactive)
+                model.texture_mesh.reset();
             // BBS: add auxiliary files logic
             // BBS: backup & restore
             if (load_aux) {
@@ -13804,6 +13831,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             cur_plate->translate_all_instance(new_origin - cur_origin);
         }
         partplate_list.reset_size(current_width, current_depth, current_height, true, true);
+    }
+
+    // Nothing was imported: leave the view, the selection and the design ids of the project alone.
+    if (before_import && obj_idxs.empty()) {
+        q->skip_thumbnail_invalid = false;
+        return empty_result;
     }
 
     //BBS: add gcode loading logic in the end
@@ -26514,12 +26547,13 @@ void Plater::force_update_all_plate_thumbnails()
 }
 
 // BBS: backup
-std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi) {
+std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
+                                       std::function<bool(const Model&)> before_import) {
     //BBS: wish to reset state when load a new file
     p->m_slice_all_only_has_gcode = false;
     //BBS: wish to reset all plates stats item selected state when load a new file
     p->preview->get_canvas3d()->reset_select_plate_toolbar_selection();
-    return p->load_files(input_files, strategy, ask_multi);
+    return p->load_files(input_files, strategy, ask_multi, std::move(before_import));
 }
 
 // To be called when providing a list of files to the GUI slic3r on command line.
@@ -28947,6 +28981,13 @@ void plater_save_post_process_script_choice(bool skip)
     wxGetApp().app_config->set(POST_PROCESS_SCRIPT_CHOICE_KEY, skip ? "do_not_execute" : "execute");
 }
 } // namespace
+
+bool Plater::needs_post_process_script_confirmation()
+{
+    return printer_technology() == ptFFF && !only_gcode_mode() && !is_gcode_3mf() &&
+           plater_has_nonempty_post_process_scripts(*wxGetApp().preset_bundle) &&
+           !p->m_post_process_script_skip_choice && !plater_saved_post_process_script_skip_choice();
+}
 
 //BBS: add multiple plate reslice logic
 void Plater::reslice()

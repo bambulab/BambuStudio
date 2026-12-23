@@ -239,6 +239,7 @@ Model Model::read_from_step(const std::string&                                  
     bool is_cb_cancel = false;
     Step::Step_Status status;
     Step step_file(input_file, stepFn);
+    step_file.set_refuse_other_files(options & LoadStrategy::NonInteractive);
     status = step_file.load();
     if(status != Step::Step_Status::LOAD_SUCCESS) {
         goto _finished;
@@ -266,6 +267,8 @@ _finished:
         }
         case Step::Step_Status::LOAD_ERROR:
             throw Slic3r::RuntimeError(_L("Loading of a model file failed."));
+        case Step::Step_Status::REFERS_TO_OTHER_FILES:
+            throw Slic3r::RuntimeError(_L("This STEP file refers to other files. Import it in Bambu Studio to load them."));
         case Step::Step_Status::MESH_ERROR:
             throw Slic3r::RuntimeError(_L("Meshing of a model file failed or no valid shape."));
         default:
@@ -347,7 +350,8 @@ Model Model::read_from_file(const std::string&                                  
     else if (boost::algorithm::iends_with(input_file, ".obj")) {
         ObjInfo                 obj_info;
         ObjParser::MtlData      mtl_data;
-        result = load_obj(input_file.c_str(), &model, obj_info, message, nullptr, (is_xxx && *is_xxx) ? true : false, &mtl_data);
+        const bool              geometry_only = options & LoadStrategy::NonInteractive;
+        result = load_obj(input_file.c_str(), &model, obj_info, message, nullptr, (is_xxx && *is_xxx) ? true : false, &mtl_data, geometry_only);
         if (result){
             if (obj_info.has_uv_png && !obj_info.uvs.empty() && !model.objects.empty()) {
                 // Same mapping as AssimpImport: (x, y, z) -> (x, -z, y).
@@ -367,7 +371,7 @@ Model Model::read_from_file(const std::string&                                  
                 }
                 auto tex_mesh = std::make_shared<TexturedMesh>();
                 std::string obj_dir = boost::filesystem::path(input_file).parent_path().string();
-                if (obj_to_textured_mesh(obj_info,
+                if (!geometry_only && obj_to_textured_mesh(obj_info,
                         model.objects.back()->volumes[0]->mesh().its,
                         mtl_data, obj_dir, *tex_mesh)) {
                     model.texture_mesh = tex_mesh;
