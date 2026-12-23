@@ -689,7 +689,7 @@ TEST_CASE("Smooth paint depth transition bevels below top penetration layers at 
             {"mmu_segmented_region_smooth_transition", smooth ? "1" : "0"},
         });
 
-        TriangleMesh lower = make_cube(20., 20., 6.);
+        TriangleMesh lower = make_cube(20., 20., 8.);
         TriangleMesh upper = make_cube(10., 20., 4.);
         const auto   lbb   = lower.bounding_box();
         const auto   ubb   = upper.bounding_box();
@@ -723,11 +723,11 @@ TEST_CASE("Smooth paint depth transition bevels below top penetration layers at 
         REQUIRE(print.objects().size() == 1);
         PrintObject &object = *print.get_object(0);
         object.slice();
-        REQUIRE(object.layers().size() == 50);
+        REQUIRE(object.layers().size() == 60);
         return std::array<double, 4>{
-            layer_filament_x_span_mm(object, 27, 2),
+            layer_filament_x_span_mm(object, 37, 2),
+            layer_filament_x_span_mm(object, 36, 2),
             layer_filament_x_span_mm(object, 26, 2),
-            layer_filament_x_span_mm(object, 24, 2),
             layer_filament_x_span_mm(object, 5, 2)
         };
     };
@@ -737,9 +737,9 @@ TEST_CASE("Smooth paint depth transition bevels below top penetration layers at 
     CHECK(off[0] >= 9.5);
     CHECK(on[0]  >= 9.5);
     CHECK(off[1] < 1.2);
-    CHECK(on[1]  > 3.0);
-    CHECK(on[1]  < on[0]);
+    CHECK(on[1]  > 8.0);
     CHECK(on[2]  < on[1]);
+    CHECK(on[2]  > 2.5);
     CHECK(on[3]  < 1.2);
 
     // Part B: Flat top-painted cube with NO side paint below must NOT inject Extruder 2 below top penetration layers.
