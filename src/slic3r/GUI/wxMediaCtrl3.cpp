@@ -571,7 +571,8 @@ void wxMediaCtrl3::PlayThread()
 
         Bambu_Tunnel tunnel = nullptr;
         auto t0 = std::chrono::steady_clock::now();
-        int error = Bambu_Create(&tunnel, m_url->BuildURI().ToUTF8());
+        const std::string uri = url->BuildURI().utf8_string();
+        int error = Bambu_Create(&tunnel, uri.c_str());
         if (error == 0) m_tunnel.store(tunnel);
         if (error == 0) {
             Bambu_SetLogger(tunnel, &wxMediaCtrl3::bambu_log, this);
@@ -587,7 +588,7 @@ void wxMediaCtrl3::PlayThread()
                                        &wxMediaCtrl3::on_player_track_event,
                                        &m_track_channel);
             }
-            error = Bambu_Open(tunnel);
+            error = bambulib_open(this, tunnel, uri.c_str());
             auto t1 = std::chrono::steady_clock::now();
             BOOST_LOG_TRIVIAL(info) << "wxMediaCtrl3: Bambu_Open took "
                                     << std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count() << "ms, error=" << error;
