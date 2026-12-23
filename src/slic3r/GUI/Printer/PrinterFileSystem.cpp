@@ -18,6 +18,10 @@
 #include "nlohmann/json.hpp"
 
 #include <cstring>
+#ifdef __linux__
+#include <mutex>
+#include <syslog.h>
+#endif
 #include "libslic3r/Log.hpp"
 
 #ifndef NDEBUG
@@ -1758,7 +1762,7 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
             if (ret == 0) {
 
                 Bambu_SetLogger(tunnel, DumpLog, this);
-                ret = Bambu_Open(tunnel);
+                ret = bambulib_open(this, tunnel, url.c_str());
             }
 
             if (ret == 0)
@@ -1907,3 +1911,31 @@ void StaticBambuLib::release()
 
 extern "C" BambuLib *bambulib_get() {
     return &StaticBambuLib::get(); }
+
+extern "C" int bambulib_open(const BambuLib *lib, Bambu_Tunnel tunnel, const char *url)
+{
+#ifdef __linux__
+    if (!boost::starts_with(url, "bambu:///agora?"))
+        return lib->Bambu_Open(tunnel);
+
+    // The Agora SDK logs a diagnostic at LOG_EMERG when loaded by Bambu_Open,
+    // causing journald to broadcast it to all terminals (#10820). The mask is
+    // process-wide: share it across overlapping opens without serializing I/O.
+    static std::mutex mask_mutex;
+    static unsigned active_opens = 0;
+    static int saved_mask;
+    {
+        std::lock_guard<std::mutex> lock(mask_mutex);
+        if (active_opens++ == 0) {
+            saved_mask = setlogmask(0);
+            setlogmask(saved_mask & ~LOG_MASK(LOG_EMERG));
+        }
+    }
+    Slic3r::ScopeGuard restore([] {
+        std::lock_guard<std::mutex> lock(mask_mutex);
+        if (--active_opens == 0)
+            setlogmask(saved_mask);
+    });
+#endif
+    return lib->Bambu_Open(tunnel);
+}
