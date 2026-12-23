@@ -8229,7 +8229,35 @@
             "fila_color": [
                 "#000000FF"
             ]
-        }
+        },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Black" }, "color_code": "", "fila_color": ["#000000FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "White" }, "color_code": "", "fila_color": ["#FFFFFFFF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Clear" }, "color_code": "", "fila_color": ["#E8F4F8FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Gray" }, "color_code": "", "fila_color": ["#CDCFD5FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Pink" }, "color_code": "", "fila_color": ["#FFA3C6FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Orange" }, "color_code": "", "fila_color": ["#FF8B47FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Grass Green" }, "color_code": "", "fila_color": ["#B1FF0AFF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Translucent Blue" }, "color_code": "", "fila_color": ["#386DFFFF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Translucent Red" }, "color_code": "", "fila_color": ["#C00000FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Translucent Green" }, "color_code": "", "fila_color": ["#00E691FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Translucent Purple" }, "color_code": "", "fila_color": ["#8014C8FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Translucent Orange" }, "color_code": "", "fila_color": ["#FA4616FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Neon Magenta" }, "color_code": "", "fila_color": ["#FB23AFFF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Pastel Rose" }, "color_code": "", "fila_color": ["#F5D0B7FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Luminous Pink" }, "color_code": "", "fila_color": ["#DCDCE4FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Neon Yellow" }, "color_code": "", "fila_color": ["#FEF71DFF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Luminous Electric Indigo" }, "color_code": "", "fila_color": ["#C3D3E0FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Luminous Blue" }, "color_code": "", "fila_color": ["#E9E7E7FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Luminous Green" }, "color_code": "", "fila_color": ["#ECF2E9FF"] },
+        { "fila_color_code": "", "fila_id": "GFU90", "fila_color_type": "单色", "fila_type": "High Speed TPU", "fila_color_name": { "en": "Luminous Orange" }, "color_code": "", "fila_color": ["#E8E8E8FF"] },
+        { "fila_color_code": "", "fila_id": "GFG90", "fila_color_type": "单色", "fila_type": "Hyper PETG-CF", "fila_color_name": { "en": "Black" }, "color_code": "", "fila_color": ["#000000FF"] },
+        { "fila_color_code": "", "fila_id": "GFG90", "fila_color_type": "单色", "fila_type": "Hyper PETG-CF", "fila_color_name": { "en": "Rocks Red Milk" }, "color_code": "", "fila_color": ["#653024FF"] },
+        { "fila_color_code": "", "fila_id": "GFG90", "fila_color_type": "单色", "fila_type": "Hyper PETG-CF", "fila_color_name": { "en": "Timber Green" }, "color_code": "", "fila_color": ["#32464DFF"] },
+        { "fila_color_code": "", "fila_id": "GFG90", "fila_color_type": "单色", "fila_type": "Hyper PETG-CF", "fila_color_name": { "en": "Caramel Brown Coffee" }, "color_code": "", "fila_color": ["#774212FF"] },
+        { "fila_color_code": "", "fila_id": "GFG90", "fila_color_type": "单色", "fila_type": "Hyper PETG-CF", "fila_color_name": { "en": "Phantom Purple" }, "color_code": "", "fila_color": ["#403845FF"] },
+        { "fila_color_code": "", "fila_id": "GFG90", "fila_color_type": "单色", "fila_type": "Hyper PETG-CF", "fila_color_name": { "en": "Dusk Blue" }, "color_code": "", "fila_color": ["#475D76FF"] },
+        { "fila_color_code": "", "fila_id": "GFG90", "fila_color_type": "单色", "fila_type": "Hyper PETG-CF", "fila_color_name": { "en": "Tea Brown" }, "color_code": "", "fila_color": ["#6F5D58FF"] },
+        { "fila_color_code": "", "fila_id": "GFG90", "fila_color_type": "单色", "fila_type": "Hyper PETG-CF", "fila_color_name": { "en": "Night Gray" }, "color_code": "", "fila_color": ["#3D3935FF"] }
     ],
-    "total": 342
+    "total": 370
 }
