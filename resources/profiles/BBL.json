@@ -9539,6 +9539,14 @@
             "name": "Generic TPU for AMS @BBL X2D 0.4 nozzle",
             "sub_path": "filament/Generic TPU for AMS @BBL X2D 0.4 nozzle.json"
         },
+     {
+         "name": "Siraya Tech TPU 85A @base",
+         "sub_path": "filament/SirayaTech/Siraya Tech TPU 85A @base.json"
+     },
+     {
+         "name": "Siraya Tech TPU 85A @BBL H3C",
+         "sub_path": "filament/SirayaTech/Siraya Tech TPU 85A @BBL H3C.json"
+     },
         {
             "name": "Generic TPU(2.85mm) @base",
             "sub_path": "filament/Generic TPU(2.85mm) @base.json"
