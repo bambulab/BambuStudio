@@ -1,0 +1,64 @@
+{
+    "type": "filament",
+    "name": "Fillamentum NonOilen @BBL H2C 0.4 nozzle",
+    "inherits": "Generic PLA @BBL H2C 0.4 nozzle",
+    "from": "system",
+    "filament_id": "GFL90",
+    "setting_id": "GFSL90_00",
+    "instantiation": "true",
+    "description": "Unverified starting profile for Fillamentum NonOilen. Calibrate for the filament and printer; use a brim for large parts.",
+    "filament_vendor": [
+        "Fillamentum"
+    ],
+    "filament_density": [
+        "1.20"
+    ],
+    "additional_cooling_fan_speed": [
+        "0"
+    ],
+    "eng_plate_temp": [
+        "50"
+    ],
+    "eng_plate_temp_initial_layer": [
+        "50"
+    ],
+    "effect_plate_temp": [
+        "50"
+    ],
+    "effect_plate_temp_initial_layer": [
+        "50"
+    ],
+    "hot_plate_temp": [
+        "50"
+    ],
+    "hot_plate_temp_initial_layer": [
+        "50"
+    ],
+    "textured_plate_temp": [
+        "50"
+    ],
+    "textured_plate_temp_initial_layer": [
+        "50"
+    ],
+    "filament_max_volumetric_speed": [
+        "4",
+        "4",
+        "4"
+    ],
+    "nozzle_temperature": [
+        "180",
+        "180",
+        "180"
+    ],
+    "nozzle_temperature_initial_layer": [
+        "180",
+        "180",
+        "180"
+    ],
+    "nozzle_temperature_range_low": [
+        "170"
+    ],
+    "nozzle_temperature_range_high": [
+        "195"
+    ]
+}
