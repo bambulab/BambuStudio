@@ -554,6 +554,11 @@ void GuideFrame::OnScriptMessage(wxWebViewEvent &evt)
             m_Res["sequence_id"] = "10001";
             m_Res["response"]        = m_ProfileJson;
             m_Res["response"]["region_selected"] = m_Region;
+            // Only saved user presets can keep the printer list usable after closing a project.
+            const auto &printers = wxGetApp().preset_bundle->printers;
+            m_Res["response"]["custom_printer_count"] = std::count_if(printers.begin(), printers.end(), [](const Preset &preset) {
+                return preset.is_user() && preset.is_visible && !preset.is_external;
+            });
 
             //wxString strJS = wxString::Format("HandleStudio(%s)", m_Res.dump(-1, ' ', false, json::error_handler_t::ignore));
             wxString strJS = wxString::Format("HandleStudio(%s)", m_Res.dump(-1, ' ', true));

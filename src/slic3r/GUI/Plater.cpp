@@ -1160,7 +1160,7 @@ struct Sidebar::priv
      *
      * \return false if no preset matches or the switch was rejected
      */
-    bool switch_diameter(const wxString &diameter);
+    bool switch_diameter(const wxString &diameter, bool syncing = false);
     /**
      * \brief Diameter picked on the left/right extruder groups
      *
@@ -3160,7 +3160,30 @@ void ExtruderGroup::sync_ams(MachineObject const *obj, std::vector<DevAms *> con
         update_ams();
 }
 
-bool Sidebar::priv::switch_diameter(const wxString &diameter)
+// Sync identifies hardware by a system preset. Keep local overrides when that
+// preset has exactly one matching saved child, or the user already selected one.
+static Preset *preferred_sync_printer(PrinterPresetCollection &printers, Preset *target)
+{
+    if (!target || !target->is_system)
+        return target;
+
+    Preset *match = nullptr;
+    bool ambiguous = false;
+    for (Preset &candidate : printers) {
+        if (!candidate.is_visible || !candidate.is_user() || candidate.is_external ||
+            candidate.inherits() != target->name ||
+            candidate.config.opt_string("printer_model") != target->config.opt_string("printer_model") ||
+            candidate.config.opt_string("printer_variant") != target->config.opt_string("printer_variant"))
+            continue;
+        if (candidate.name == printers.get_selected_preset_name())
+            return &candidate;
+        ambiguous |= match != nullptr;
+        match = &candidate;
+    }
+    return match && !ambiguous ? match : target;
+}
+
+bool Sidebar::priv::switch_diameter(const wxString &diameter, bool syncing)
 {
     PERF_TRACE("switch diameter");
 
@@ -3170,6 +3193,8 @@ bool Sidebar::priv::switch_diameter(const wxString &diameter)
         dlg.ShowModal();
         return false;
     }
+    if (syncing)
+        preset = preferred_sync_printer(wxGetApp().preset_bundle->printers, preset);
     preset->is_visible = true; // force visible
     return wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(preset->name);
 }
@@ -3437,6 +3462,10 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
                 }
             }
 
+            else {
+                target_preset = preferred_sync_printer(preset_bundle->printers, target_preset);
+            }
+
             // Guard the select_preset() cascade until the real per-slot diameters are written.
             is_syncing_extruder_list_model_switch = true;
             this->plater->update_objects_position_when_select_preset([target_preset]() {
@@ -3575,7 +3604,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
         preset_bundle->block_filament_fallback_substitution = true;
         is_switching_diameter = true;
         if (target_diameter)
-            switch_diameter(*target_diameter);
+            switch_diameter(*target_diameter, true);
         if (one_nozzle_per_extruder)
             refresh_dual_extruder_nozzles();
         // With the nozzle view, mismatched nozzles stay as the machine reports them. Without it, the user
@@ -3624,7 +3653,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
 
             is_switching_diameter = true;
             preset_bundle->block_filament_fallback_substitution = true;
-            switch_diameter(single_extruder->combo_diameter->GetValue());
+            switch_diameter(single_extruder->combo_diameter->GetValue(), true);
             is_switching_diameter = false;
             single_diameter_switched = true;
         }
@@ -15062,7 +15091,7 @@ void Plater::priv::reset(bool apply_presets_change)
     // Skip load_current_presets when no embedded preset was removed and no
     // filament slot was rewritten. new_project / load_project / delete-all
     // all come through here; a no-op reset would reload the same tabs (~0.5s).
-    const bool embedded_presets_changed = wxGetApp().preset_bundle->reset_project_embedded_presets();
+    const bool embedded_presets_changed = wxGetApp().preset_bundle->reset_project_embedded_presets(*wxGetApp().app_config);
     if (apply_presets_change)
         wxGetApp().apply_keeped_preset_modifications();
     else if (embedded_presets_changed)
