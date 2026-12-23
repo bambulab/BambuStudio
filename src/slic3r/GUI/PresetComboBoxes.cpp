@@ -1411,14 +1411,15 @@ PlaterPresetComboBox::PlaterPresetComboBox(wxWindow *parent, Preset::Type preset
         clr_picker->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
         clr_picker->SetToolTip(_L("Click to pick filament color"));
         clr_picker->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) {
-            // Check if it's an official filament
             auto fila_type = Preset::remove_suffix_modified(GetValue().ToUTF8().data());
             bool is_official = boost::algorithm::starts_with(fila_type, "Bambu");
-            if (is_official) {
-                // Get filament_id from filament_presets
-                const std::string& preset_name = m_preset_bundle->filament_presets[m_filament_idx];
-                const Preset* selected_preset = m_collection->find_preset(preset_name);
-                wxString fila_id = selected_preset ? wxString::FromUTF8(selected_preset->filament_id) : "GFA00";
+            const Preset* selected_preset = nullptr;
+            if (m_filament_idx >= 0 && static_cast<size_t>(m_filament_idx) < m_preset_bundle->filament_presets.size())
+                selected_preset = m_collection->find_preset(m_preset_bundle->filament_presets[m_filament_idx]);
+            wxString fila_id = selected_preset ? wxString::FromUTF8(selected_preset->filament_id) : "GFA00";
+            auto* color_query = wxGetApp().get_filament_color_code_query();
+            bool has_system_palette = selected_preset && selected_preset->is_system && color_query && color_query->GetFilaInfoMap(fila_id);
+            if (is_official || has_system_palette) {
                 FilamentColor fila_color = get_cur_color_info();
 
                 // Show filament picker dialog
@@ -2749,6 +2750,10 @@ void GUI::VirtualFilamentComboBox::pick_color()
 {
     const std::string fila_type   = Preset::remove_suffix_modified(GetValue().ToUTF8().data());
     const bool        is_official = boost::algorithm::starts_with(fila_type, "Bambu");
+    const Preset*     preset = m_collection->find_preset(m_preset_name);
+    wxString          fila_id = preset ? wxString::FromUTF8(preset->filament_id) : "GFA00";
+    auto*             color_query = wxGetApp().get_filament_color_code_query();
+    const bool        has_system_palette = preset && preset->is_system && color_query && color_query->GetFilaInfoMap(fila_id);
     std::string       new_color;
 
     auto pick_from_system_dialog = [this, &new_color]() {
@@ -2763,9 +2768,7 @@ void GUI::VirtualFilamentComboBox::pick_color()
         }
     };
 
-    if (is_official) {
-        const Preset *preset  = m_collection->find_preset(m_preset_name);
-        wxString      fila_id = preset ? wxString::FromUTF8(preset->filament_id) : "GFA00";
+    if (is_official || has_system_palette) {
         FilamentColor fila_color;
         wxColour      current_clr(m_color_hex);
         if (current_clr.IsOk())
