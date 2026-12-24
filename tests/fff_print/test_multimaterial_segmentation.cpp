@@ -9,6 +9,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -844,4 +845,134 @@ TEST_CASE("Smooth paint depth transition bevels below top penetration layers at 
         CHECK(step_top > 11.2);
         CHECK(low_mid  < 3.5);
     }
+}
+
+TEST_CASE("Local MAT paint depth preserves base core across thin necks of wide dumbbells", "[MultiMaterialSegmentation]")
+{
+    DynamicPrintConfig config = make_multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"top_shell_layers", "0"},
+        {"bottom_shell_layers", "0"},
+        {"mmu_segmented_region_depth_percent", "30"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", "0"},
+    });
+
+    TriangleMesh left_lobe  = make_cube(20., 20., 4.);
+    left_lobe.translate(-25.f, -10.f, 0.f);
+    TriangleMesh neck       = make_cube(14., 4., 4.);
+    neck.translate(-7.f, -2.f, 0.f);
+    TriangleMesh right_lobe = make_cube(20., 20., 4.);
+    right_lobe.translate(5.f, -10.f, 0.f);
+
+    Print        print;
+    Model        model;
+    ModelObject *mo      = model.add_object();
+    mo->add_volume(left_lobe);
+    ModelVolume *v_neck  = mo->add_volume(neck);
+    ModelVolume *v_right = mo->add_volume(right_lobe);
+
+    {
+        const TriangleMesh &m   = v_neck->mesh();
+        const auto          mbb = m.bounding_box();
+        TriangleSelector    sel(m);
+        for (int i = 0; i < int(m.its.indices.size()); ++i) {
+            bool on_min_y = true, on_max_y = true;
+            for (int j = 0; j < 3; ++j) {
+                const auto &v = m.its.vertices[m.its.indices[i][j]];
+                on_min_y = on_min_y && std::abs(double(v.y()) - mbb.min.y()) < EPSILON;
+                on_max_y = on_max_y && std::abs(double(v.y()) - mbb.max.y()) < EPSILON;
+            }
+            if (on_min_y || on_max_y)
+                sel.set_facet(i, EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(v_neck->mmu_segmentation_facets.set(sel));
+    }
+    paint_max_x_side(*v_right);
+    mo->add_instance();
+    mo->ensure_on_bed();
+    print.apply(model, config);
+
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 20);
+
+    const Layer *layer = object.get_layer(10);
+    REQUIRE(layer != nullptr);
+    const ExPolygon neck_probe(Polygon({
+        Point(scale_(-4.0), scale_(-2.5)),
+        Point(scale_( 4.0), scale_(-2.5)),
+        Point(scale_( 4.0), scale_( 2.5)),
+        Point(scale_(-4.0), scale_( 2.5)),
+    }));
+    double neck_base_area_mm2 = 0.0;
+    double right_paint_min_x  = 1e9;
+    double right_paint_max_x  = -1e9;
+    for (const LayerRegion *lr : layer->regions()) {
+        const int fid = lr->region().config().wall_filament.value;
+        for (const Surface &s : lr->slices.surfaces) {
+            if (fid == 1) {
+                for (const ExPolygon &ex : intersection_ex(s.expolygon, neck_probe))
+                    neck_base_area_mm2 += ex.area() * SCALING_FACTOR * SCALING_FACTOR;
+            } else if (fid == 2) {
+                const BoundingBox bb = get_extents(s.expolygon);
+                if (unscale<double>(bb.max.x()) > 15.0) {
+                    right_paint_min_x = std::min(right_paint_min_x, unscale<double>(bb.min.x()));
+                    right_paint_max_x = std::max(right_paint_max_x, unscale<double>(bb.max.x()));
+                }
+            }
+        }
+    }
+    CHECK(neck_base_area_mm2 > 12.0);
+    const double right_lobe_paint_depth = right_paint_max_x - right_paint_min_x;
+    CHECK(right_lobe_paint_depth > 2.5);
+    CHECK(right_lobe_paint_depth < 3.6);
+}
+
+TEST_CASE("Pure layer-count smoothing cap limits full-paint dome height to 32 layers", "[MultiMaterialSegmentation]")
+{
+    DynamicPrintConfig config = make_multifilament_config(2, {
+        {"layer_height", "0.08"},
+        {"initial_layer_print_height", "0.08"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"top_shell_layers", "0"},
+        {"bottom_shell_layers", "0"},
+        {"mmu_segmented_region_depth_percent", "15"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", "1"},
+    });
+
+    Print        print;
+    Model        model;
+    ModelObject *mo  = model.add_object();
+    ModelVolume *vol = mo->add_volume(make_z_split_box(40.f, 40.f, 12.f, 6.f));
+    const TriangleMesh &m = vol->mesh();
+    const auto mbb = m.bounding_box();
+    const double z_mid = 0.5 * (mbb.min.z() + mbb.max.z());
+    TriangleSelector sel(m);
+    for (int i = 0; i < int(m.its.indices.size()); ++i) {
+        double min_z = 1e9, max_z = -1e9;
+        for (int j = 0; j < 3; ++j) {
+            const double vz = double(m.its.vertices[m.its.indices[i][j]].z());
+            min_z = std::min(min_z, vz);
+            max_z = std::max(max_z, vz);
+        }
+        if (max_z - min_z > EPSILON && min_z >= z_mid - EPSILON)
+            sel.set_facet(i, EnforcerBlockerType::Extruder2);
+    }
+    REQUIRE(vol->mmu_segmentation_facets.set(sel));
+    mo->add_instance();
+    mo->ensure_on_bed();
+    print.apply(model, config);
+
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 150);
+
+    CHECK(layer_filament_area_mm2(object, 80, 1) > 400.0);
+    CHECK(layer_filament_area_mm2(object, 110, 1) == 0.0);
 }
