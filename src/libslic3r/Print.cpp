@@ -515,6 +515,14 @@ std::vector<unsigned int> Print::object_extruders() const
                     extruders.push_back(value - 1);
             }
         }
+
+        const PrintObjectConfig &obj_cfg = object->config();
+        if (obj_cfg.mmu_segmented_region_depth_percent.value < 100. &&
+            obj_cfg.mmu_segmented_region_base_filament.value > 0 && !object->has_interlocking_beam() && object->is_mm_painted()) {
+            const size_t base_idx = size_t(obj_cfg.mmu_segmented_region_base_filament.value - 1);
+            if (base_idx < m_config.filament_diameter.size())
+                extruders.push_back(static_cast<unsigned int>(base_idx));
+        }
     }
 #endif
     sort_remove_duplicates(extruders);

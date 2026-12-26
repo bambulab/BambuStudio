@@ -1589,10 +1589,12 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_one_wall_type"
             || opt_key == "top_area_threshold"
             || opt_key == "only_one_wall_first_layer"
-            || opt_key == "initial_layer_line_width"
-            || opt_key == "inner_wall_line_width"
             || opt_key == "infill_wall_overlap"
             || opt_key == "apply_scarf_seam_on_circles") {
+            steps.emplace_back(posPerimeters);
+        } else if (opt_key == "inner_wall_line_width" || opt_key == "initial_layer_line_width") {
+            if (this->is_mm_painted() && m_config.mmu_segmented_region_depth_percent.value < 100.)
+                steps.emplace_back(posSlice);
             steps.emplace_back(posPerimeters);
         } else if (opt_key == "gap_infill_speed" || opt_key == "filter_out_gap_fill") {
             // Return true if gap-fill speed has changed from zero value to non-zero or from non-zero value to zero.
@@ -1616,6 +1618,10 @@ bool PrintObject::invalidate_state_by_config_options(
         } else if (
                opt_key == "layer_height"
             || opt_key == "mmu_segmented_region_max_width"
+            || opt_key == "mmu_segmented_region_depth_percent"
+            || opt_key == "mmu_segmented_region_min_walls"
+            || opt_key == "mmu_segmented_region_smooth_transition"
+            || opt_key == "mmu_segmented_region_base_filament"
             || opt_key == "mmu_segmented_region_interlocking_depth"
             || opt_key == "raft_layers"
             || opt_key == "raft_contact_distance"
@@ -1806,6 +1812,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "precise_outer_wall") {
             // filament_shrink is applied to slice contours in slice_volumes() (posSlice) using wall_filament.
             if (opt_key == "wall_filament")
+                steps.emplace_back(posSlice);
+            else if (opt_key == "outer_wall_line_width" && this->is_mm_painted() && m_config.mmu_segmented_region_depth_percent.value < 100.)
                 steps.emplace_back(posSlice);
             steps.emplace_back(posPerimeters);
             steps.emplace_back(posSupportMaterial);
@@ -2785,6 +2793,8 @@ void PrintObject::discover_vertical_shells()
 
 bool PrintObject::has_interlocking_beam() const
 {
+    if (!m_shared_regions)
+        return m_print != nullptr && m_print->default_region_config().interlocking_beam.value;
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id)
         if (this->printing_region(region_id).config().interlocking_beam.value)
             return true;
@@ -4061,6 +4071,13 @@ std::vector<unsigned int> PrintObject::object_extruders() const
             assert(extruder > 0);
             extruders.push_back(extruder - 1);
         }
+    }
+    if (m_config.mmu_segmented_region_depth_percent.value < 100. &&
+        m_config.mmu_segmented_region_base_filament.value > 0 && !this->has_interlocking_beam() && this->is_mm_painted()) {
+        const size_t num_filaments = this->print()->config().filament_diameter.size();
+        const size_t base_idx      = size_t(m_config.mmu_segmented_region_base_filament.value - 1);
+        if (base_idx < num_filaments)
+            extruders.push_back(static_cast<unsigned int>(base_idx));
     }
 #endif
     sort_remove_duplicates(extruders);

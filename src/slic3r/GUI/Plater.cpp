@@ -1700,10 +1700,12 @@ std::vector<int> get_min_flush_volumes(const DynamicPrintConfig &full_config, si
 
 // Sidebar / public
 
-static struct DynamicFilamentList : DynamicList
+struct DynamicFilamentList : DynamicList
 {
+    explicit DynamicFilamentList(const char *default_label = L("Default")) : default_label(default_label) {}
+    const char *default_label;
     std::vector<std::pair<wxString, wxBitmap *>> items;
-    std::vector<int> slot_map; // combo index -> actual filament slot (1-based), slot_map[0]=0 for "Default"
+    std::vector<int> slot_map; // combo index -> actual filament slot (1-based), slot_map[0]=0 for default_label
 
     void apply_on(Choice *c) override
     {
@@ -1719,7 +1721,7 @@ static struct DynamicFilamentList : DynamicList
         int old_index = cb->GetSelection();
         int old_slot  = (old_index >= 0 && old_index < (int)slot_map.size()) ? slot_map[old_index] : -1;
         cb->Clear();
-        cb->Append(_L("Default"));
+        cb->Append(_(default_label));
         for (auto i : items) {
             cb->Append(i.first, i.second ? *i.second : wxNullBitmap);
         }
@@ -1770,7 +1772,9 @@ static struct DynamicFilamentList : DynamicList
         }
         DynamicList::update();
     }
-} dynamic_filament_list;
+};
+static DynamicFilamentList dynamic_filament_list;
+static DynamicFilamentList dynamic_paint_base_filament_list(L("Follow object"));
 
 class AMSCountPopupWindow : public PopupWindow
 {
@@ -3972,6 +3976,7 @@ Sidebar::Sidebar(Plater *parent)
     Choice::register_dynamic_list("wall_filament", &dynamic_filament_list);
     Choice::register_dynamic_list("sparse_infill_filament", &dynamic_filament_list);
     Choice::register_dynamic_list("solid_infill_filament", &dynamic_filament_list);
+    Choice::register_dynamic_list("mmu_segmented_region_base_filament", &dynamic_paint_base_filament_list);
 
     p->scrolled = new wxPanel(this);
     //    p->scrolled->SetScrollbars(0, 100, 1, 2); // ys_DELETE_after_testing. pixelsPerUnitY = 100
@@ -6282,6 +6287,7 @@ void Sidebar::update_presets(Preset::Type preset_type)
         }
 
         dynamic_filament_list.update();
+        dynamic_paint_base_filament_list.update();
         break;
     }
 
@@ -6924,6 +6930,7 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
     p->m_panel_filament_title->Refresh();
     update_ui_from_settings();
     dynamic_filament_list.update();
+    dynamic_paint_base_filament_list.update();
     update_mixed_filament_list();
 }
 
@@ -6989,6 +6996,7 @@ void Sidebar::on_filaments_delete(size_t filament_id)
     p->m_panel_filament_title->Refresh();
     update_ui_from_settings();
     dynamic_filament_list.update();
+    dynamic_paint_base_filament_list.update();
 
     // 3D is refreshed by Plater::update() after this returns; only rebuild the sidebar list.
     update_mixed_filament_list(false);
@@ -7722,6 +7730,7 @@ bool confirm_discard_filament_preset_edits()
         return false;
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
     dynamic_filament_list.update();
+    dynamic_paint_base_filament_list.update();
     return true;
 }
 
@@ -8010,6 +8019,7 @@ void Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(wxGetApp().preset_bundle->filament_presets[0]);
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
     dynamic_filament_list.update();
+    dynamic_paint_base_filament_list.update();
     BOOST_LOG_TRIVIAL(info) << "begin pop_finsish_sync_ams_dialog";
     pop_finsish_sync_ams_dialog();
     BOOST_LOG_TRIVIAL(info) << "finish pop_finsish_sync_ams_dialog";
@@ -9810,7 +9820,8 @@ static std::string find_filament_preset_for_type(const PresetBundle& bundle, con
 static void reset_dropped_feature_filaments(size_t kept_count)
 {
     static const char *keys[] = {"support_filament", "support_interface_filament",
-                                 "wall_filament", "sparse_infill_filament", "solid_infill_filament"};
+                                 "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+                                 "mmu_segmented_region_base_filament"};
     DynamicPrintConfig& print_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
     DynamicPrintConfig changed;
     for (const char* key : keys)
@@ -17234,6 +17245,7 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
         wxGetApp().plater()->update_project_dirty_from_presets();
         wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
         dynamic_filament_list.update();
+        dynamic_paint_base_filament_list.update();
         bool flag_is_change = is_support_filament(idx);
         if (flag != flag_is_change && wxGetApp().app_config->get("auto_calculate_flush") == "all") {
             sidebar->auto_calc_flushing_volumes(idx);
@@ -29883,7 +29895,8 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
     // stored index is shifted down. Apply to both the edited print preset (drives slicing and the Print
     // tab) and the Plater's cached subset so they stay consistent.
     static const char *keys[] = {"support_filament", "support_interface_filament",
-                                 "wall_filament", "sparse_infill_filament", "solid_infill_filament"};
+                                 "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+                                 "mmu_segmented_region_base_filament"};
     auto               remap_support_filament = [&](DynamicPrintConfig &cfg) {
         for (auto key : keys) {
             if (!cfg.has(key)) continue;
@@ -30014,7 +30027,7 @@ void Plater::remap_mixed_filament_ids(size_t old_physical_count, size_t new_phys
 
     bool support_changed        = false;
     auto remap_support_filament = [&remap, &support_changed](DynamicPrintConfig &cfg) {
-        for (const char *key : {"support_filament", "support_interface_filament"}) {
+        for (const char *key : {"support_filament", "support_interface_filament", "mmu_segmented_region_base_filament"}) {
             if (!cfg.has(key))
                 continue;
             const int v  = cfg.opt_int(key);
@@ -30167,6 +30180,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             if (update_filament_colors_in_full_config()) {
                 p->sidebar->update_mixed_filament_list();
                 dynamic_filament_list.update();
+                dynamic_paint_base_filament_list.update();
                 continue;
             }
         }
