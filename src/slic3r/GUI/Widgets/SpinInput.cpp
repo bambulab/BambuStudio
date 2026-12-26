@@ -381,10 +381,30 @@ void SpinInput::keyPressed(wxKeyEvent &event)
     case WXK_DOWN:
         long value;
         if (!text_ctrl->GetValue().ToLong(&value)) { value = val; }
-        if (event.GetKeyCode() == WXK_DOWN && value > min) {
-            value = std::max<long>(min, value - m_step);
-        } else if (event.GetKeyCode() == WXK_UP && value < max) {
-            value = std::min<long>(max, value + m_step);
+        if (event.GetKeyCode() == WXK_DOWN) {
+            if (value > max) {
+                value = max;
+            } else if (value > min) {
+                if (m_step > 1) {
+                    const long rem = (value - min) % m_step;
+                    const long dec = (rem > 0) ? rem : m_step;
+                    value = std::max<long>(min, value - dec);
+                } else {
+                    value = std::max<long>(min, value - m_step);
+                }
+            }
+        } else if (event.GetKeyCode() == WXK_UP) {
+            if (value < min) {
+                value = min;
+            } else if (value < max) {
+                if (m_step > 1) {
+                    const long rem = (value - min) % m_step;
+                    const long inc = (rem > 0) ? (m_step - rem) : m_step;
+                    value = std::min<long>(max, value + inc);
+                } else {
+                    value = std::min<long>(max, value + m_step);
+                }
+            }
         }
         if (value != val) {
             SetValue(value);

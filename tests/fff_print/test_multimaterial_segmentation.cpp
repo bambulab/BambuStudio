@@ -982,3 +982,481 @@ TEST_CASE("Pure layer-count smoothing cap limits full-paint dome height to 32 la
     CHECK(layer_filament_area_mm2(object, 80, 1) > 400.0);
     CHECK(layer_filament_area_mm2(object, 110, 1) == 0.0);
 }
+
+TEST_CASE("Paint minimum wall lines clamps to even integer in [2, 100]", "[MultiMaterialSegmentation]")
+{
+    const ConfigOptionDef *walls_def = print_config_def.get("mmu_segmented_region_min_walls");
+    REQUIRE(walls_def != nullptr);
+    CHECK(walls_def->min == 2);
+    CHECK(walls_def->max == 100);
+    CHECK(walls_def->step == 2);
+
+    // On a 20x20x2 mm cube (max inscribed radius = 10 mm), depth_percent = 0% floors at normalized min_walls:
+    // min_walls < 2 -> 2 (~0.84 mm), odd 3 -> 4 (~1.66 mm), > 100 -> 100 (fills whole half-width 10 mm).
+    struct Case {
+        int    min_walls;
+        double expected_min_mm;
+        double expected_max_mm;
+    };
+    const std::vector<Case> cases = {
+        {0,   0.70,  0.98},
+        {3,   1.48,  1.85},
+        {101, 9.85, 10.15},
+        {150, 9.85, 10.15},
+    };
+    for (const Case &c : cases) {
+        INFO("min_walls=" << c.min_walls);
+        DynamicPrintConfig config = make_multifilament_config(2, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"mmu_segmented_region_depth_percent", "0"},
+            {"mmu_segmented_region_min_walls", std::to_string(c.min_walls)},
+            {"mmu_segmented_region_smooth_transition", "0"},
+        });
+        Print        print;
+        Model        model;
+        ModelObject *mo = model.add_object();
+        ModelVolume *mv = mo->add_volume(make_cube(20., 20., 2.));
+        paint_max_x_side(*mv);
+        mo->add_instance();
+        mo->ensure_on_bed();
+        print.apply(model, config);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 10);
+        const double span_mm = layer_filament_x_span_mm(object, 5, 2);
+        CHECK(span_mm >= c.expected_min_mm);
+        CHECK(span_mm <= c.expected_max_mm);
+    }
+}
+
+TEST_CASE("Beam interlocking disables paint depth and legacy interlocking depth is ignored below 100%", "[MultiMaterialSegmentation]")
+{
+    // Part A: interlocking_beam = true disables paint depth percentage limit.
+    {
+        DynamicPrintConfig config = make_multifilament_config(2, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"interlocking_beam", "1"},
+            {"mmu_segmented_region_depth_percent", "10"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "0"},
+        });
+        Print        print;
+        Model        model;
+        ModelObject *mo = model.add_object();
+        ModelVolume *mv = mo->add_volume(make_cube(20., 20., 4.));
+        paint_max_x_side(*mv);
+        mo->add_instance();
+        mo->ensure_on_bed();
+        print.apply(model, config);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 20);
+        // Without paint depth cutting, the painted +X side reaches the center (10 mm) rather than 1.0 mm.
+        CHECK(layer_filament_x_span_mm(object, 10, 2) > 9.5);
+    }
+
+    // Part B: interlocking_depth > 0 is ignored when depth_percent < 100% (no alternating layer jump).
+    {
+        DynamicPrintConfig config = make_multifilament_config(2, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"mmu_segmented_region_interlocking_depth", "1.5"},
+            {"mmu_segmented_region_depth_percent", "50"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "0"},
+        });
+        Print        print;
+        Model        model;
+        ModelObject *mo = model.add_object();
+        ModelVolume *mv = mo->add_volume(make_cube(20., 20., 4.));
+        paint_max_x_side(*mv);
+        mo->add_instance();
+        mo->ensure_on_bed();
+        print.apply(model, config);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 20);
+        CHECK(layer_filament_x_span_mm(object, 10, 2) == Approx(5.0).margin(0.2));
+        CHECK(layer_filament_x_span_mm(object, 11, 2) == Approx(5.0).margin(0.2));
+    }
+}
+
+TEST_CASE("Multi-island flat top cap bevel stays localized per island without flooding sibling columns or bridging thin ribs", "[MultiMaterialSegmentation]")
+{
+    DynamicPrintConfig config = make_multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"top_shell_layers", "3"},
+        {"top_color_penetration_layers", "3"},
+        {"top_shell_thickness", "0"},
+        {"bottom_shell_layers", "0"},
+        {"mmu_segmented_region_depth_percent", "0"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", "1"},
+    });
+
+    // Two disjoint 16x16x10 mm columns in the same PrintObject:
+    // Column A (x in [0, 16]): +X wall painted Extruder2, top cap painted Extruder2.
+    // Column B (x in [30, 46]): +X wall painted Extruder2, top cap unpainted (with a thin painted strip below).
+    TriangleMesh col_a = make_cube(16., 16., 10.);
+    TriangleMesh col_b = make_cube(16., 16., 10.);
+    col_b.translate(30.f, 0.f, 0.f);
+
+    Print        print;
+    Model        model;
+    ModelObject *mo  = model.add_object();
+    ModelVolume *v_a = mo->add_volume(col_a);
+    ModelVolume *v_b = mo->add_volume(col_b);
+
+    {
+        const TriangleMesh &m   = v_a->mesh();
+        const auto          mbb = m.bounding_box();
+        TriangleSelector    sel(m);
+        for (int i = 0; i < int(m.its.indices.size()); ++i) {
+            bool on_max_x = true, on_top = true;
+            for (int j = 0; j < 3; ++j) {
+                const auto &v = m.its.vertices[m.its.indices[i][j]];
+                on_max_x = on_max_x && std::abs(double(v.x()) - mbb.max.x()) < EPSILON;
+                on_top   = on_top   && std::abs(double(v.z()) - mbb.max.z()) < EPSILON;
+            }
+            if (on_max_x || on_top)
+                sel.set_facet(i, EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(v_a->mmu_segmentation_facets.set(sel));
+    }
+    paint_max_x_side(*v_b);
+
+    mo->add_instance();
+    mo->ensure_on_bed();
+    print.apply(model, config);
+
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 50);
+
+    auto region_x_span_in_window = [&](size_t layer_idx, int fid, double x_min_mm, double x_max_mm) {
+        BoundingBox bb;
+        const ExPolygon win(Polygon({
+            Point(scale_(x_min_mm), scale_(-50.0)),
+            Point(scale_(x_max_mm), scale_(-50.0)),
+            Point(scale_(x_max_mm), scale_( 50.0)),
+            Point(scale_(x_min_mm), scale_( 50.0)),
+        }));
+        for (const LayerRegion *lr : object.get_layer(int(layer_idx))->regions())
+            if (lr->region().config().wall_filament.value == fid)
+                for (const Surface &s : lr->slices.surfaces)
+                    for (const ExPolygon &ex : intersection_ex(s.expolygon, win))
+                        bb.merge(get_extents(ex));
+        return bb.defined ? unscale<double>(bb.size().x()) : 0.0;
+    };
+
+    const BoundingBox obj_bb = get_extents(object.get_layer(45)->lslices);
+    const double      mid_x  = unscale<double>(obj_bb.center().x());
+    const double      col_a_span = region_x_span_in_window(45, 2, -100.0, mid_x);
+    const double      col_b_span = region_x_span_in_window(45, 2, mid_x, 100.0);
+    // Column A bevels below its painted top cap, while Column B stays strictly at d_min (~0.84 mm).
+    CHECK(col_a_span > 4.0);
+    CHECK(col_b_span >= 0.70);
+    CHECK(col_b_span <= 1.15);
+
+    // Also verify a thin parallel rib in the same island separated by > inset_bridge is not flooded solid.
+    {
+        TriangleMesh main_box = make_cube(20., 20., 8.);
+        TriangleMesh thin_rib = make_cube(2., 16., 8.);
+        // Attach via a small bridge at min_y so both are one connected island, with an ~2.5 mm wide slot between them.
+        TriangleMesh bridge   = make_cube(4., 2., 8.);
+        thin_rib.translate(22.5f, 0.f, 0.f);
+        bridge.translate(19.5f, 0.f, 0.f);
+
+        Print        print2;
+        Model        model2;
+        ModelObject *mo2 = model2.add_object();
+        ModelVolume *vm  = mo2->add_volume(main_box);
+        ModelVolume *vr  = mo2->add_volume(thin_rib);
+        mo2->add_volume(bridge);
+        {
+            const TriangleMesh &m   = vm->mesh();
+            const auto          mbb = m.bounding_box();
+            TriangleSelector    sel(m);
+            for (int i = 0; i < int(m.its.indices.size()); ++i) {
+                bool on_top = true;
+                for (int j = 0; j < 3; ++j)
+                    on_top = on_top && std::abs(double(m.its.vertices[m.its.indices[i][j]].z()) - mbb.max.z()) < EPSILON;
+                if (on_top)
+                    sel.set_facet(i, EnforcerBlockerType::Extruder2);
+            }
+            REQUIRE(vm->mmu_segmentation_facets.set(sel));
+        }
+        paint_max_x_side(*vr);
+        mo2->add_instance();
+        mo2->ensure_on_bed();
+        print2.apply(model2, config);
+
+        PrintObject &object2 = *print2.get_object(0);
+        object2.slice();
+        REQUIRE(object2.layers().size() == 40);
+        // The interior base core of main_box stays unpainted on layer 25 (no spurious bridge across the gap).
+        CHECK(layer_filament_area_mm2(object2, 25, 1) > 250.0);
+    }
+}
+
+TEST_CASE("Same-color step shield protects fully painted upper stage above painted step ledge", "[MultiMaterialSegmentation]")
+{
+    DynamicPrintConfig config = make_multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"top_shell_layers", "3"},
+        {"top_color_penetration_layers", "3"},
+        {"top_shell_thickness", "0"},
+        {"bottom_shell_layers", "0"},
+        {"mmu_segmented_region_depth_percent", "20"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", "1"},
+    });
+
+    TriangleMesh lower = make_cube(24., 24., 8.);
+    TriangleMesh upper = make_cube(12., 12., 8.);
+    const auto   lbb   = lower.bounding_box();
+    const auto   ubb   = upper.bounding_box();
+    upper.translate(float(lbb.center().x() - ubb.center().x()),
+                    float(lbb.center().y() - ubb.center().y()),
+                    float(lbb.max.z() - ubb.min.z()));
+
+    Print        print;
+    Model        model;
+    ModelObject *mo    = model.add_object();
+    ModelVolume *v_low = mo->add_volume(lower);
+    ModelVolume *v_up  = mo->add_volume(upper);
+
+    // Paint the entire lower top ledge and all side walls of the upper stage with Extruder2 (fully painted upper stage).
+    {
+        const TriangleMesh &m   = v_low->mesh();
+        const auto          mbb = m.bounding_box();
+        TriangleSelector    sel(m);
+        for (int i = 0; i < int(m.its.indices.size()); ++i) {
+            bool on_top = true;
+            for (int j = 0; j < 3; ++j)
+                on_top = on_top && std::abs(double(m.its.vertices[m.its.indices[i][j]].z()) - mbb.max.z()) < EPSILON;
+            if (on_top)
+                sel.set_facet(i, EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(v_low->mmu_segmentation_facets.set(sel));
+    }
+    {
+        const TriangleMesh &m = v_up->mesh();
+        TriangleSelector    sel(m);
+        for (int i = 0; i < int(m.its.indices.size()); ++i) {
+            double min_z = 1e9, max_z = -1e9;
+            for (int j = 0; j < 3; ++j) {
+                const double vz = double(m.its.vertices[m.its.indices[i][j]].z());
+                min_z = std::min(min_z, vz);
+                max_z = std::max(max_z, vz);
+            }
+            if (max_z - min_z > EPSILON)
+                sel.set_facet(i, EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(v_up->mmu_segmentation_facets.set(sel));
+    }
+
+    mo->add_instance();
+    mo->ensure_on_bed();
+    print.apply(model, config);
+
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 80);
+
+    // Upper stage has NO base filament on its outer walls, so its interior must remain shielded from the lower ledge.
+    CHECK(layer_filament_area_mm2(object, 42, 1) == 0.0);
+    CHECK(layer_filament_area_mm2(object, 60, 1) == 0.0);
+    CHECK(layer_filament_area_mm2(object, 60, 2) > 130.0);
+}
+
+TEST_CASE("Out-of-range base filament falls back safely and mixed wall_filament regions respect base override", "[MultiMaterialSegmentation]")
+{
+    // Part A: Out-of-range base_filament (99 with 2 filaments) falls back to 0 ("Follow object") safely.
+    {
+        DynamicPrintConfig config = make_multifilament_config(2, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"mmu_segmented_region_depth_percent", "20"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "0"},
+            {"mmu_segmented_region_base_filament", "99"},
+        });
+        Print        print;
+        Model        model;
+        ModelObject *mo = model.add_object();
+        ModelVolume *mv = mo->add_volume(make_cube(20., 20., 4.));
+        paint_max_x_side(*mv);
+        mo->add_instance();
+        mo->ensure_on_bed();
+        print.apply(model, config);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 20);
+        CHECK(layer_filament_area_mm2(object, 10, 1) > 320.0);
+        CHECK(layer_filament_x_span_mm(object, 10, 2) == Approx(2.0).margin(0.2));
+    }
+
+    // Part B: Two separate parts with different wall_filament (1 and 2) in the same object + base_filament = 2.
+    {
+        DynamicPrintConfig config = make_multifilament_config(3, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "20"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "0"},
+            {"mmu_segmented_region_base_filament", "2"},
+        });
+        TriangleMesh part_a = make_cube(20., 20., 4.);
+        TriangleMesh part_b = make_cube(20., 20., 4.);
+        part_b.translate(30.f, 0.f, 0.f);
+
+        Print        print;
+        Model        model;
+        ModelObject *mo  = model.add_object();
+        ModelVolume *v_a = mo->add_volume(part_a);
+        ModelVolume *v_b = mo->add_volume(part_b);
+        // part_a exposes base_filament (2) on its unpainted walls and Extruder3 on +X;
+        // part_b is unpainted with wall_filament = 1 (non-base).
+        v_a->config.set("wall_filament", 2);
+        v_b->config.set("wall_filament", 1);
+        paint_max_x_side(*v_a, EnforcerBlockerType::Extruder3);
+        mo->add_instance();
+        mo->ensure_on_bed();
+        print.apply(model, config);
+
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 20);
+        // part_a keeps a ~2 mm Extruder3 strip and a filament 2 interior core (~360 mm^2);
+        // part_b stays solidly filament 1 (~400 mm^2) with no hidden filament 2 core injected.
+        CHECK(layer_filament_area_mm2(object, 10, 1) == Approx(400.0).margin(5.0));
+        CHECK(layer_filament_area_mm2(object, 10, 2) == Approx(360.0).margin(10.0));
+        CHECK(layer_filament_x_span_mm(object, 10, 3) == Approx(2.0).margin(0.2));
+    }
+
+    // Part C: Same mixed wall_filament setup, but only part_a (wall_filament = 1) is painted with Extruder3
+    // while part_b (wall_filament = 2) is unpainted. Because part_a never exposes base_filament (2) on its surface,
+    // no hidden filament 2 core is injected into part_a.
+    {
+        DynamicPrintConfig config = make_multifilament_config(3, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "20"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "0"},
+            {"mmu_segmented_region_base_filament", "2"},
+        });
+        TriangleMesh part_a = make_cube(20., 20., 4.);
+        TriangleMesh part_b = make_cube(20., 20., 4.);
+        part_b.translate(30.f, 0.f, 0.f);
+
+        Print        print;
+        Model        model;
+        ModelObject *mo  = model.add_object();
+        ModelVolume *v_a = mo->add_volume(part_a);
+        ModelVolume *v_b = mo->add_volume(part_b);
+        v_a->config.set("wall_filament", 1);
+        v_b->config.set("wall_filament", 2);
+        paint_max_x_side(*v_a, EnforcerBlockerType::Extruder3);
+        mo->add_instance();
+        mo->ensure_on_bed();
+        print.apply(model, config);
+
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 20);
+        CHECK(layer_filament_area_mm2(object, 10, 2) == Approx(400.0).margin(5.0));
+        CHECK(layer_filament_x_span_mm(object, 10, 3) == Approx(10.0).margin(0.2));
+    }
+}
+
+TEST_CASE("Variable layer height still enforces the 32-layer smoothing cap", "[MultiMaterialSegmentation]")
+{
+    DynamicPrintConfig config = make_multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"min_layer_height", "0.08"},
+        {"max_layer_height", "0.28"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"top_shell_layers", "0"},
+        {"bottom_shell_layers", "0"},
+        {"mmu_segmented_region_depth_percent", "15"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", "1"},
+    });
+
+    Print        print;
+    Model        model;
+    ModelObject *mo  = model.add_object();
+    ModelVolume *vol = mo->add_volume(make_z_split_box(40.f, 40.f, 12.f, 6.f));
+    const TriangleMesh &m = vol->mesh();
+    const double        z_mid = 0.5 * (m.bounding_box().min.z() + m.bounding_box().max.z());
+    TriangleSelector    sel(m);
+    for (int i = 0; i < int(m.its.indices.size()); ++i) {
+        double min_z = 1e9, max_z = -1e9;
+        for (int j = 0; j < 3; ++j) {
+            const double vz = double(m.its.vertices[m.its.indices[i][j]].z());
+            min_z = std::min(min_z, vz);
+            max_z = std::max(max_z, vz);
+        }
+        if (max_z - min_z > EPSILON && min_z >= z_mid - EPSILON)
+            sel.set_facet(i, EnforcerBlockerType::Extruder2);
+    }
+    REQUIRE(vol->mmu_segmentation_facets.set(sel));
+
+    // Fine 0.08 mm layers in the fully painted upper half, coarse 0.28 mm layers in the lower half.
+    ModelConfig fine_range;
+    fine_range.set("layer_height", 0.08);
+    ModelConfig coarse_range;
+    coarse_range.set("layer_height", 0.28);
+    mo->layer_config_ranges[{0.0, 6.0}]  = coarse_range;
+    mo->layer_config_ranges[{6.0, 12.0}] = fine_range;
+
+    mo->add_instance();
+    mo->ensure_on_bed();
+    print.apply(model, config);
+
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+
+    // Find the first layer index strictly above the z = 6.0 mm seam.
+    size_t seam_idx = object.layers().size();
+    for (size_t i = 0; i < object.layers().size(); ++i) {
+        if (object.layers()[i]->slice_z > 6.0) {
+            seam_idx = i;
+            break;
+        }
+    }
+    REQUIRE(seam_idx < object.layers().size());
+    REQUIRE(seam_idx + 35 < object.layers().size());
+
+    // Immediately above the seam, the base core tapers gradually; beyond 32 layers above the seam it must be gone.
+    CHECK(layer_filament_area_mm2(object, seam_idx + 2, 1) > 400.0);
+    CHECK(layer_filament_area_mm2(object, seam_idx + 34, 1) == 0.0);
+}

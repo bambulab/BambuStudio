@@ -1589,11 +1589,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_one_wall_type"
             || opt_key == "top_area_threshold"
             || opt_key == "only_one_wall_first_layer"
-            || opt_key == "initial_layer_line_width"
             || opt_key == "infill_wall_overlap"
             || opt_key == "apply_scarf_seam_on_circles") {
             steps.emplace_back(posPerimeters);
-        } else if (opt_key == "inner_wall_line_width") {
+        } else if (opt_key == "inner_wall_line_width" || opt_key == "initial_layer_line_width") {
             if (this->is_mm_painted() && m_config.mmu_segmented_region_depth_percent.value < 100.)
                 steps.emplace_back(posSlice);
             steps.emplace_back(posPerimeters);
@@ -1813,6 +1812,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "precise_outer_wall") {
             // filament_shrink is applied to slice contours in slice_volumes() (posSlice) using wall_filament.
             if (opt_key == "wall_filament")
+                steps.emplace_back(posSlice);
+            else if (opt_key == "outer_wall_line_width" && this->is_mm_painted() && m_config.mmu_segmented_region_depth_percent.value < 100.)
                 steps.emplace_back(posSlice);
             steps.emplace_back(posPerimeters);
             steps.emplace_back(posSupportMaterial);

@@ -20,6 +20,21 @@ struct ColoredLine
 
 using ColoredLines = std::vector<ColoredLine>;
 
+struct SegmentationDepthParams {
+    // Legacy absolute max width in mm (0 disables). Used only when depth_percent >= 100.
+    float max_width          = 0.f;
+    // Alternating-layer interlocking depth in mm (0 disables). Used only when depth_percent >= 100 and beam interlocking is disabled.
+    float interlocking_depth = 0.f;
+    // Percentage of each island's maximum inscribed radius (0..100). 100 reaches the center.
+    float depth_percent      = 100.f;
+    // Minimum number of wall lines across a painted side strip (normalized to an even integer in [2, 100]).
+    int   min_walls          = 2;
+    // Enable variable-slope dome Z-axis smoothing between adjacent layers (capped at 32 layers).
+    bool  smooth_transition  = true;
+    // Explicit base filament override (0 = follow object's own filament; 1..N = 1-based filament slot).
+    int   base_filament      = 0;
+};
+
 // Returns MMU segmentation based on painting in MMU segmentation gizmo
 std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback);
 

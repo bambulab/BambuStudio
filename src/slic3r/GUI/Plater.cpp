@@ -6287,7 +6287,7 @@ void Sidebar::update_presets(Preset::Type preset_type)
         }
 
         dynamic_filament_list.update();
-    dynamic_paint_base_filament_list.update();
+        dynamic_paint_base_filament_list.update();
         break;
     }
 
@@ -17245,7 +17245,7 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
         wxGetApp().plater()->update_project_dirty_from_presets();
         wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
         dynamic_filament_list.update();
-    dynamic_paint_base_filament_list.update();
+        dynamic_paint_base_filament_list.update();
         bool flag_is_change = is_support_filament(idx);
         if (flag != flag_is_change && wxGetApp().app_config->get("auto_calculate_flush") == "all") {
             sidebar->auto_calc_flushing_volumes(idx);
@@ -30180,7 +30180,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             if (update_filament_colors_in_full_config()) {
                 p->sidebar->update_mixed_filament_list();
                 dynamic_filament_list.update();
-    dynamic_paint_base_filament_list.update();
+                dynamic_paint_base_filament_list.update();
                 continue;
             }
         }

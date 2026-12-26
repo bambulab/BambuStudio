@@ -4999,8 +4999,9 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Paint depth");
     // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("How deep side-surface color painting reaches into each island, measured as a percentage of the island's maximum inscribed radius. "
-                      "Set to 100% to let color reach the center (default behavior). Values below 15% are recommended to save colored filament and keep more of the interior in the base filament; "
-                      "for transparent or translucent prints, set directly to 0% to keep only the minimum paint wall lines.");
+                      "Set to 100% to let color reach the center (default behavior). Values below 100% override legacy max width and interlocking depth; "
+                      "values below 15% are recommended to save colored filament and keep more of the interior in the base filament; "
+                      "for transparent or translucent prints, set directly to 0% to keep only the minimum paint wall lines. Ignored when beam interlocking is enabled.");
     def->sidetext = "%";
     def->min      = 0;
     def->max      = 100;
@@ -5012,7 +5013,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Paint minimum wall lines");
     // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("Minimum number of wall lines across the thickness of a painted side strip. "
-                      "Must be an even integer of at least 2 (each closed perimeter loop contributes 2 lines, so 2 equals 1 closed wall loop and 6 equals 3 closed wall loops). "
+                      "Clamped to an even integer between 2 and 100 (each closed perimeter loop contributes 2 lines, so 2 equals 1 closed wall loop and 6 equals 3 closed wall loops). "
                       "Protects painted regions from becoming too thin to print cleanly, even when paint depth is set to 0%.");
     def->min      = 2;
     def->max      = 100;
@@ -5023,7 +5024,7 @@ void PrintConfigDef::init_fff_params()
 
     def           = this->add("mmu_segmented_region_smooth_transition", coBool);
     def->label    = L("Smooth paint depth transition");
-    def->tooltip  = L("Smoothly transitions the internal boundary between side-painted regions and the base-filament core across layers using a variable-slope dome profile. "
+    def->tooltip  = L("Smoothly transitions the internal boundary between side-painted regions and the base-filament core across layers using a variable-slope dome profile (capped at 32 layers). "
                       "Prevents abrupt horizontal steps at color edges or geometry changes, and gradually tapers the core inside fully painted layers until it disappears to avoid extra filament changes.");
     def->category = L("Advanced");
     def->mode     = comSimple;
@@ -5043,10 +5044,9 @@ void PrintConfigDef::init_fff_params()
 
     def           = this->add("mmu_segmented_region_interlocking_depth", coFloat);
     def->label    = L("Interlocking depth of a segmented region");
-    //def->tooltip  = L("Interlocking depth of a segmented region. It will be ignored if "
-    //                 "\"mmu_segmented_region_max_width\" is zero or if \"mmu_segmented_region_interlocking_depth\""
-    //                 "is bigger then \"mmu_segmented_region_max_width\". Zero disables this feature.");
-    def->tooltip  = L("Interlocking depth of a segmented region. Zero disables this feature.");
+    def->tooltip  = L("Interlocking depth of a segmented region. On every other layer, the segmented region "
+                    "is limited to this depth. Ignored if \"interlocking_beam\" is enabled or if "
+                    "\"mmu_segmented_region_depth_percent\" is below 100%. Zero disables this feature.");
     def->sidetext = L("mm"); //(zero to disable)
     def->min      = 0;
     def->category = L("Advanced");
