@@ -664,8 +664,8 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_filament_panel->Hide();
 
     m_statictext_ams_msg = new PrinterMsgPanel(m_scroll_area, this);
-    m_statictext_ams_msg->SetMinSize(wxSize(FromDIP(655), -1));
-    m_statictext_ams_msg->SetMaxSize(wxSize(FromDIP(655), -1));
+    m_statictext_ams_msg->SetMinSize(m_filament_panel->GetMinSize());
+    m_statictext_ams_msg->SetMaxSize(m_filament_panel->GetMaxSize());
     m_statictext_ams_msg->SetBackgroundColour(m_colour_def_color);
     m_statictext_ams_msg->SetFont(::Label::Body_13);
     m_statictext_ams_msg->Hide();
@@ -1091,7 +1091,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_scroll_sizer->Add(m_filament_panel, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(m_sizer_filament_2extruder, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(6));
-    m_scroll_sizer->Add(m_statictext_ams_msg, 0, wxLEFT|wxRIGHT, FromDIP(15));
+    m_scroll_sizer->Add(m_statictext_ams_msg, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
     m_scroll_sizer->Add(m_mapping_sugs_sizer, 0, wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(m_change_filament_times_sizer, 0,wxLEFT|wxRIGHT, FromDIP(15));
@@ -7826,10 +7826,10 @@ bool SelectMachineDialog::CheckWarningFilamentRemain(MachineObject* obj_)
                 names += wxGetApp().transition_tridid(tray_id, std::nullopt, obj_);
             }
             const auto message = trays.size() == 1
-                ? _L("AMS slot %s may run out. %d g needed, about %d g left.")
-                : _L("Auto refill group %s may run out. %d g needed, about %d g left.");
+                ? _L("AMS slot %s may run out. %.2f g needed, about %d g left.")
+                : _L("Auto refill group %s may run out. %.2f g needed, about %d g left.");
             show_status(PrintDialogStatus::PrintStatusFilamentWarningRemainNotEnough,
-                        {wxString::Format(message, names, int(std::ceil(demand.grams)), *available)});
+                        {wxString::Format(message, names, demand.grams, *available)});
             insufficient_ids.insert(demand.filament_ids.begin(), demand.filament_ids.end());
         }
     }
