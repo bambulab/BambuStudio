@@ -44,8 +44,7 @@ static void apply_tolerance(ModelVolume *vol)
     vol->set_offset(vol->get_offset() + rot_norm * z_offset);
 }
 
-// Already extracted for i18n via GLGizmoAdvancedCut.cpp; CutUtils is not in list.txt,
-// so pass the English marker string only (no L() here).
+// Already extracted for i18n via GLGizmoAdvancedCut.cpp; keep the plain English marker (no L() here).
 static const char *const CutStageCutting = "Cutting model object";
 
 // Returns false when the paint reprojection was canceled; the caller has to unwind.
@@ -71,7 +70,8 @@ static bool add_cut_volume(TriangleMesh &     mesh,
     vol->config.assign_config(src_volume->config);
     assert(vol->config.id().valid());
     assert(vol->config.id() != src_volume->config.id());
-    vol->set_material(src_volume->material_id(), *src_volume->material());
+    if (const ModelMaterial *material = src_volume->material())
+        vol->set_material(src_volume->material_id(), *material);
     vol->cut_info = src_volume->cut_info;
 
     assert(src_faces == nullptr || destination_to_source != nullptr);
