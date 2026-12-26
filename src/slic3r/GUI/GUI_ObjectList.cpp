@@ -45,6 +45,8 @@
 #include "libslic3r/TriangleMeshDeal.hpp"
 #include "libslic3r/PaintReproject.hpp"
 #include "libslic3r/Log.hpp"
+#include "libslic3r/NSVGUtils.hpp"
+#include "libslic3r/Emboss.hpp"
 namespace Slic3r
 {
 namespace GUI
@@ -1184,9 +1186,8 @@ void ObjectList::update_filament_colors()
 
 void ObjectList::update_name_column_width() const
 {
+#ifndef __APPLE__
     wxSize client_size = this->GetClientSize();
-    bool p_vbar = this->GetParent()->HasScrollbar(wxVERTICAL);
-    bool p_hbar = this->GetParent()->HasScrollbar(wxHORIZONTAL);
 
     auto em = em_unit(const_cast<ObjectList*>(this));
     // BBS: walkaround for wxDataViewCtrl::HasScrollbar() does not return correct status
@@ -1199,6 +1200,7 @@ void ObjectList::update_name_column_width() const
     }
 
     GetColumn(colName)->SetWidth(client_size.x - (others_width)*em);
+#endif
 }
 
 void ObjectList::set_filament_column_hidden(const bool hide) const
@@ -2727,14 +2729,42 @@ void GUI::ObjectList::add_new_model_object_from_old_object() {
         const int vol_idx = m_objects_model->GetVolumeIdByItem(item);
         vol_idxs.emplace_back(vol_idx);
     }
-    if (vol_idxs.empty()) {
+    if (vol_idxs.empty() || obj_idx < 0 || m_objects == nullptr || obj_idx >= static_cast<int>(m_objects->size()))
         return;
+    // Both the promoted volumes and the ones left on this object need a solid part.
+    {
+        const ModelObject* source = (*m_objects)[obj_idx];
+        if (source == nullptr)
+            return;
+        std::vector<bool> selected(source->volumes.size(), false);
+        bool selected_has_part = false;
+        for (int vol_idx : vol_idxs) {
+            if (vol_idx < 0 || vol_idx >= static_cast<int>(source->volumes.size()) || source->volumes[vol_idx] == nullptr)
+                continue;
+            selected[vol_idx] = true;
+            if (source->volumes[vol_idx]->is_model_part())
+                selected_has_part = true;
+        }
+        bool remaining_has_part = false;
+        for (size_t i = 0; i < source->volumes.size(); ++i) {
+            if (selected[i] || source->volumes[i] == nullptr)
+                continue;
+            if (source->volumes[i]->is_model_part()) {
+                remaining_has_part = true;
+                break;
+            }
+        }
+        if (!selected_has_part || !remaining_has_part)
+            return;
     }
-    take_snapshot("Add new model object");
+    take_snapshot("Split as New Object");
     wxBusyCursor cursor;
     std::sort(vol_idxs.begin(), vol_idxs.end());
     ModelVolumePtrs sel_volumes;
     auto            mo = (*m_objects)[obj_idx];
+    // Brim ears refer to parts by index, so keep the old part order to move and reindex them below.
+    const ModelVolumePtrs old_volumes = mo->volumes;
+    std::map<const ModelVolume *, const ModelVolume *> moved_copies;
     for (int i = vol_idxs.size() - 1; i >= 0; i--) {
         if (vol_idxs[i] > mo->volumes.size()) {
             BOOST_LOG_TRIVIAL(info) << "check error:array bound";
@@ -2754,11 +2784,17 @@ void GUI::ObjectList::add_new_model_object_from_old_object() {
 
     std::vector<size_t> object_idxs;
     ModelObject *       new_object = model.add_object();
-    new_object->name               = into_u8(_L("Sub-merged body"));
+    // A single promoted volume keeps its part name. Several volumes share one new object name.
+    if (sel_volumes.size() == 1 && !sel_volumes.front()->name.empty())
+        new_object->name = sel_volumes.front()->name;
+    else
+        new_object->name = into_u8(_L("New Object"));
+    // Keep the source object's process settings. The extruder is set below from the moved parts.
+    new_object->config.assign_config(mo->config);
     new_object->add_instance(); // each object should have at least one instance
     int min_extruder = (int) EnforcerBlockerType::ExtruderMax;
     for (auto mv : sel_volumes) {
-        new_object->add_volume(*mv, mv->type());
+        moved_copies[mv] = new_object->add_volume(*mv, mv->type());
         auto option = mv->config.option("extruder");
         if (option) {
             auto volume_extruder_id = (dynamic_cast<const ConfigOptionInt *>(option))->getInt();
@@ -2771,6 +2807,50 @@ void GUI::ObjectList::add_new_model_object_from_old_object() {
         }
     }
     new_object->sort_volumes(true);
+    // The solid part an ear stored in object space (volume_idx -1) lies next to.
+    auto nearest_part = [&old_volumes](const BrimPoint &pt) {
+        double             best    = -1.;
+        const ModelVolume *nearest = nullptr;
+        for (const ModelVolume *volume : old_volumes) {
+            if (!volume->is_model_part())
+                continue;
+            const BoundingBoxf3 bb = volume->mesh().transformed_bounding_box(volume->get_matrix());
+            const double dx = std::max({ bb.min.x() - pt.pos.x(), 0., pt.pos.x() - bb.max.x() });
+            const double dy = std::max({ bb.min.y() - pt.pos.y(), 0., pt.pos.y() - bb.max.y() });
+            if (best < 0. || dx * dx + dy * dy < best) {
+                best    = dx * dx + dy * dy;
+                nearest = volume;
+            }
+        }
+        return nearest;
+    };
+    BrimPoints kept_brim_points;
+    for (BrimPoint pt : mo->brim_points) {
+        if (pt.volume_idx < 0) {
+            // An object-space ear next to a moved part goes with it, as an ear on that part.
+            const ModelVolume *volume = nearest_part(pt);
+            auto copy = volume ? moved_copies.find(volume) : moved_copies.end();
+            if (copy != moved_copies.end()) {
+                pt.set_transform(volume->get_matrix().inverse());
+                pt.volume_idx = static_cast<int>(std::find(new_object->volumes.begin(), new_object->volumes.end(), copy->second) - new_object->volumes.begin());
+                new_object->brim_points.emplace_back(pt);
+                continue;
+            }
+        }
+        if (pt.volume_idx >= 0 && pt.volume_idx < static_cast<int>(old_volumes.size())) {
+            const ModelVolume *volume = old_volumes[pt.volume_idx];
+            auto copy = moved_copies.find(volume);
+            if (copy != moved_copies.end()) {
+                // The copy keeps the part's transformation, so the ear position stays valid.
+                pt.volume_idx = static_cast<int>(std::find(new_object->volumes.begin(), new_object->volumes.end(), copy->second) - new_object->volumes.begin());
+                new_object->brim_points.emplace_back(pt);
+                continue;
+            }
+            pt.volume_idx = static_cast<int>(std::find(mo->volumes.begin(), mo->volumes.end(), volume) - mo->volumes.begin());
+        }
+        kept_brim_points.emplace_back(pt);
+    }
+    mo->brim_points = std::move(kept_brim_points);
     // set a default extruder value, since user can't add it manually
     new_object->config.set_key_value("extruder", new ConfigOptionInt(min_extruder));
     new_object->invalidate_bounding_box();
@@ -2882,6 +2962,211 @@ void ObjectList::load_mesh_object(const TriangleMesh &mesh, const wxString &name
 #ifdef _DEBUG
     check_model_ids_validity(model);
 #endif /* _DEBUG */
+}
+
+void ObjectList::load_svg_color_regions(const std::string &svg_path)
+{
+    // Plain SVG import builds the lines the file draws; this builds the areas they enclose,
+    // each as its own part so it can print in its own filament.
+    std::unique_ptr<std::string> file_data = read_from_disk(svg_path);
+    if (file_data == nullptr) {
+        show_error(nullptr, format_wxstr(_L("File does NOT exist (%1%)."), svg_path));
+        return;
+    }
+
+    // Same 0.1 mm chord error the SVG gizmo flattens curves to, so circles stay round.
+    const double            tolerance_mm = 0.1;
+    NSVGLineParams          params{ (tolerance_mm * tolerance_mm) / (SCALING_FACTOR * SCALING_FACTOR) };
+    const std::string document = prepare_svg(*file_data);
+    NSVGimage_ptr     image    = nsvgParse(document, "mm", 96.0f);
+    if (image == nullptr) {
+        show_error(nullptr, format_wxstr(_L("Nano SVG parser can't load from file (%1%)."), svg_path));
+        return;
+    }
+    const std::vector<ExPolygons> clips = collect_clip_regions(*image, params);
+
+    SvgColorRegions regions = create_color_regions(*image, params, &clips);
+    if (regions.empty()) {
+        show_error(nullptr, _L("No closed, colored outlines were found in this SVG."));
+        return;
+    }
+
+    // 10 mm tall, measured in the scaled units the shapes are already in.
+    const double     depth = 10. / SCALING_FACTOR;
+    Emboss::ProjectZ projection(depth);
+
+    // Match each region to the loaded filament closest to the color it was drawn in,
+    // so the artwork arrives wearing the colors the artist chose rather than whatever
+    // order the regions happened to come out in.
+    // NOTE: the config key is spelled "filament_colour" upstream (inherited from
+    // PrusaSlicer) even though the UI text is American. Do not "correct" it.
+    auto load_filament_rgb = []() {
+        std::vector<std::array<int, 3>> rgbs;
+        if (auto *colors = wxGetApp().preset_bundle->project_config.option<ConfigOptionStrings>("filament_colour"))
+            for (const std::string &hex : colors->values) {
+                std::array<int, 3> rgb{ 0, 0, 0 };
+                if (hex.size() >= 7 && hex[0] == '#')
+                    for (int c = 0; c < 3; ++c)
+                        rgb[c] = std::stoi(hex.substr(1 + 2 * c, 2), nullptr, 16);
+                rgbs.push_back(rgb);
+            }
+        return rgbs;
+    };
+    // NanoSVG packs color as 0xAABBGGRR.
+    auto svg_rgb = [](unsigned packed) {
+        return std::array<int, 3>{ int(packed & 0xFF), int((packed >> 8) & 0xFF), int((packed >> 16) & 0xFF) };
+    };
+    auto distance2 = [](const std::array<int, 3> &a, const std::array<int, 3> &b) {
+        const int dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2];
+        return dr * dr + dg * dg + db * db;
+    };
+
+    std::vector<std::array<int, 3>> filament_rgb = load_filament_rgb();
+
+    // The colors the artwork is actually drawn in, in the order they first appear.
+    std::vector<std::array<int, 3>> svg_colors;
+    for (const SvgColorRegion &region : regions) {
+        const std::array<int, 3> rgb = svg_rgb(region.color);
+        if (std::none_of(svg_colors.begin(), svg_colors.end(),
+                         [&](const std::array<int, 3> &c) { return c == rgb; }))
+            svg_colors.push_back(rgb);
+    }
+
+    // Which of them no loaded filament is close to. Squared distance in RGB; 40 per channel
+    // is about as far apart as two colors can be while still reading as the same one.
+    const int    same_color2 = 3 * 40 * 40;
+    const size_t room        = size_t(EnforcerBlockerType::ExtruderMax) - filament_rgb.size();
+    std::vector<std::array<int, 3>> missing;
+    for (const std::array<int, 3> &c : svg_colors) {
+        const bool matched = std::any_of(filament_rgb.begin(), filament_rgb.end(),
+                                         [&](const std::array<int, 3> &f) { return distance2(c, f) <= same_color2; });
+        if (!matched && missing.size() < room)
+            missing.push_back(c);
+    }
+
+    // Artwork drawn in colors the project does not have would otherwise all collapse onto
+    // the nearest loaded filament - with one filament loaded, onto that single filament.
+    // Adding them is the default; matching what is already loaded stays available.
+    if (!missing.empty()) {
+        InfoDialog dialog(wxGetApp().plater(), _L("Import SVG as color regions"),
+                          format_wxstr(_L("This SVG is drawn in %1% colors and the project has %2% "
+                                          "filaments.\n\n"
+                                          "The %3% missing colors can be added to the project, or every "
+                                          "region can be matched to the filaments already loaded."),
+                                       svg_colors.size(), filament_rgb.size(), missing.size()),
+                          false, wxYES_NO | wxCANCEL | wxCANCEL_DEFAULT | wxICON_INFORMATION);
+        dialog.SetButtonLabel(wxID_YES, format_wxstr(_L("Add %1% colors"), missing.size()), true);
+        dialog.SetButtonLabel(wxID_NO, _L("Match loaded filaments"));
+        const int answer = dialog.ShowModal();
+        if (answer == wxID_CANCEL)
+            return;
+        if (answer == wxID_YES) {
+            for (const std::array<int, 3> &c : missing)
+                wxGetApp().plater()->sidebar().add_custom_filament(wxColour(c[0], c[1], c[2]));
+            filament_rgb = load_filament_rgb();   // re-read: the additions changed the list
+        }
+    }
+
+    auto nearest_filament = [&filament_rgb, &svg_rgb, &distance2](unsigned packed) {
+        const std::array<int, 3> rgb = svg_rgb(packed);
+        int best = 1, best_d = std::numeric_limits<int>::max();
+        for (size_t i = 0; i < filament_rgb.size(); ++i) {
+            const int d = distance2(rgb, filament_rgb[i]);
+            if (d < best_d) { best_d = d; best = static_cast<int>(i) + 1; }
+        }
+        return best;
+    };
+    // Settled before anything is built, so the layout can be offered in terms of it.
+    std::vector<int> region_filament(regions.size());
+    for (size_t i = 0; i < regions.size(); ++i)
+        region_filament[i] = nearest_filament(regions[i].color);
+    std::vector<int> distinct = region_filament;
+    std::sort(distinct.begin(), distinct.end());
+    distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+
+    // Far fewer colors than regions, so one part per color is much easier to handle -
+    // recoloring is then a click per color. Nothing is lost: the regions of a color stay
+    // separate bodies, so Split to objects recovers them.
+    bool group_by_filament = false;
+    if (distinct.size() < regions.size()) {
+        InfoDialog dialog(wxGetApp().plater(), _L("Import SVG as color regions"),
+                          format_wxstr(_L("This SVG is drawn as %1% regions in %2% colors.\n\n"
+                                          "They can be imported as one part per color, or kept as "
+                                          "one part per region."),
+                                       regions.size(), distinct.size()),
+                          false, wxYES_NO | wxCANCEL | wxCANCEL_DEFAULT | wxICON_INFORMATION);
+        dialog.SetButtonLabel(wxID_YES, _L("One part per color"));
+        dialog.SetButtonLabel(wxID_NO, _L("One part per region"));
+        const int answer = dialog.ShowModal();
+        if (answer == wxID_CANCEL)
+            return;
+        group_by_filament = answer == wxID_YES;
+    }
+
+    Model       &model      = wxGetApp().plater()->model();
+    ModelObject *new_object = model.add_object();
+    std::string object_name = svg_path;
+    if (size_t slash = object_name.find_last_of("/\\"); slash != std::string::npos)
+        object_name = object_name.substr(slash + 1);
+    if (size_t dot = object_name.find_last_of('.'); dot != std::string::npos)
+        object_name = object_name.substr(0, dot);
+    new_object->name = object_name;
+    new_object->add_instance();
+    new_object->config.set_key_value("extruder", new ConfigOptionInt(1));
+
+    auto region_mesh = [&projection](const SvgColorRegion &region) {
+        indexed_triangle_set its = Emboss::polygons2model(region.expoly, projection);
+        // polygons2model works in the shapes' own scaled units; bring it back to mm.
+        for (Vec3f &v : its.vertices)
+            v *= static_cast<float>(SCALING_FACTOR);
+        return its;
+    };
+
+    if (group_by_filament) {
+        // The regions printing in one filament are disjoint islands, so a color's part is
+        // simply their meshes concatenated - none of them overlap, nothing has to be resolved.
+        for (int filament : distinct) {
+            indexed_triangle_set merged;
+            for (size_t i = 0; i < regions.size(); ++i)
+                if (region_filament[i] == filament)
+                    its_merge(merged, region_mesh(regions[i]));
+            if (merged.indices.empty())
+                continue;
+            ModelVolume *volume = new_object->add_volume(TriangleMesh(std::move(merged)));
+            volume->name = "color " + std::to_string(filament);
+            volume->config.set_key_value("extruder", new ConfigOptionInt(filament));
+        }
+    } else {
+        for (size_t i = 0; i < regions.size(); ++i) {
+            indexed_triangle_set its = region_mesh(regions[i]);
+            if (its.indices.empty())
+                continue;
+            ModelVolume *volume = new_object->add_volume(TriangleMesh(std::move(its)));
+            volume->name = "region " + std::to_string(i + 1);
+            volume->config.set_key_value("extruder", new ConfigOptionInt(region_filament[i]));
+        }
+    }
+    if (new_object->volumes.empty()) {
+        model.delete_object(model.objects.size() - 1);
+        show_error(nullptr, _L("The outlines in this SVG did not enclose any printable area."));
+        return;
+    }
+
+    new_object->sort_volumes(true);
+    new_object->invalidate_bounding_box();
+    new_object->center_around_origin();
+
+    // Drop it in the middle of the plate being worked on. Artwork is imported at the size
+    // the file states, which for a large drawing can be far bigger than the plate, and
+    // leaving it at the origin would put most of it off the front left corner.
+    const BoundingBoxf3 plate = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_build_volume();
+    new_object->instances[0]->set_offset(Vec3d(plate.center().x(), plate.center().y(), 0.));
+    new_object->ensure_on_bed();
+    new_object->get_model()->set_assembly_pos(new_object);
+    wxGetApp().plater()->ensure_model_object_volume_assemble_initialized(new_object);
+
+    std::vector<size_t> object_idxs{ model.objects.size() - 1 };
+    paste_objects_into_list(object_idxs);
 }
 
 int ObjectList::load_mesh_part(const TriangleMesh &mesh, const wxString &name, const TextInfo &text_info, bool is_temp)
@@ -3629,11 +3914,11 @@ void ObjectList::merge(bool to_multipart_object)
     }
 }
 
-void ObjectList::merge_objects(const std::vector<size_t>& obj_idxs)
+std::vector<size_t> ObjectList::merge_objects(const std::vector<size_t>& obj_idxs)
 {
     // Merge the given whole objects into one multipart object, reusing merge(true) so the assemble-pose
     if (obj_idxs.size() <= 1)
-        return;
+        return obj_idxs;
 
     wxDataViewItemArray sels;
     for (const size_t idx : obj_idxs) {
@@ -3644,10 +3929,12 @@ void ObjectList::merge_objects(const std::vector<size_t>& obj_idxs)
             sels.Add(item);
     }
     if (sels.GetCount() < 2)
-        return;
+        return obj_idxs;
 
     select_items(sels);
     merge(true);
+    // merge(true) appends the merged object to the end of the model, then removes the sources.
+    return { m_objects->size() - 1 };
 }
 
 void ObjectList::merge_volumes()
@@ -4705,8 +4992,30 @@ wxDataViewItemArray ObjectList::add_volumes_to_object_in_list(size_t obj_idx, st
     return items;
 }
 
+// wxDataViewRendererBase keeps the item it is editing in its own m_item and nothing clears it when the
+// node behind that item is destroyed. Deleting nodes while a cell editor is open therefore leaves m_item
+// dangling, and the next kill-focus runs FinishEditing() -> GetValueFromEditorCtrl() / ChangeValue() over
+// freed memory -- which is how quitting with the plate name editor open crashed in
+// ObjectDataViewModel::GetValue(). Call this before anything that deletes nodes.
+// It has to run while the node is still alive: CancelEditing() fires wxEVT_DATAVIEW_ITEM_EDITING_DONE and
+// OnEditingDone() reads the item being edited.
+void ObjectList::cancel_item_editing()
+{
+    for (unsigned int col = 0; col < GetColumnCount(); ++col) {
+        wxDataViewColumn* column = GetColumn(col);
+        if (!column)
+            continue;
+        wxDataViewRenderer* renderer = column->GetRenderer();
+        // No open editor means no stale item to clear, and CancelEditing() would still fire EDITING_DONE.
+        if (renderer && renderer->GetEditorCtrl())
+            renderer->CancelEditing();
+    }
+}
+
 void ObjectList::delete_object_from_list()
 {
+    cancel_item_editing();
+
     auto item = GetSelection();
     if (!item)
         return;
@@ -4718,16 +5027,19 @@ void ObjectList::delete_object_from_list()
 
 void ObjectList::delete_object_from_list(const size_t obj_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx]() { return m_objects_model->Delete(m_objects_model->GetItemById(obj_idx)); });
 }
 
 void ObjectList::delete_volume_from_list(const size_t obj_idx, const size_t vol_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx, vol_idx]() { return m_objects_model->Delete(m_objects_model->GetItemByVolumeId(obj_idx, vol_idx)); });
 }
 
 void ObjectList::delete_instance_from_list(const size_t obj_idx, const size_t inst_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx, inst_idx]() { return m_objects_model->Delete(m_objects_model->GetItemByInstanceId(obj_idx, inst_idx)); });
 }
 
@@ -4768,6 +5080,8 @@ void ObjectList::delete_from_model_and_list(const std::vector<ItemForDelete>& it
 {
     if (items_for_delete.empty())
         return;
+
+    cancel_item_editing();
 
     m_prevent_list_events = true;
     //BBS
@@ -7043,7 +7357,14 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
     const auto renderer = column->GetRenderer();
     if (!renderer->GetEditorCtrl()) {
         renderer->StartEditing(item, GetItemRect(item, column));
-        if (col == colName) // TODO: for colName editing, disable shortcuts
+        // TODO: for colName editing, disable shortcuts
+        // Only the item types the name renderer actually opens an editor for (see the
+        // can_create_editor_ctrl function set in the ctor). Layers and ranges reach this point too,
+        // but CreateEditorCtrl() refuses them, so dropping the accelerators there would turn the
+        // list's shortcuts off without any edit having started -- and nothing would turn them back
+        // on, because this path Veto()s the event and EDITING_DONE, which restores the table, never
+        // fires.
+        if (col == colName && (m_objects_model->GetItemType(item) & (itVolume | itObject | itPlate)))
             SetAcceleratorTable(wxNullAcceleratorTable);
     }
 #ifdef __WXOSX__
@@ -7201,6 +7522,8 @@ void ObjectList::on_plate_added(PartPlate* part_plate)
 
 void ObjectList::on_plate_deleted(int plate_idx)
 {
+    cancel_item_editing();
+
     m_objects_model->DeletePlate(plate_idx);
 
     wxDataViewItemArray top_list;
@@ -7212,6 +7535,8 @@ void ObjectList::on_plate_deleted(int plate_idx)
 
 void ObjectList::reload_all_plates(bool notify_partplate)
 {
+    cancel_item_editing();
+
     m_prevent_canvas_selection_update = true;
 #ifdef __WXOSX__
     AssociateModel(nullptr);

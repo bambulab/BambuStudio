@@ -5,6 +5,7 @@ add_executable(${_TEST_NAME}_tests
     helio_support_data_tests.cpp
     helio_recent_runs_tests.cpp
     http_lifetime_tests.cpp
+    webview_security_tests.cpp
     )
 
 target_link_libraries(${_TEST_NAME}_tests test_gui)
