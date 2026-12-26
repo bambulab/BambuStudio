@@ -487,7 +487,8 @@ bool PrinterMsgPanel::UpdateInfos(const std::vector<prePrintInfo>& infos)
                 label->Wrap(message_width);
 
             wxSizer* msg_sizer = new wxBoxSizer(wxHORIZONTAL);
-            msg_sizer->Add(btn, 0, wxLEFT | wxTOP, FromDIP(2));
+            // Keep the icon beside the first line even when the message wraps.
+            msg_sizer->Add(btn, 0, wxLEFT, FromDIP(2));
             msg_sizer->AddSpacer(FromDIP(2));
             msg_sizer->Add(message_widget, 0, wxLEFT | wxBOTTOM);
             msg_sizer->Layout();

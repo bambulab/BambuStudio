@@ -617,6 +617,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/ModelMall.hpp
     GUI/ModelMall.cpp
     GUI/SelectMachine.hpp
+    GUI/FilamentShortage.hpp
     GUI/SelectMachine.cpp
     GUI/PrePrintChecker.hpp
     GUI/PrePrintChecker.cpp
