@@ -4589,6 +4589,7 @@ std::string PrintStatistics::finalize_output_path(const std::string &path_in) co
 #define JSON_EXTRUSION_ROLE                    "role"
 #define JSON_EXTRUSION_NO_EXTRUSION            "no_extrusion"
 #define JSON_EXTRUSION_LOOP_ROLE               "loop_role"
+#define JSON_EXTRUSION_REGION_ID               "region_id"
 
 
 static void to_json(json& j, const Points& p_s) {
@@ -4683,6 +4684,8 @@ static void to_json(json& j, const ExtrusionPath& extrusion_path) {
     j[JSON_EXTRUSION_HEIGHT] = extrusion_path.height;
     j[JSON_EXTRUSION_ROLE] = extrusion_path.role();
     j[JSON_EXTRUSION_NO_EXTRUSION] = extrusion_path.is_force_no_extrusion();
+    if (extrusion_path.get_region_id() >= 0)
+        j[JSON_EXTRUSION_REGION_ID] = extrusion_path.get_region_id();
 }
 
 static bool convert_extrusion_to_json(json& entity_json, json& entity_paths_json, const ExtrusionEntity* extrusion_entity) {
@@ -5019,6 +5022,8 @@ static void from_json(const json& j, ExtrusionPath& extrusion_path) {
     extrusion_path.height                 =    j[JSON_EXTRUSION_HEIGHT];
     extrusion_path.set_extrusion_role(j[JSON_EXTRUSION_ROLE]);
     extrusion_path.set_force_no_extrusion(j[JSON_EXTRUSION_NO_EXTRUSION]);
+    if (j.contains(JSON_EXTRUSION_REGION_ID))
+        extrusion_path.set_region_id(j[JSON_EXTRUSION_REGION_ID]);
 }
 
 static bool convert_extrusion_from_json(const json& entity_json, ExtrusionEntityCollection& entity_collection) {

@@ -6513,8 +6513,21 @@ bool GCode::is_enable_overhang_speed()
         return NOZZLE_CONFIG(enable_overhang_speed);
 }
 
+void GCode::apply_path_region_config(const ExtrusionPath &path)
+{
+    // Only set for walls and infill (gap fill).
+    if (m_extrusions_region == nullptr)
+        return;
+    const PrintRegion *region = path.get_region_id() < 0 ? m_extrusions_region : &m_layer->get_region(path.get_region_id())->region();
+    if (region != m_applied_region) {
+        m_config.apply(region->config());
+        m_applied_region = region;
+    }
+}
+
 double GCode::get_path_speed(const ExtrusionPath &path)
 {
+    apply_path_region_config(path);
     double min_speed = double(m_config.slow_down_min_speed.get_at(m_writer.filament()->id()));
     // set speed
     double speed = 0;
@@ -6584,6 +6597,10 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
     } else
         loop.split_at(last_pos, false);
 
+    // The settings of the seam are given by the region the seam is placed in.
+    if (! loop.paths.empty())
+        apply_path_region_config(loop.paths.front());
+
     // BBS: not apply on fist layer, too small E has stick issue with hotend plate
     bool override_filament_scarf_seam_setting = m_config.override_filament_scarf_seam_setting;
     int filament_scarf_type = override_filament_scarf_seam_setting ? int(m_config.seam_slope_type.value) : FILAMENT_CONFIG(filament_scarf_seam_type);
@@ -6614,15 +6631,17 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
     loop.clip_end(clip_length, &paths);
     if (paths.empty()) return "";
 
-    double small_peri_speed=-1;
-    // apply the small perimeter speed
-    if (loop.length() <= SMALL_PERIMETER_LENGTH(NOZZLE_CONFIG(small_perimeter_threshold)))
-        small_peri_speed = NOZZLE_CONFIG(small_perimeter_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
+    const double full_loop_length = loop.length();
 
     // extrude along the path
     std::string gcode;
 
-    const auto  speed_for_path = [&speed, &small_peri_speed](const ExtrusionPath &path) {
+    const auto  speed_for_path = [this, &speed, full_loop_length](const ExtrusionPath &path) {
+        // apply the small perimeter speed
+        apply_path_region_config(path);
+        double small_peri_speed = -1;
+        if (full_loop_length <= SMALL_PERIMETER_LENGTH(NOZZLE_CONFIG(small_perimeter_threshold)))
+            small_peri_speed = NOZZLE_CONFIG(small_perimeter_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
         // don't apply small perimeter setting for bridge/non-perimeters
         const bool is_small_peri = is_perimeter(path.role()) && !is_bridge(path.role()) && small_peri_speed > 0;
         return !is_small_peri ? speed :
@@ -6862,7 +6881,8 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
     std::string gcode;
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.perimeters.empty()) {
-            m_config.apply(print.get_print_region(&region - &by_region.front()).config());
+            m_extrusions_region = m_applied_region = &print.get_print_region(&region - &by_region.front());
+            m_config.apply(m_applied_region->config());
 
             // BBS: output merged node id
             int curr_node=0;
@@ -6877,6 +6897,7 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                 gcode += this->extrude_entity(*ee, "perimeter", -1.);
             }
         }
+    m_extrusions_region = m_applied_region = nullptr;
     return gcode;
 }
 
@@ -6894,7 +6915,8 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                 if ((ee->role() == erIroning) == ironing)
                     extrusions.emplace_back(ee);
             if (! extrusions.empty()) {
-                m_config.apply(print.get_print_region(&region - &by_region.front()).config());
+                m_extrusions_region = m_applied_region = &print.get_print_region(&region - &by_region.front());
+                m_config.apply(m_applied_region->config());
                 chain_and_reorder_extrusion_entities(extrusions, &m_last_pos);
                 for (const ExtrusionEntity *fill : extrusions) {
                     auto *eec = dynamic_cast<const ExtrusionEntityCollection*>(fill);
@@ -6906,6 +6928,7 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                 }
             }
         }
+    m_extrusions_region = m_applied_region = nullptr;
     return gcode;
 }
 
@@ -7488,6 +7511,8 @@ double GCode::calc_max_volumetric_speed(const double layer_height, const double 
 std::string GCode::_extrude(const ExtrusionPath &path, std::string description, double speed, bool use_seperate_speed, bool is_first_slope)
 {
     std::string gcode;
+
+    apply_path_region_config(path);
 
     if (is_bridge(path.role()))
         description += " (bridge)";

@@ -142,21 +142,25 @@ public:
     ExtrusionEntity(const ExtrusionEntity &rhs){
         m_customize_flag = rhs.m_customize_flag;
         m_cooling_node   = rhs.m_cooling_node;
+        m_region_id      = rhs.m_region_id;
     };
     ExtrusionEntity(ExtrusionEntity &&rhs){
         m_customize_flag = rhs.m_customize_flag;
         m_cooling_node   = rhs.m_cooling_node;
+        m_region_id      = rhs.m_region_id;
     };
     ExtrusionEntity &operator=(const ExtrusionEntity &rhs)
     {
         m_customize_flag = rhs.m_customize_flag;
         m_cooling_node   = rhs.m_cooling_node;
+        m_region_id      = rhs.m_region_id;
         return *this;
     }
     ExtrusionEntity &operator=(ExtrusionEntity &&rhs)
     {
         m_customize_flag = rhs.m_customize_flag;
         m_cooling_node   = rhs.m_cooling_node;
+        m_region_id      = rhs.m_region_id;
         return *this;
     }
 
@@ -202,9 +206,15 @@ public:
     virtual int  get_cooling_node() const { return m_cooling_node; };
     virtual void set_cooling_node(int id) { m_cooling_node = id; };
 
+    // Index of the LayerRegion whose config is used to print this extrusion, -1 for the region owning it.
+    // Set for walls shared by regions, which only differ by settings applied at G-code export.
+    int  get_region_id() const { return m_region_id; }
+    void set_region_id(int id) { m_region_id = id; }
+
 protected:
     CustomizeFlag m_customize_flag{CustomizeFlag::cfNone};
     int           m_cooling_node{ -1 };
+    int           m_region_id{ -1 };
 };
 
 typedef std::vector<ExtrusionEntity*> ExtrusionEntitiesPtr;
