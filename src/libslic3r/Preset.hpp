@@ -104,7 +104,23 @@ extern ConfigFileType guess_config_file_type(const boost::property_tree::ptree &
 
 extern void extend_default_config_length(DynamicPrintConfig &config, const DynamicPrintConfig &inherit_config, const bool set_nil_to_default, const DynamicPrintConfig &defaults);
 
-const std::vector<std::string> &get_filament_orders();
+/**
+ * \brief Identity of a filament preset as far as its position in selection lists is concerned
+ */
+struct FilamentListKey
+{
+    std::string alias;  ///< display name, e.g. "Bambu PLA Basic"
+    std::string vendor; ///< filament_vendor; empty for user presets
+    std::string type;   ///< filament_type
+};
+
+/**
+ * \brief Strict weak "listed before" order for filament presets in selection lists
+ *
+ * Vendors are grouped, curated vendors first, then the rest by name. Within a curated vendor the
+ * curated aliases lead and everything else follows by name.
+ */
+bool filament_list_less(const FilamentListKey &l, const FilamentListKey &r);
 
 class VendorProfile
 {
@@ -250,6 +266,24 @@ public:
 
     // Name of the preset, usually derived form the file name.
     std::string         name;
+
+    /**
+     * \brief Name that the 3mf file stores for this preset
+     *
+     * A project preset loaded from a 3mf file may get a suffix in 
+     * name: "x" in a.3mf loads as "x(a.3mf)".
+     * This keeps "x". Empty for a preset otherwise
+     * \note Read name_for_3mf() instead of this field.
+     */
+    std::string         name_from_3mf;
+
+    /**
+     * \brief Name to write into a 3mf file
+     *
+     * \note Use this name only for the 3mf file. Use name for all other purposes, such as the UI and preset lookup.
+     * \note Never write name into a 3mf file. Each save and reopen then adds one more suffix.
+     */
+    const std::string&  name_for_3mf() const;
     // File name of the preset. This could be a Print / Filament / Printer preset,
     // or a Configuration file bundling the Print + Filament + Printer presets (in that case is_external and possibly is_system will be true),
     // or it could be a G-code (again, is_external will be true).
@@ -399,6 +433,10 @@ protected:
 bool is_compatible_with_print  (const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_print, const PresetWithVendorProfile &active_printer);
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config);
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer);
+// BBS multi-diameter: a filament/print preset is treated as compatible when its compatible_printers list
+// references any of the given printer preset names. Used to keep presets bound to sibling nozzle-diameter
+// variants visible while mixed-diameter printing is active (diameters chosen via "set nozzle diameter").
+bool is_compatible_with_printer_names(const PresetWithVendorProfile &preset, const std::vector<std::string> &printer_names);
 
 enum class PresetSelectCompatibleType {
 	// Never select a compatible preset if the newly selected profile is not compatible.
@@ -497,7 +535,9 @@ public:
     //BBS: add project embedded presets logic
     void load_project_embedded_presets(std::vector<Preset*>& project_presets, const std::string& type, PresetsConfigSubstitutions& substitutions, ForwardCompatibilitySubstitutionRule rule);
     std::vector<Preset*> get_project_embedded_presets();
-    bool reset_project_embedded_presets();
+    // Returns true if the previously selected preset was removed (caller must reselect).
+    // If out_removed is set, receives whether any project-embedded preset was erased.
+    bool reset_project_embedded_presets(bool *out_removed = nullptr);
 
     // Load a preset from an already parsed config file, insert it into the sorted sequence of presets
     // and select it, losing previous modifications.
@@ -621,6 +661,9 @@ public:
         return (idx == m_idx_selected) ? m_edited_preset : m_presets[idx];
     }
     const Preset&   preset(size_t idx) const    { return const_cast<PresetCollection*>(this)->preset(idx); }
+    // Sets a float option of the preset at idx. With copies_follow, its edited and saved copies follow while they
+    // still hold the previous value, so the change does not show up as a user modification.
+    void            set_preset_float(size_t idx, const std::string &opt_key, double value, bool copies_follow);
     void            discard_current_changes() {
         m_presets[m_idx_selected].reset_dirty();
         m_edited_preset = m_presets[m_idx_selected];
@@ -693,6 +736,12 @@ public:
     }
     void            update_compatible(const PresetWithVendorProfile &active_printer, const PresetWithVendorProfile *active_print, PresetSelectCompatibleType select_other_if_incompatible)
         { this->update_compatible(active_printer, active_print, select_other_if_incompatible, [](const Preset&) -> int { return 0; }); }
+
+    // BBS multi-diameter: extra printer preset names (sibling nozzle-diameter variants selected via
+    // "set nozzle diameter") that are additionally accepted as compatible during the next
+    // update_compatible() pass. Empty (the default) preserves the original single-printer behavior.
+    void            set_extra_compatible_printers(const std::vector<std::string> &printer_names) { m_extra_compatible_printers = printer_names; }
+    void            clear_extra_compatible_printers() { m_extra_compatible_printers.clear(); }
 
     size_t          num_visible() const { return std::count_if(m_presets.begin(), m_presets.end(), [](const Preset &preset){return preset.is_visible;}); }
 
@@ -819,6 +868,14 @@ private:
 
     // Selected preset.
     size_t                  m_idx_selected;
+    // BBS multi-diameter: extra printer preset names accepted as compatible in update_compatible_internal().
+    std::vector<std::string> m_extra_compatible_printers;
+    // BBS multi-diameter: name of the printer preset used in the last update_compatible_internal() pass.
+    // Used to prefer the active-diameter variant when resolving an alias to a concrete preset.
+    std::string              m_active_printer_name;
+    // Persist whether the last compatibility pass was broadened. The temporary extra-printer list is
+    // cleared after that pass, but later alias lookups must retain the same disambiguation policy.
+    bool                     m_prefer_active_printer_alias = false;
     // Is the "- default -" preset suppressed?
     bool                    m_default_suppressed  = true;
     size_t                  m_num_default_presets = 0;

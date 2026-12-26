@@ -35,6 +35,7 @@ class NetworkAgent;
 
 namespace GUI {
 
+enum class WebRequestSource;
 
 class WebViewPanel : public wxPanel
 {
@@ -60,7 +61,7 @@ public:
     void OnTitleChanged(wxWebViewEvent &evt);
     void OnNewWindow(wxWebViewEvent& evt);
     void OnScriptMessage(wxWebViewEvent& evt);
-    bool IsAllowedScriptCommand(wxWebViewEvent& evt);
+    bool ResolveWebRequestSource(wxWebViewEvent& evt, WebRequestSource& source);
     void OnScriptResponseMessage(wxCommandEvent& evt);
     void OnViewSourceRequest(wxCommandEvent& evt);
     void OnViewTextRequest(wxCommandEvent& evt);
@@ -118,12 +119,17 @@ public:
     //LeftMenu
     std::string m_contentname; // CurrentMenu
     bool        m_leftfirst;   // Left First Loaded
+    bool        m_home_shell_painted{ false }; // JS reported shell chrome after first paint
+    bool        is_home_shell_painted() const { return m_home_shell_painted; }
+    void        mark_home_shell_painted();
     void CheckMenuNewTag();
     void ShowMenuNewTag(std::string menuname, std::string show);
     void SetLeftMenuShow(std::string menuname, int show);
     void SetLeftMenuWidth(int nWidth);
     void        SwitchWebContent(std::string modelname, int refresh = 0);
     void        SwitchLeftMenu(std::string strMenu);
+    bool        IsMenuAccessDisabled(const std::string &menu) const;
+    void        RefreshMenuAccess();
 
     //Recent File
     void SendRecentList(int images);
@@ -258,6 +264,28 @@ private:
     wxString m_response_js;
 
     bool m_has_pending_staff_pick { false };
+
+    // Offline-start recovery. The online-models / MakerLab / academy menus and
+    // content areas are only revealed once their cloud request succeeds, so a
+    // fetch that fails while offline leaves them hidden with nothing left to
+    // retrigger it. The 2s login heartbeat re-fetches whatever is still missing,
+    // the same retry-until-success shape as ShowUserPrintTask (which is why
+    // print history already self-heals). Staff pick uses m_online_type as its
+    // success flag, like m_TaskInfo for print history.
+    bool m_makerlab_loaded { false };
+    bool m_academy_loaded { false };
+    // Access state applied by the last RefreshMenuAccess(); content cleared while
+    // restricted is fetched again only when this flips back to allowed.
+    bool m_online_access_disabled { false };
+    bool m_makerlab_access_disabled { false };
+    bool m_printhistory_access_disabled { false };
+    // Starts at construction so the first retry cannot race the OnLoaded fetch.
+    std::chrono::steady_clock::time_point m_content_retry_last { std::chrono::steady_clock::now() };
+    // Doubles after every round that still had something to retry, so a
+    // persistent failure (offline, or a server error) backs off to the cap.
+    static constexpr std::chrono::seconds CONTENT_RETRY_INTERVAL_MIN { 10 };
+    static constexpr std::chrono::seconds CONTENT_RETRY_INTERVAL_MAX { 120 };
+    std::chrono::seconds m_content_retry_interval { CONTENT_RETRY_INTERVAL_MIN };
 
     DECLARE_EVENT_TABLE()
 };

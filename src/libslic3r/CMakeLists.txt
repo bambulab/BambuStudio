@@ -17,6 +17,8 @@ set(SLIC3R_COMPILE_VERSION "${GIT_SHA1}")
 endif()
 
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/libslic3r_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h @ONLY)
+# Values that change on every configure go to one generated source file, not to the widely included version header.
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/BuildInfo.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/BuildInfo.cpp @ONLY)
 
 if (MINGW)
     add_compile_options(-Wa,-mbig-obj)
@@ -30,8 +32,11 @@ endif()
 set(lisbslic3r_sources
     ArcFitter.cpp
     ArcFitter.hpp
+    PerfTrace.cpp
+    PerfTrace.hpp
     pchheader.cpp
     pchheader.hpp
+    BuildInfo.hpp
     AABBTreeIndirect.hpp
     AABBTreeLines.hpp
     AABBMesh.hpp
@@ -40,6 +45,11 @@ set(lisbslic3r_sources
     Algorithm/LineSegmentation/LineSegmentation.hpp
     AnyPtr.hpp
     AStar.hpp
+    Desensitize.cpp
+    Desensitize.hpp
+    Log.cpp
+    Log.hpp
+    LogKeys.hpp
     LogSink.hpp
     LogSink.cpp
     BoundingBox.cpp
@@ -156,6 +166,8 @@ set(lisbslic3r_sources
     Format/AssemblyTreeJson.hpp
     Format/bbs_3mf.cpp
     Format/bbs_3mf.hpp
+    Format/ExternalMixedFilament.cpp
+    Format/ExternalMixedFilament.hpp
     Format/AMF.cpp
     Format/AMF.hpp
     Format/OBJ.cpp
@@ -302,6 +314,8 @@ set(lisbslic3r_sources
     PolygonTrimmer.hpp
     Polyline.cpp
     Polyline.hpp
+    NozzleInventory.cpp
+    NozzleInventory.hpp
     Preset.cpp
     Preset.hpp
     PresetBundle.cpp
@@ -312,6 +326,10 @@ set(lisbslic3r_sources
     PrincipalComponents2D.cpp
     AppConfig.cpp
     AppConfig.hpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
+    SupportMergePlan.cpp
+    SupportMergePlan.hpp
     Print.cpp
     Print.hpp
     PrintApply.cpp
@@ -337,6 +355,8 @@ set(lisbslic3r_sources
     SLAPrint.hpp
     Slicing.cpp
     Slicing.hpp
+    SupportRecommendedParams.cpp
+    SupportRecommendedParams.hpp
     SlicesToTriangleMesh.hpp
     SlicesToTriangleMesh.cpp
     SlicingAdaptive.cpp
@@ -505,6 +525,8 @@ set(lisbslic3r_sources
     FilamentMixer.hpp
     FilamentMixer.cpp
     FilamentMixerModel.hpp
+    FilamentRemapper.hpp
+    FilamentRemapper.cpp
     ColorDecomposeRecipe.hpp
     ColorDecomposeRecipe.cpp
 )
@@ -519,6 +541,7 @@ endif ()
 
 add_library(libslic3r STATIC ${lisbslic3r_sources}
     "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/BuildInfo.cpp"
     ${OpenVDBUtils_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
 
@@ -618,6 +641,12 @@ if (CMAKE_COMPILER_IS_GNUCC AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER 14.1)
     set_property(TARGET libslic3r PROPERTY CXX_EXTENSIONS OFF)
     set_property(TARGET libslic3r_cgal PROPERTY CXX_STANDARD 17)
     set_property(TARGET libslic3r_cgal PROPERTY CXX_EXTENSIONS OFF)
+endif()
+
+# Apple clang 21 segfaults in the loop vectorizer (VPlanTransforms::narrowInterleaveGroups) on
+# the per-nozzle volume type code. The loops here are not hot, so skip vectorizing these files.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+    set_source_files_properties(PrintConfig.cpp PresetBundle.cpp PROPERTIES COMPILE_OPTIONS -fno-vectorize)
 endif()
 
 target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} libigl mcut)
@@ -761,7 +790,8 @@ endif()
 if (APPLE)
     find_library(FOUNDATION Foundation REQUIRED)
     find_library(MODELIO ModelIO REQUIRED)
-    target_link_libraries(libslic3r ${FOUNDATION} ${MODELIO})
+    find_library(COREFOUNDATION CoreFoundation REQUIRED)
+    target_link_libraries(libslic3r ${FOUNDATION} ${MODELIO} ${COREFOUNDATION})
 endif ()
 
 if (TARGET OpenVDB::openvdb)
@@ -778,4 +808,5 @@ endif()
 
 if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY)
     add_precompiled_header(libslic3r pchheader.hpp FORCEINCLUDE)
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/BuildInfo.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif ()

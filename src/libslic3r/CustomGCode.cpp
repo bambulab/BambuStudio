@@ -2,6 +2,7 @@
 #include "Config.hpp"
 #include "GCode.hpp"
 #include "GCodeWriter.hpp"
+#include "PrintConfig.hpp"
 
 namespace Slic3r {
 
@@ -69,6 +70,32 @@ std::vector<std::pair<double, unsigned int>> custom_tool_changes(const Info& cus
             custom_tool_changes.emplace_back(custom_gcode.print_z, static_cast<unsigned int>(size_t(custom_gcode.extruder) > num_extruders ? 1 : custom_gcode.extruder));
         }
     return custom_tool_changes;
+}
+
+std::vector<std::pair<double, unsigned int>> custom_tool_changes_up_to(const Info& custom_gcode_per_print_z, size_t num_extruders, double max_print_z)
+{
+    std::vector<std::pair<double, unsigned int>> tool_changes = custom_tool_changes(custom_gcode_per_print_z, num_extruders);
+    tool_changes.erase(std::remove_if(tool_changes.begin(), tool_changes.end(),
+                                      [max_print_z](const std::pair<double, unsigned int> &tool_change) {
+                                          return tool_change.first > max_print_z + EPSILON;
+                                      }),
+                       tool_changes.end());
+    return tool_changes;
+}
+
+bool tool_changes_active(const ConfigOptionResolver &config)
+{
+    return ! multi_nozzle_diameter_mode_enabled(config);
+}
+
+Info effective_custom_gcodes(const Info &custom_gcode_per_print_z, const ConfigOptionResolver &config)
+{
+    Info effective = custom_gcode_per_print_z;
+    if (! tool_changes_active(config))
+        effective.gcodes.erase(std::remove_if(effective.gcodes.begin(), effective.gcodes.end(),
+                                              [](const Item &item) { return item.type == ToolChange; }),
+                               effective.gcodes.end());
+    return effective;
 }
 
 } // namespace CustomGCode

@@ -27,9 +27,6 @@
     "fan_min_speed": [
         "10"
     ],
-    "filament_change_length_nc": [
-        "10"
-    ],
     "filament_cost": [
         "13.99"
     ],
@@ -45,6 +42,9 @@
     "filament_vendor": [
         "Bambu Lab"
     ],
+    "fins_extrude_safe_temp": [
+        "71"
+    ],
     "first_x_layer_fan_speed": [
         "0"
     ],
@@ -52,6 +52,12 @@
         "70"
     ],
     "hot_plate_temp_initial_layer": [
+        "70"
+    ],
+    "effect_plate_temp": [
+        "70"
+    ],
+    "effect_plate_temp_initial_layer": [
         "70"
     ],
     "impact_strength_z": [
@@ -73,7 +79,7 @@
         "12"
     ],
     "temperature_vitrification": [
-        "60"
+        "55"
     ],
     "textured_plate_temp": [
         "70"

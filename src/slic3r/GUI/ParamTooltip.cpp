@@ -170,13 +170,18 @@ ParamTipStore::ParamTipStore()
                                                       "thinner sub-layers for a more even color blend."),
                                                    _L("When off, colors change per full layer, so the blend is coarser and less even.\n"
                                                       "When on, the sub-layers interleave more densely for a more even blend, but printing takes longer."),
-                                                   _L("Recommended only when using mixed-color filament, to get a better layered-color effect."))},
+                                                   _L("Recommended only when using mixed-color filament, to get a better layered-color effect. This feature is disabled by default when variable layer height is enabled."))},
         {"seam_position", make_entry("seam_position", _L("Controls where each layer's outer wall starts and ends."),
                                      _L("That point can leave a small blob or seam line, so choosing a suitable position reduces the seam's impact on the model's appearance."))},
         {"top_one_wall_type",
          make_entry("top_one_wall_type",
                     _L("Prints only a single wall loop on top surfaces so the top is filled as much as possible by the infill pattern, for a more consistent look."),
                     _L("On sloped or domed surfaces this option worsens the stair-stepping, so it is not recommended there."), _L("Recommended only for flat top surfaces."))},
+        {"cross_part_color_penetration",
+                        make_entry("cross_part_color_penetration",
+                                   _L("Allows color penetration from this part's painted top and bottom surfaces to cross into adjacent parts."),
+                                   _L("When on, color can penetrate continuously into adjacent parts of the same object.\n"
+                                      "When off, the configured penetration depth is preserved but clipped at this part's boundary."))},
         {"only_one_wall_first_layer", make_entry("",
                                                  _L("Uses only a single wall on the model's first layer (the one touching the bed) so the largest possible area is filled by the "
                                                     "first-layer infill pattern, for a more consistent look."),
@@ -552,7 +557,7 @@ ParamTooltip &ParamTooltip::instance()
     return *s_self;
 }
 
-ParamTooltip::ParamTooltip() : wxPopupWindow(wxGetApp().mainframe, wxBORDER_NONE | wxPU_CONTAINS_CONTROLS)
+ParamTooltip::ParamTooltip() : wxPopupWindow(wxGetApp().mainframe, wxBORDER_NONE)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     SetBackgroundColour(light_palette().card_bg);

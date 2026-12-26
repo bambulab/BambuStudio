@@ -34,6 +34,7 @@ wxDECLARE_EVENT(EVT_GLTOOLBAR_SEND_TO_PRINTER, SimpleEvent);
 wxDECLARE_EVENT(EVT_GLTOOLBAR_SEND_TO_PRINTER_ALL, SimpleEvent);
 wxDECLARE_EVENT(EVT_GLTOOLBAR_PRINT_MULTI_MACHINE, SimpleEvent);
 wxDECLARE_EVENT(EVT_GLTOOLBAR_SEND_MULTI_APP, SimpleEvent);
+wxDECLARE_EVENT(EVT_GLTOOLBAR_SEND_MULTI_APP_ALL, SimpleEvent);
 
 
 wxDECLARE_EVENT(EVT_GLTOOLBAR_ADD, SimpleEvent);
@@ -445,6 +446,9 @@ public:
 
     void force_left_action(int item_id, GLCanvas3D& parent) { do_action(GLToolbarItem::Left, item_id, parent, false); }
     void force_right_action(int item_id, GLCanvas3D& parent) { do_action(GLToolbarItem::Right, item_id, parent, false); }
+    // Drop the pressed state without running the item action. Used when variable layer height
+    // must be left immediately; the left action only posts a toggle and would turn the mode back on.
+    void release_toggled_item(const std::string& name);
 
     void render_arrow(const std::weak_ptr<GLToolbarItem>& highlighted_item);
 

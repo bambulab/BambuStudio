@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_App_hpp_
 #define slic3r_GUI_App_hpp_
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -38,6 +39,7 @@
 
 #include <mutex>
 #include <stack>
+#include "libslic3r/Log.hpp"
 
 #ifdef __APPLE__
 #include <IOKit/pwr_mgt/IOPMLib.h>
@@ -83,6 +85,8 @@ class TaskManager;
 
 namespace GUI{
 
+enum class WebRequestSource;
+
 class RemovableDriveManager;
 class OtherInstanceMessageHandler;
 class MainFrame;
@@ -100,6 +104,7 @@ class ModelMallDialog;
 class PingCodeBindDialog;
 class NetworkErrorDialog;
 class OpenGLManager;
+class PreferencesDialog;
 
 enum FileType
 {
@@ -193,6 +198,7 @@ public:
                 }
             }
             catch (...) {
+                BOOST_LOG_TRIVIAL(warning) << current_exception_message();
                 ;
             }
         }
@@ -226,6 +232,7 @@ public:
                 }
             }
             catch (...) {
+                BOOST_LOG_TRIVIAL(warning) << current_exception_message();
                 return -1;
             }
         }
@@ -255,6 +262,13 @@ struct TryLoadLastMachine
     boost::thread local_bind_thread;
 };
 
+enum class MonitorCtrlId {
+    NozzleTemp, BedTemp, ChamberTemp, AxisMove, Extrude,
+    PrintSpeed, Fan, Lamp, NozzleRack, SelectExtruder
+};
+
+enum class UepFamilyGate : int { Free = 0, ForceOn = 1, ForceOff = 2 };
+
 class GUI_App : public wxApp
 {
 public:
@@ -269,6 +283,27 @@ public:
 private:
     bool            m_initialized { false };
     bool            m_post_initialized { false };
+    // Home shell paint is signaled from JS. GL init waits on that callback or a
+    // one-shot timer so post_init() does not pump the event loop from idle.
+    enum class HomeGlWait : unsigned char { Idle, WaitPaint, WaitPresent, Done };
+    HomeGlWait      m_home_gl_wait{ HomeGlWait::Idle };
+    bool            m_home_gl_slow_bootup{ false };
+    bool            m_home_gl_init_ran{ false };
+    wxTimer         m_home_gl_timer;
+    void            begin_home_gl_wait(bool slow_bootup);
+    void            on_home_shell_painted();
+    void            on_home_gl_timer(wxTimerEvent& evt);
+    void            run_deferred_gl_init();
+    // While true, Plater::on_config_change is a no-op. Held across MainFrame
+    // construction and load_current_presets, then cleared before Show().
+    // PlaterConfigChangeSuspend (GUI_App.cpp) is the only writer.
+    bool            m_plater_on_config_change_suspended { false };
+    friend class PlaterConfigChangeSuspend;
+    // Caller must already have released the suspend guard. Applies one
+    // full_config when apply_full_config is set, then the printer preset so
+    // the bed model and edge textures match a normal preset load. Skipped
+    // for the startup G-code viewer, whose update_layout() bed must stay 200x200.
+    void            finish_suspended_plater_config(bool apply_full_config);
     bool            m_app_conf_exists{ false };
     EAppMode        m_app_mode{ EAppMode::Editor };
     bool            m_is_recreating_gui{ false };
@@ -377,6 +412,19 @@ private:
 #endif
 
     boost::thread    m_check_cert_thread;
+    boost::thread    m_minors_decisions_thread;
+    std::atomic<MinorDecision> m_remote_control_minor_decision{MinorDecision::Allow};
+    std::atomic<UepFamilyGate> m_uep_family_gate{UepFamilyGate::Free};
+    std::atomic<MinorDecision> m_access_maker_world{MinorDecision::Allow};
+    std::atomic<MinorDecision> m_access_maker_lab{MinorDecision::Allow};
+    std::atomic<MinorDecision> m_access_maker_supply{MinorDecision::Allow};
+    // The cloud-preset sync prompt is held back until the minors decisions return,
+    // so a force-logged-out minor account never sees it.
+    bool             m_minors_decisions_pending{false};
+    bool             m_sync_prompt_deferred{false};
+    // UEP (Join User Experience Program) decision is re-fetched when Preferences
+    // opens; the open dialog is tracked here so the result can refresh its checkbox.
+    PreferencesDialog* m_preferences_dialog{nullptr};
     TryLoadLastMachine m_load_last_machine;
 
 public:
@@ -386,6 +434,7 @@ public:
     bool            OnInit() override;
     int             OnExit() override;
     bool            initialized() const { return m_initialized; }
+    bool            plater_on_config_change_suspended() const { return m_plater_on_config_change_suspended; }
     inline bool     is_enable_multi_machine() { return this->app_config&& this->app_config->get("enable_multi_machine") == "true"; }
 
     std::map<std::string, bool> test_url_state;
@@ -527,7 +576,11 @@ public:
     void            import_model(wxWindow *parent, wxArrayString& input_files) const;
     void            load_gcode(wxWindow* parent, wxString& input_file) const;
 
-    wxString        transition_tridid(int trid_id, std::optional<int> total_extruder_count = std::nullopt) const;
+    wxString        transition_tridid(int trid_id, std::optional<int> total_extruder_count = std::nullopt, MachineObject* obj = nullptr) const;
+    wxString        transition_tridid_legacy(int trid_id, std::optional<int> total_extruder_count = std::nullopt) const;
+    // Hotend-rack machines: own feeds are nozzle-scoped ("9" / "9-Ext"), while
+    // external AMS units keep their global letter code ("A1" / "HT-A").
+    wxString        transition_tridid_rack(int trid_id, MachineObject* obj) const;
     void            ShowUserGuide();
     void            ShowDownNetPluginDlg(bool post_login = false);
     void            ShowUserLogin(bool show = true);
@@ -538,12 +591,27 @@ public:
     void            get_login_info();
     void            sync_left_server_connect_status();
     bool            is_user_login();
+    bool            is_monitor_ctrl_blocked(MonitorCtrlId which);
+    bool            is_monitor_ctrl_force_disabled();
+    bool            is_uep_force_disabled();   // Join User Experience Program (Preferences): locked (allow/deny)
+    bool            is_uep_force_checked();    // Join User Experience Program: guardian-enabled (allow) -> checked
+    bool            is_maker_world_access_disabled();    // homepage: MakerWorld (Online Models) access gate (decision != Allow)
+    bool            is_maker_lab_access_disabled();      // homepage: MakerLab access gate (decision != Allow)
+    bool            is_maker_supply_access_disabled();   // homepage: Maker's Supply access gate (decision != Allow)
+    void            fetch_minors_decisions();
+    void            fetch_uep_decision();   // UEP-only fetch, triggered when Preferences opens
+    bool            apply_uep_gate(UepFamilyGate new_gate, bool force);
+    std::string     fetch_family_hub_signin_url();      // fetch child-registration key (needs valid token) and build the family-hub sign-in url; "" on failure
+    void            force_logout_uep_login_invalid(const std::string& signin_url);   // minor account not linked to a guardian -> force logout
+    void            set_preferences_dialog(PreferencesDialog* dlg) { m_preferences_dialog = dlg; }
+    void            refresh_monitor_ctrl_area_ui();
+    void            refresh_homepage_access_ui();
 
     void            request_user_login(int online_login = 0);
     void            request_user_handle(int online_login = 0);
     void            request_user_logout();
     int             request_user_unbind(std::string dev_id);
-    std::string     handle_web_request(std::string cmd);
+    std::string     handle_web_request(std::string cmd, WebRequestSource source);
     void            handle_script_message(std::string msg);
     void            request_model_download(wxString url);
     std::string     sanitize_download_url(const std::string& url);
