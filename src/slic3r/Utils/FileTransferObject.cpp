@@ -238,7 +238,9 @@ void FileTransferObject::DownloadMemFile(std::string mem_path, std::string targe
                 self->impl_->track_job_locked(job);
             }
 
-            job->on_result([self, job, request_id, cb = std::move(cb)](int ec2, int resp_ec, std::string json, std::vector<std::byte> bin) mutable {
+            // Copy, don't move: if start_on() below throws, the job never reports a result and the
+            // catch block has to report the error through this same cb.
+            job->on_result([self, job, request_id, cb](int ec2, int resp_ec, std::string json, std::vector<std::byte> bin) mutable {
                 if (cb) cb(ec2, resp_ec, std::move(json), std::move(bin));
 
                 // Cleanup resources after callback completes (one-shot design)
