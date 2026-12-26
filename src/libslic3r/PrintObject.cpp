@@ -32,6 +32,7 @@
 #include <functional>
 #include <numeric>
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <tbb/parallel_for.h>
 #include <tbb/concurrent_vector.h>
 #include <tbb/concurrent_unordered_set.h>
@@ -1556,6 +1557,11 @@ bool PrintObject::invalidate_state_by_config_options(
     std::vector<PrintObjectStep> steps;
     bool invalidated = false;
     for (const t_config_option_key &opt_key : opt_keys) {
+        // Walls shared by regions are split where these options change, see Layer::make_perimeters().
+        if (this->num_printing_regions() > 1 &&
+            (opt_key == "outer_wall_speed" || opt_key == "inner_wall_speed" || opt_key == "bridge_speed" ||
+             opt_key == "override_filament_scarf_seam_setting" || boost::starts_with(opt_key, "seam_slope_")))
+            steps.emplace_back(posPerimeters);
         if (   opt_key == "brim_width"
             || opt_key == "brim_object_gap"
             || opt_key == "brim_type"
