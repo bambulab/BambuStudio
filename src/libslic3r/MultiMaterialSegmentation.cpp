@@ -36,11 +36,20 @@
 namespace Slic3r {
 using boost::polygon::voronoi_diagram;
 
-static inline Point mk_point(const Voronoi::VD::vertex_type *point) { return {coord_t(point->x()), coord_t(point->y())}; }
+// Voronoi vertices of nearly parallel segments, and points sampled along infinite edges, can lie far
+// outside coord_t's range, and converting such a double to an integer is undefined. Saturate, which is
+// what arm64 does in hardware anyway: those points are far outside the layer either way.
+static inline coord_t to_coord(double v)
+{
+    constexpr coord_t lo = std::numeric_limits<coord_t>::min(), hi = std::numeric_limits<coord_t>::max();
+    return v <= double(lo) ? lo : v >= double(hi) ? hi : coord_t(v);
+}
 
-static inline Point mk_point(const Voronoi::Internal::point_type &point) { return {coord_t(point.x()), coord_t(point.y())}; }
+static inline Point mk_point(const Voronoi::VD::vertex_type *point) { return {to_coord(point->x()), to_coord(point->y())}; }
 
-static inline Point mk_point(const voronoi_diagram<double>::vertex_type &point) { return {coord_t(point.x()), coord_t(point.y())}; }
+static inline Point mk_point(const Voronoi::Internal::point_type &point) { return {to_coord(point.x()), to_coord(point.y())}; }
+
+static inline Point mk_point(const voronoi_diagram<double>::vertex_type &point) { return {to_coord(point.x()), to_coord(point.y())}; }
 
 static inline Point mk_point(const Vec2d &point) { return {coord_t(std::round(point.x())), coord_t(std::round(point.y()))}; }
 
@@ -1884,7 +1893,7 @@ static inline Line clip_finite_voronoi_edge(const Voronoi::VD::edge_type &edge, 
     else
         v1 = (v0 + vector);
 
-    return {v0.cast<coord_t>(), v1.cast<coord_t>()};
+    return {Point(to_coord(v0.x()), to_coord(v0.y())), Point(to_coord(v1.x()), to_coord(v1.y()))};
 }
 
 static inline bool has_same_color(const ColoredLine &cl1, const ColoredLine &cl2) { return cl1.color == cl2.color; }
