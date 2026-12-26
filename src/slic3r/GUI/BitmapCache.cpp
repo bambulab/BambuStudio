@@ -1,4 +1,8 @@
 #include "BitmapCache.hpp"
+#ifdef __WXGTK3__
+#include <wx/display.h>
+#include <wx/thread.h>
+#endif
 
 #include "libslic3r/Utils.hpp"
 #include "../Utils/MacDarkMode.hpp"
@@ -48,6 +52,14 @@ BitmapCache::BitmapCache()
     // return bogus results quite often (such as 1.0 on Retina or even 0.0).
     // We're using the max scaling factor across all screens because it's very likely to be good enough.
     m_scale = mac_max_scaling_factor();
+#elif defined(__WXGTK3__)
+    // Some shared caches have no associated window. Use the primary display's
+    // backing scale and avoid querying GTK from worker threads.
+    if (wxTheApp && wxIsMainThread()) {
+        const wxDisplay display;
+        if (display.IsOk())
+            m_scale = std::max(1.0, display.GetScaleFactor());
+    }
 #endif
 }
 
@@ -68,12 +80,9 @@ static wxBitmap wxImage_to_wxBitmap_with_alpha(wxImage &&image, float scale = 1.
     wxStreamBuffer *buf = stream.GetOutputStreamBuffer();
     return wxBitmap::NewFromPNGData(buf->GetBufferStart(), buf->GetBufferSize());
 #else
-#ifdef __APPLE__
-    // This is a c-tor native to Mac OS. We need to let the Mac OS wxBitmap implementation
-    // know that the image may already be scaled appropriately for Retina,
-    // and thereby that it's not supposed to upscale it.
-    // Contrary to intuition, the `scale` argument isn't "please scale this to such and such"
-    // but rather "the wxImage is sized for backing scale such and such".
+#if defined(__APPLE__) || defined(__WXGTK3__)
+    // The image already contains the backing pixels. Keep its logical size
+    // when wxWidgets draws it or measures it for layout.
     return wxBitmap(std::move(image), -1, scale);
 #else
     return wxBitmap(std::move(image));
@@ -86,11 +95,11 @@ wxBitmap* BitmapCache::insert(const std::string &bitmap_key, size_t width, size_
     wxBitmap *bitmap = nullptr;
     auto      it     = m_map.find(bitmap_key);
     if (it == m_map.end()) {
-        bitmap = new wxBitmap(width, height
 #ifdef __WXGTK3__
-            , 32
-#endif
-            );
+        bitmap = new wxBitmap();
+        bitmap->CreateScaled(width, height, 32, m_scale);
+#else
+        bitmap = new wxBitmap(width, height);
 #ifdef __APPLE__
         // Contrary to intuition, the `scale` argument isn't "please scale this to such and such"
         // but rather "the wxImage is sized for backing scale such and such".
@@ -99,11 +108,17 @@ wxBitmap* BitmapCache::insert(const std::string &bitmap_key, size_t width, size_
         // and thereby that it's not supposed to upscale it.
         bitmap->CreateScaled(width, height, -1, m_scale);
 #endif
+#endif
         m_map[bitmap_key] = bitmap;
     } else {
         bitmap = it->second;
+#ifdef __WXGTK3__
+        if (bitmap->GetScaledSize() != wxSize(width, height))
+            bitmap->CreateScaled(width, height, 32, m_scale);
+#else
         if (size_t(bitmap->GetWidth()) != width || size_t(bitmap->GetHeight()) != height)
             bitmap->Create(width, height);
+#endif
     }
 #if defined(WIN32) || defined(__APPLE__)
     // Not needed or harmful for GTK2 and GTK3.
@@ -145,7 +160,7 @@ wxBitmap* BitmapCache::insert(const std::string &bitmap_key, const wxBitmap *beg
     size_t width  = 0;
     size_t height = 0;
     for (const wxBitmap *bmp = begin; bmp != end; ++ bmp) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__WXGTK3__)
         width += bmp->GetScaledWidth();
         height = std::max<size_t>(height, bmp->GetScaledHeight());
 #else
@@ -217,7 +232,7 @@ wxBitmap* BitmapCache::insert(const std::string &bitmap_key, const wxBitmap *beg
     for (const wxBitmap *bmp = begin; bmp != end; ++ bmp) {
         if (bmp->GetWidth() > 0)
             memDC.DrawBitmap(*bmp, x, 0, true);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__WXGTK3__)
         // we should "move" with step equal to non-scaled width
         x += bmp->GetScaledWidth();
 #else
@@ -267,6 +282,15 @@ wxBitmap* BitmapCache::load_png(const std::string &bitmap_name, unsigned width, 
         image.GetWidth() == 0 || image.GetHeight() == 0)
         return nullptr;
 
+    // Keep the source detail of large PNGs when downsampling for HiDPI.
+    double png_scale = 1.0;
+#ifdef __WXGTK3__
+    if ((height || width) && scale_in_center <= 0) {
+        png_scale = m_scale;
+        width *= png_scale;
+        height *= png_scale;
+    }
+#endif
     if (height == 0 && width == 0)
         height = image.GetHeight();
 
@@ -286,7 +310,7 @@ wxBitmap* BitmapCache::load_png(const std::string &bitmap_name, unsigned width, 
     if (grayscale)
         image = image.ConvertToGreyscale(m_gs, m_gs, m_gs);
 
-    return this->insert(bitmap_key, wxImage_to_wxBitmap_with_alpha(std::move(image)));
+    return this->insert(bitmap_key, wxImage_to_wxBitmap_with_alpha(std::move(image), png_scale));
 }
 
 NSVGimage* BitmapCache::nsvgParseFromFileWithReplace(const char* filename, const char* units, float dpi, const std::map<std::string, std::string>& replaces)
@@ -327,7 +351,7 @@ error:
 }
 
 wxBitmap* BitmapCache::load_svg(const std::string &light_bitmap_name, unsigned target_width, unsigned target_height, 
-    const bool grayscale/* = false*/, const bool dark_mode/* = false*/, const std::string& new_color /*= ""*/, const float scale_in_center/* = 0*/)
+    const bool grayscale/* = false*/, const bool dark_mode/* = false*/, const std::string& new_color /*= ""*/, float scale_in_center/* = 0*/)
 {
     const std::string dark_bitmap_name = dark_mode ? dark_version(light_bitmap_name) : "";
     const std::string bitmap_name      = dark_bitmap_name.empty() ? light_bitmap_name : dark_bitmap_name;
@@ -378,6 +402,9 @@ wxBitmap* BitmapCache::load_svg(const std::string &light_bitmap_name, unsigned t
         target_height = image->height;
 
     target_height != 0 ? target_height *= m_scale : target_width *= m_scale;
+#ifdef __WXGTK3__
+    scale_in_center *= m_scale;
+#endif
 
     float svg_scale = target_height != 0 ? 
                   (float)target_height / image->height  : target_width != 0 ?
@@ -419,7 +446,7 @@ wxBitmap* BitmapCache::load_svg(const std::string &light_bitmap_name, unsigned t
 }
 
 wxBitmap* BitmapCache::load_svg2(const std::string& bitmap_name, unsigned target_width, unsigned target_height,
-    const bool grayscale/* = false*/, const bool dark_mode/* = false*/, const std::vector<std::string>& array_new_color /*= vector<std::string>()*/, const float scale_in_center/* = 0*/)
+    const bool grayscale/* = false*/, const bool dark_mode/* = false*/, const std::vector<std::string>& array_new_color /*= vector<std::string>()*/, float scale_in_center/* = 0*/)
 {
 
     std::map<std::string, std::string> replaces;
@@ -439,6 +466,9 @@ wxBitmap* BitmapCache::load_svg2(const std::string& bitmap_name, unsigned target
         target_height = image->height;
 
     target_height != 0 ? target_height *= m_scale : target_width *= m_scale;
+#ifdef __WXGTK3__
+    scale_in_center *= m_scale;
+#endif
 
     float svg_scale = target_height != 0 ?
         (float)target_height / image->height : target_width != 0 ?

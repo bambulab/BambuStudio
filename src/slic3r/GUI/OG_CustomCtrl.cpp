@@ -35,11 +35,7 @@ static bool is_point_in_rect(const wxPoint& pt, const wxRect& rect)
 
 static wxSize get_bitmap_size(const wxBitmap& bmp)
 {
-#ifdef __APPLE__
-    return bmp.GetScaledSize();
-#else
-    return bmp.GetSize();
-#endif
+    return ScalableBitmap::GetBmpSize(bmp);
 }
 
 OG_CustomCtrl::OG_CustomCtrl(   wxWindow*            parent,

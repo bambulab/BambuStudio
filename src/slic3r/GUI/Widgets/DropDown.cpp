@@ -207,11 +207,7 @@ static wxSize GetBmpSize(wxBitmap & bmp)
 {
     if (!bmp.IsOk())
         return wxSize(0, 0);
-#ifdef __APPLE__
-    return bmp.GetScaledSize();
-#else
-    return bmp.GetSize();
-#endif
+    return ScalableBitmap::GetBmpSize(bmp);
 }
 
 static void _DrawSplitItem(const wxWindow* w, wxDC& dc, wxString split_text, wxPoint start_pt, int item_width, int item_height)

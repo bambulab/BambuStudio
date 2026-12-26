@@ -124,11 +124,7 @@ bool BitmapTextRenderer::Render(wxRect rect, wxDC *dc, int state)
     const wxBitmap& icon = m_value.GetBitmap();
     if (icon.IsOk())
     {
-#ifdef __APPLE__
-        wxSize icon_sz = icon.GetScaledSize();
-#else
-        wxSize icon_sz = icon.GetSize();
-#endif
+        const wxSize icon_sz = ScalableBitmap::GetBmpSize(icon);
         dc->DrawBitmap(icon, rect.x, rect.y + (rect.height - icon_sz.y) / 2);
         xoffset = icon_sz.x + 4;
     }
@@ -177,7 +173,7 @@ wxSize BitmapTextRenderer::GetSize() const
         }
 
         if (m_value.GetBitmap().IsOk())
-            size.x += m_value.GetBitmap().GetWidth() + 4;
+            size.x += ScalableBitmap::GetBmpSize(m_value.GetBitmap()).x + 4;
         return size;
     }
     return wxSize(80, 20);
@@ -196,7 +192,7 @@ wxWindow* BitmapTextRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelRec
 
     wxPoint position = labelRect.GetPosition();
     if (data.GetBitmap().IsOk()) {
-        const int bmp_width = data.GetBitmap().GetWidth();
+        const int bmp_width = ScalableBitmap::GetBmpSize(data.GetBitmap()).x;
         position.x += bmp_width;
         labelRect.SetWidth(labelRect.GetWidth() - bmp_width);
     }
@@ -270,11 +266,8 @@ bool BitmapChoiceRenderer::Render(wxRect rect, wxDC* dc, int state)
     const wxBitmap& icon = m_value.GetBitmap();
     if (icon.IsOk())
     {
-        dc->DrawBitmap(icon, rect.x, rect.y + (rect.height - icon.GetHeight()) / 2);
-//        xoffset = icon.GetWidth() + 4;
-
-        if (rect.height == 0)
-          rect.height = icon.GetHeight();
+        const wxSize icon_sz = ScalableBitmap::GetBmpSize(icon);
+        dc->DrawBitmap(icon, rect.x, rect.y + (rect.height - icon_sz.y) / 2);
     }
 
 #ifdef _WIN32
@@ -292,8 +285,7 @@ wxSize BitmapChoiceRenderer::GetSize() const
     wxSize sz;// = GetTextExtent(m_value.GetText());
 
     if (m_value.GetBitmap().IsOk()) {
-        sz.x += m_value.GetBitmap().GetWidth() + 4;
-        sz.y = m_value.GetBitmap().GetHeight() + 4;
+        sz = ScalableBitmap::GetBmpSize(m_value.GetBitmap()) + wxSize(4, 4);
     }
 
     return sz;

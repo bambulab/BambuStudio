@@ -96,8 +96,14 @@ void BBLTopbarArt::DrawButton(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& i
     int textX = 0, textY = 0;
 
     const wxBitmap& bmp = item.GetState() & wxAUI_BUTTON_STATE_DISABLED
+#if defined(__WXGTK3__) && wxCHECK_VERSION(3, 1, 6)
+        // Select the bitmap bundle's representation for this toolbar's scale.
+        ? item.GetDisabledBitmapFor(wnd)
+        : item.GetBitmapFor(wnd);
+#else
         ? item.GetDisabledBitmap()
         : item.GetBitmap();
+#endif
 
     const wxSize bmpSize = bmp.IsOk() ? bmp.GetScaledSize() : wxSize(0, 0);
 
