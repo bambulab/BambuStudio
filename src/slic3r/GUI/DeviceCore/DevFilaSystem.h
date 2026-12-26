@@ -133,7 +133,7 @@ public:
     std::string get_display_filament_type() const;
     std::string get_filament_type();
 
-    std::optional<int> get_filament_remain_weight() const;
+    std::optional<int> get_filament_remain_weight(bool include_zero = false) const;
 
     // extruder nozzle
     std::optional<int> get_nozzle_pos_id(MachineObject* obj) const;

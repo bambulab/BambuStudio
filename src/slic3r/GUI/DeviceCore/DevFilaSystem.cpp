@@ -159,30 +159,27 @@ std::optional<Slic3r::DevFilamentDryingPreset> DevAmsTray::get_ams_drying_preset
     return DevUtilBackend::GetFilamentDryingPreset(setting_id);
 }
 
-std::optional<int> DevAmsTray::get_filament_remain_weight() const
+std::optional<int> DevAmsTray::get_filament_remain_weight(bool include_zero) const
 {
     // Prefer the accurate per-gram value reported by firmware; -1 means not edited/not provided.
     if (remain_g >= 0) {
-        return remain_g > 0 ? std::optional<int>(remain_g) : std::nullopt;
+        return (include_zero || remain_g > 0) ? std::optional<int>(remain_g) : std::nullopt;
     }
 
-    if (weight.empty()) {
+    if (weight.empty() || remain < 0 || remain > 100)
         return std::nullopt;
-    }
 
-    std::optional<int> weight_int;
     try {
-        weight_int = stoi(weight) * remain / 100;
+        const int total = stoi(weight);
+        if (total > 0) {
+            const int grams = static_cast<int>(static_cast<int64_t>(total) * remain / 100);
+            if (include_zero || grams > 0)
+                return grams;
+        }
     } catch (...) {
-        weight_int = std::nullopt;
         BOOST_LOG_TRIVIAL(error) << "invalid filament weight " << weight;
     }
-
-    if (weight_int.has_value() && weight_int.value() > 0) {
-        return weight_int;
-    } else {
-        return std::nullopt;
-    }
+    return std::nullopt;
 }
 
 std::optional<int> DevAmsTray::get_nozzle_addr_id(MachineObject* obj) const

@@ -1,4 +1,5 @@
 #include "SelectMachine.hpp"
+#include "FilamentShortage.hpp"
 #include "MaterialItemHotend.hpp"
 #include "QueuePrintContext.hpp"
 #include "I18N.hpp"
@@ -7754,318 +7755,97 @@ bool SelectMachineDialog::CheckErrorWarningFilamentMapping(MachineObject* obj_)
     return true;
 }
 
-bool SelectMachineDialog::IsRelevantAmsSupportAccurateRemain(MachineObject* obj_) const
-{
-    if (!obj_ || !obj_->GetFilaSystem()) return false;
-
-    auto fila_sys = obj_->GetFilaSystem();
-    const auto& auto_refill = fila_sys->GetAutoRefillMgr();
-    const bool has_auto_refill_relation = auto_refill.IsEnabled() && auto_refill.HasRelation();
-    std::set<std::string> relevant_ams_ids;
-
-    auto collect_ams_id = [&](const DevAmsSlotId& slot_id) {
-        const std::string ams_id = std::to_string(slot_id.first);
-        if (fila_sys->GetAmsById(ams_id)) {
-            relevant_ams_ids.insert(ams_id);
-        }
-    };
-
-    for (const auto& fila : m_ams_mapping_result) {
-        if (fila.ams_id.empty() || fila.slot_id.empty()) {
-            continue;
-        }
-
-        DevAmsSlotId mapped_slot;
-        try {
-            mapped_slot = DevAmsSlotId{stoi(fila.ams_id), stoi(fila.slot_id)};
-        } catch (...) {
-            continue;
-        }
-
-        collect_ams_id(mapped_slot);
-        if (!has_auto_refill_relation) {
-            continue;
-        }
-
-        for (const auto& group : auto_refill.GetGroupsBySlot(mapped_slot).groups) {
-            for (const auto& refill_slot : group.fila_refill_slots) {
-                collect_ams_id(refill_slot.slot_id);
-            }
-        }
-    }
-
-    if (relevant_ams_ids.empty()) return false;
-    for (const auto& ams_id : relevant_ams_ids) {
-        DevAms* ams = fila_sys->GetAmsById(ams_id);
-        if (!ams || ams->GetRemainEstimateVersion() != DevAms::RemainEstimateVersion::Accurate) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// return true don't warning
 bool SelectMachineDialog::CheckWarningFilamentRemain(MachineObject* obj_)
 {
-    std::vector<int> filaments_not_enough;
+    std::set<int> insufficient_ids;
+    const auto fila_sys = obj_ ? obj_->GetFilaSystem() : nullptr;
+    const bool check = fila_sys && fila_sys->IsDetectRemainEnabled() && m_print_type == PrintFromType::FROM_NORMAL && m_plater;
+    const auto* result = check ? m_plater->background_process().get_current_gcode_result() : nullptr;
+    if (result) {
+        const auto config = wxGetApp().preset_bundle->full_config();
+        const auto* densities = config.option<ConfigOptionFloats>("filament_density");
+        const auto& volumes = result->print_statistics.total_volumes_per_extruder;
+        const auto& refill = fila_sys->GetAutoRefillMgr();
+        const bool use_refill = refill.IsEnabled() && refill.HasRelation();
 
-    // Slots of every insufficient auto refill group. A slot that belongs to no refill group is kept
-    // as a single-element group, so that only groups holding more than one slot are named later.
-    std::vector<std::vector<DevAmsSlotId>> insufficient_groups;
-
-    // Step 1: skip when remain detection is off, not a normal send-print, or the mapped/refill-related
-    // AMS units cannot report accurate remain.
-    if (!obj_) return true;
-
-    if (!obj_->GetFilaSystem()->IsDetectRemainEnabled() || m_print_type != PrintFromType::FROM_NORMAL) return true;
-
-    if (!IsRelevantAmsSupportAccurateRemain(obj_)) return true;
-
-    auto full_config = wxGetApp().preset_bundle->full_config();
-    auto filament_densities = full_config.option<ConfigOptionFloats>("filament_density");
-
-    // key: ams_id slot_id value: remain
-    std::map<std::pair<std::string, std::string>, double> fila_remain_map; //collect fila remain info
-    std::map<std::pair<std::string, std::string>, FilamentInfo> fila_used_map;
-    std::map<std::pair<std::string, std::string>, std::vector<int>> fila_ids_in_slot; // all filament ids mapped to the same slot
-
-    // Step 2: collect remaining weight for every AMS slot that reports remain data.
-    {
-        for (auto ams_item : obj_->GetFilaSystem()->GetAmsList()) {
-            std::string ams_id = ams_item.first;
-            if (ams_item.second) {
-                for (auto tray_item : ams_item.second->GetTrays()) {
-                    std::string slot_id = tray_item.first;
-                    if (tray_item.second) {
-                        std::pair<std::string, std::string> key{ams_id, slot_id};
-                        if (auto weight = tray_item.second->get_filament_remain_weight()) {
-                            fila_remain_map[key] = weight.value();
-                        }
-                    }
-                }
+        std::map<DevAmsSlotId, int> tray_ids;
+        std::set<DevAmsSlotId> empty_slots;
+        std::map<int, int> remaining;
+        for (const auto& [id, slot] : fila_sys->GetTrayIndexMap()) {
+            const auto* tray = fila_sys->GetAmsTray(std::to_string(slot.first), std::to_string(slot.second));
+            if (!tray)
+                continue;
+            if (!tray->is_exists) {
+                empty_slots.insert(slot);
+                continue;
             }
+            tray_ids.emplace(slot, id);
+            if (tray->remain_fetch_status == DevAmsTray::RemainFetchStatus::Refreshing ||
+                tray->remain_fetch_status == DevAmsTray::RemainFetchStatus::Initializing || tray->is_reading(obj_))
+                continue;
+            if (auto weight = tray->get_filament_remain_weight(/*include_zero=*/true))
+                remaining[id] = *weight;
         }
-    }
 
-    // Step 3: collect used weight per mapped slot from gcode volumes and filament density.
-    for (const auto& fila : m_ams_mapping_result) {
-        if (GCodeProcessorResult* gcode_result = m_plater->background_process().get_current_gcode_result()) {
-            if (filament_densities) {
-                auto densities = filament_densities->values;
-                auto volumes_map = gcode_result->print_statistics.total_volumes_per_extruder;
-                if (volumes_map.find(fila.id) != volumes_map.end() && fila.id >= 0 && fila.id < densities.size()) {
-                    std::pair<std::string, std::string> key{fila.ams_id, fila.slot_id};
-                    double used_g = densities[fila.id] * (volumes_map[fila.id] / 1000); // mm^3 -> cm^3
-                    auto used_it = fila_used_map.find(key);
-                    if (used_it == fila_used_map.end()) {
-                        FilamentInfo info;
-                        info.id = fila.id;
-                        info.used_g = used_g;
-                        fila_used_map[key] = info;
-                    } else {
-                        used_it->second.used_g += used_g;
-                    }
-                    fila_ids_in_slot[key].push_back(fila.id);
-                } else {
-                    BOOST_LOG_TRIVIAL(error) << "the list of filament densities can't find "<< fila.id;
-                    return true;
-                }
-            }
-        }
-    }
-
-    {
-        wxString record_used_log;
-        for (auto [key, used] : fila_used_map) {
-            record_used_log += wxString::Format("ams_id: %s, slot_id: %s, fila_id: %d, used: %0.2f;", key.first, key.second, used.id, used.used_g);
-        }
-        BOOST_LOG_TRIVIAL(info) << "fila_used_map: " << record_used_log;
-
-        wxString record_remain_log;
-        for (auto& [key, remain] : fila_remain_map) {
-            record_remain_log += wxString::Format("ams_id: %s, slot_id: %s, remain: %0.2f;", key.first, key.second, remain);
-        }
-        BOOST_LOG_TRIVIAL(info) << "fila_remain_map: " << record_remain_log;
-    }
-
-    double tolerance = DevAmsTray::get_fila_remain_tolerance();
-
-    // Step 4: compare remain vs used for each mapped slot; deduct remain when the slot itself is enough.
-    for (auto& item : fila_used_map)
-    {
-        auto ams_slot_key = item.first;
-
-        if (fila_remain_map.find(ams_slot_key) == fila_remain_map.end()) continue;
-
-        auto fila_used = item.second.used_g;
-        auto fila_remain = fila_remain_map[ams_slot_key];
-
-        if (fila_remain >= fila_used * (1 - tolerance)) {
-            double remain_to_deduct = fila_used * (1 + tolerance);
-            fila_remain_map[ams_slot_key] = std::max(fila_remain_map[ams_slot_key] - remain_to_deduct, 0.0);
-        } else {
-            // Step 5: the slot itself is short. Resolve its slot id first, Step 6 needs it as well.
-            DevAmsSlotId ams_slot_id;
-            try {
-                ams_slot_id = DevAmsSlotId{stoi(ams_slot_key.first), stoi(ams_slot_key.second)};
-            } catch(...) {
-                BOOST_LOG_TRIVIAL(warning) << "invalid ams id: " << ams_slot_key.first
-                                           << " or slot id: " << ams_slot_key.second;
-                return true;
-            }
-
-            // When auto refill is on, sum up the remain of the whole refill group before warning.
-            bool checked_refill_group = false;
-            const auto& auto_refill = obj_->GetFilaSystem()->GetAutoRefillMgr();
-            if (auto_refill.IsEnabled() && auto_refill.HasRelation()) {
-                std::vector<DevAmsSlotId> ams_slot_list;
-                for (const auto& group : auto_refill.GetGroupsBySlot(ams_slot_id).groups) {
-                    for (const auto& refill_slot : group.fila_refill_slots) {
-                        const auto& group_slot_id = refill_slot.slot_id;
-                        if (group_slot_id != ams_slot_id) {
-                            ams_slot_list.emplace_back(group_slot_id);
-                        }
-                    }
-                }
-
-                if (!ams_slot_list.empty()) {
-                    checked_refill_group = true;
-                    double total_remain = fila_remain;
-
-                    for (const DevAmsSlotId& item : ams_slot_list) {
-                        std::pair<std::string, std::string> backup_key = {std::to_string(item.first), std::to_string(item.second)};
-                        const auto remain_it = fila_remain_map.find(backup_key);
-                        if (remain_it != fila_remain_map.end())
-                            total_remain += remain_it->second;
-                    }
-
-                    if (total_remain >= fila_used * (1 - tolerance)) {
-                        // Group remain is enough: consume this slot first, then backup slots.
-                        double remain_to_deduct = fila_used * (1 + tolerance);
-                        if (fila_remain > 0) {
-                            double deduct = std::min(fila_remain_map[ams_slot_key], remain_to_deduct);
-                            fila_remain_map[ams_slot_key] -= deduct;
-                            remain_to_deduct -= deduct;
-                        }
-
-                        for (const DevAmsSlotId& item : ams_slot_list) {
-                            if (remain_to_deduct <= 0) break;
-
-                            std::pair<std::string, std::string> backup_key = {std::to_string(item.first), std::to_string(item.second)};
-                            if (fila_remain_map.find(backup_key) != fila_remain_map.end() && fila_remain_map[backup_key] > 0) {
-                                double deduct = std::min(fila_remain_map[backup_key], remain_to_deduct);
-                                fila_remain_map[backup_key] -= deduct;
-                                remain_to_deduct -= deduct;
-                            }
-                        }
-                    } else {
-                        // Group remain is still short: mark mapped filaments and keep the whole group.
-                        const auto& slot_ids = fila_ids_in_slot[ams_slot_key];
-                        filaments_not_enough.insert(filaments_not_enough.end(), slot_ids.begin(), slot_ids.end());
-
-                        std::vector<DevAmsSlotId> group_slots{ams_slot_id};
-                        group_slots.insert(group_slots.end(), ams_slot_list.begin(), ams_slot_list.end());
-                        insufficient_groups.emplace_back(std::move(group_slots));
-
-                        BOOST_LOG_TRIVIAL(warning) << "The filament is not enough in ams: "
-                                                   << ams_slot_key.first << " slot: " << ams_slot_key.second
-                                                   << ", used: " << fila_used << ", available: " << total_remain;
-                    }
-                }
-            }
-
-            // Step 6: the slot belongs to no refill group, keep it as a single-slot group so that
-            // Step 8 falls back to the generic warning message.
-            if (!checked_refill_group) {
-                const auto& slot_ids = fila_ids_in_slot[ams_slot_key];
-                filaments_not_enough.insert(filaments_not_enough.end(), slot_ids.begin(), slot_ids.end());
-                insufficient_groups.push_back({ams_slot_id});
-                BOOST_LOG_TRIVIAL(warning) << "The filament is not enough in ams slot: "
-                                           << ams_slot_key.first << " slot: " << ams_slot_key.second
-                                           << ", used: " << fila_used << ", available: " << fila_remain;
-            }
-        }
-    }
-
-    // Step 7: paint orange warning border on insufficient mapping cards.
-    for (auto iter : m_materialList) {
-        Material * item    = iter.second;
-        int fila_id        = item->id;
-        MaterialItem *m    = item->item;
-        if(std::find(filaments_not_enough.begin(), filaments_not_enough.end(), fila_id) != filaments_not_enough.end()) {
-            m->on_warning();
-        } else if (m->is_selected()) {
-            m->on_selected();
-        } else {
-            m->on_normal();
-        }
-    }
-
-    // Step 8: turn the insufficient groups into display names. A group holding more than one slot is
-    // reported as "A1+A3", a standalone slot is reported by its own name.
-    if (!filaments_not_enough.empty()) {
-        auto join_names = [](const std::vector<wxString>& names, const wxString& separator) {
-            wxString joined;
-            for (const wxString& name : names) {
-                if (!joined.empty())
-                    joined += separator;
-                joined += name;
-            }
-            return joined;
-        };
-
-        std::vector<wxString> slot_names;
-        std::vector<wxString> group_names;
-
-        for (const auto& group_slots : insufficient_groups) {
-            std::vector<int> tray_ids;
-            tray_ids.reserve(group_slots.size());
-            for (const DevAmsSlotId& slot : group_slots) {
-                const int tray_id = obj_->GetFilaSystem()->GetTrayIdByAmsSlotId(slot.first, slot.second);
-                if (tray_id >= 0)
-                    tray_ids.emplace_back(tray_id);
-            }
-
-            if (tray_ids.empty())
+        FilamentDemands demands;
+        for (const auto& fila : m_ams_mapping_result) {
+            const auto volume = volumes.find(fila.id);
+            if (!densities || fila.id < 0 || size_t(fila.id) >= densities->values.size() || volume == volumes.end())
+                continue;
+            const DevAmsSlotId slot{fila.get_ams_id(), fila.get_slot_id()};
+            const auto mapped = tray_ids.find(slot);
+            if (mapped == tray_ids.end())
                 continue;
 
-            std::sort(tray_ids.begin(), tray_ids.end());
-
-            std::vector<wxString> tray_names;
-            tray_names.reserve(tray_ids.size());
-            for (int tray_id : tray_ids)
-                tray_names.emplace_back(wxGetApp().transition_tridid(tray_id, std::nullopt, get_current_machine()));
-
-            std::vector<wxString>& target_names = tray_names.size() == 1 ? slot_names : group_names;
-            wxString display_name = join_names(tray_names, "+");
-            if (std::find(target_names.begin(), target_names.end(), display_name) == target_names.end())
-                target_names.emplace_back(display_name);
-        }
-
-        wxString warning_msg;
-        if (!slot_names.empty()) {
-            warning_msg = wxString::Format(
-                _L("The filament in %s may be insufficient for this print. Please refill or replace it."), join_names(slot_names, ", "));
-        }
-
-        if (!group_names.empty()) {
-            if (!warning_msg.empty())
-                warning_msg += "\n";
-
-            const wxString joined_groups = join_names(group_names, ", ");
-            if (group_names.size() == 1) {
-                warning_msg += wxString::Format(
-                    _L("The filament in auto refill group %s may be insufficient for this print. Please refill or replace it."), joined_groups);
-            } else {
-                warning_msg += wxString::Format(
-                    _L("The filament in auto refill groups %s may be insufficient for this print. Please refill or replace it."), joined_groups);
+            std::set<int> trays{mapped->second};
+            bool missing_backup = false;
+            if (use_refill) {
+                for (const auto& group : refill.GetGroupsBySlot(slot).groups) {
+                    for (const auto& member : group.fila_refill_slots) {
+                        const auto backup = tray_ids.find(member.slot_id);
+                        if (backup != tray_ids.end())
+                            trays.insert(backup->second);
+                        else if (!empty_slots.count(member.slot_id))
+                            missing_backup = true;
+                    }
+                }
             }
+            if (!missing_backup)
+                add_filament_demand(demands, std::move(trays), fila.id, volume->second, densities->values[fila.id]);
         }
 
-        show_status(PrintDialogStatus::PrintStatusFilamentWarningRemainNotEnough, {warning_msg});
+        for (const auto& [trays, demand] : demands) {
+            const auto available = demand.shortage_remaining(trays, remaining, DevAmsTray::get_fila_remain_tolerance());
+            if (!available)
+                continue;
+
+            wxString names;
+            for (int tray_id : trays) {
+                if (!names.empty())
+                    names += "+";
+                names += wxGetApp().transition_tridid(tray_id, std::nullopt, obj_);
+            }
+            const auto message = trays.size() == 1
+                ? _L("AMS slot %s may run out. %d g needed, about %d g left.")
+                : _L("Auto refill group %s may run out. %d g needed, about %d g left.");
+            show_status(PrintDialogStatus::PrintStatusFilamentWarningRemainNotEnough,
+                        {wxString::Format(message, names, int(std::ceil(demand.grams)), *available)});
+            insufficient_ids.insert(demand.filament_ids.begin(), demand.filament_ids.end());
+        }
     }
 
-    return filaments_not_enough.empty();
+    // Clear stale borders after a remap or when remaining weight becomes unavailable.
+    for (const auto& entry : m_materialList) {
+        Material* material = entry.second;
+        MaterialItem* item = material->item;
+        if (insufficient_ids.count(material->id))
+            item->on_warning();
+        else if (item->is_selected())
+            item->on_selected();
+        else
+            item->on_normal();
+    }
+    return insufficient_ids.empty();
 }
 
 bool SelectMachineDialog::CheckWarningFilamentCrossExtruder(MachineObject* obj_, std::set<int>& cross_extruder_filament_ids)
