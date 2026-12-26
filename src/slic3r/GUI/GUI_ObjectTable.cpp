@@ -80,10 +80,13 @@ void GridCellIconRenderer::Draw(wxGrid& grid,
             table->m_icon_col_width = grid.GetColSize(col);
         //}
         wxBitmap& bitmap = table->get_undo_bitmap();
-        int bitmap_width = bitmap.GetWidth();
-        int bitmap_height = bitmap.GetHeight();
-        int offset_x = (table->m_icon_col_width - bitmap_width)/2;
-        int offset_y = (table->m_icon_row_height - bitmap_height)/2;
+#ifdef __WXGTK3__
+        const wxSize bitmap_size = bitmap.GetScaledSize();
+#else
+        const wxSize bitmap_size = bitmap.GetSize();
+#endif
+        int offset_x = (table->m_icon_col_width - bitmap_size.x)/2;
+        int offset_y = (table->m_icon_row_height - bitmap_size.y)/2;
 
     #ifdef __WXOSX_COCOA__
         auto lock_pos = wxPoint(rect.x + offset_x, rect.y + offset_y);

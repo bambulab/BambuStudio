@@ -488,7 +488,7 @@ DryableBadgeAnchor get_dryable_badge_anchor(DevAmsType type)
 wxSize AMSDryCtrWin::compute_zmulti_overlay_size() const
 {
     if (!m_humidity_image.bmp().IsOk()) return wxSize(0, 0);
-    wxSize bmp_sz = m_humidity_image.bmp().GetSize();
+    wxSize bmp_sz = m_humidity_image.GetBmpSize();
     // Conservative reserve for the dryable badge that overhangs the top edge
     // of the bitmap (figma anchor y=0, badge centred there) and the dashed
     // connector that descends below it. The actual badge size is computed in
@@ -510,7 +510,7 @@ void AMSDryCtrWin::on_overlay_paint(wxPaintEvent&)
     }
 
     wxBitmap bmp = m_humidity_image.bmp();
-    wxSize bmp_sz = bmp.GetSize();
+    wxSize bmp_sz = m_humidity_image.GetBmpSize();
     // Must match compute_zmulti_overlay_size(): the panel reserves 28dp at
     // the top so the dryable badge (anchored at figma y=0 i.e. on the upper
     // edge of the device image) is fully visible.
@@ -560,8 +560,8 @@ void AMSDryCtrWin::on_overlay_paint(wxPaintEvent&)
         wxDouble uw_c = 0, uh_c = 0;
         gc->GetTextExtent(wxString::FromUTF8("℃"), &uw_c, &uh_c, &vd, &ve);
 
-        int icon_w = m_zmulti_humidity_icon.bmp().GetWidth();
-        int icon_h = m_zmulti_humidity_icon.bmp().GetHeight();
+        int icon_w = m_zmulti_humidity_icon.GetBmpWidth();
+        int icon_h = m_zmulti_humidity_icon.GetBmpHeight();
         int gap = FromDIP(2);
         int sep_w = FromDIP(1);
         int sep_pad = FromDIP(6);
@@ -582,8 +582,8 @@ void AMSDryCtrWin::on_overlay_paint(wxPaintEvent&)
         gc->SetPen(*wxTRANSPARENT_PEN);
         gc->DrawRoundedRectangle(bx, by, badge_size.GetWidth(), badge_size.GetHeight(), s.radius_dip);
 
-        int icon_w = m_zmulti_humidity_icon.bmp().GetWidth();
-        int icon_h = m_zmulti_humidity_icon.bmp().GetHeight();
+        int icon_w = m_zmulti_humidity_icon.GetBmpWidth();
+        int icon_h = m_zmulti_humidity_icon.GetBmpHeight();
         int gap = FromDIP(2);
         int sep_w = FromDIP(1);
         int sep_pad = FromDIP(6);
@@ -685,7 +685,7 @@ wxPanel* AMSDryCtrWin::create_m2y_pill(wxPanel* parent)
         gc->SetPen(*wxTRANSPARENT_PEN);
         gc->DrawRoundedRectangle(0, 0, sz.GetWidth(), sz.GetHeight(), pill->FromDIP(12));
 
-        wxBitmap icon = ScalableBitmap(pill, "dev_ams_dry_ctr_plugedin", 20).bmp();
+        const ScalableBitmap icon(pill, "dev_ams_dry_ctr_plugedin", 20);
         const wxString& text = m_zmulti_m2y_pill_text;
         wxFont font = Label::Body_14;
         gc->SetFont(font, fg);
@@ -693,15 +693,15 @@ wxPanel* AMSDryCtrWin::create_m2y_pill(wxPanel* parent)
         gc->GetTextExtent(text, &tw, &th, &td, &te);
 
         int gap = pill->FromDIP(6);
-        int icon_w = icon.GetWidth();
-        int icon_h = icon.GetHeight();
+        int icon_w = icon.GetBmpWidth();
+        int icon_h = icon.GetBmpHeight();
         double total_w = tw + gap + icon_w;
         double cur_x = (sz.GetWidth() - total_w) / 2.0;
         double cy = sz.GetHeight() / 2.0;
 
         gc->DrawText(text, cur_x, cy - th / 2.0);
         cur_x += tw + gap;
-        gc->DrawBitmap(icon, cur_x, cy - icon_h / 2.0, icon_w, icon_h);
+        gc->DrawBitmap(icon.bmp(), cur_x, cy - icon_h / 2.0, icon_w, icon_h);
     };
     pill->Bind(wxEVT_PAINT, on_paint);
     m_zmulti_m2y_pill = pill;
@@ -715,7 +715,7 @@ void AMSDryCtrWin::update_m2y_pill_text(const wxString& text)
     m_zmulti_m2y_pill_text = text;
 
     wxPanel* pill = m_zmulti_m2y_pill;
-    int icon_w = ScalableBitmap(pill, "dev_ams_dry_ctr_plugedin", 20).bmp().GetWidth();
+    int icon_w = ScalableBitmap(pill, "dev_ams_dry_ctr_plugedin", 20).GetBmpWidth();
     wxClientDC dc(pill);
     dc.SetFont(Label::Body_14);
     wxSize text_size = dc.GetTextExtent(text);
@@ -1820,7 +1820,7 @@ int AMSDryCtrWin::update_generic_image(DevAmsType model, DevAms::DryStatus statu
     }
 
     m_humidity_image = ScalableBitmap(this, img_path, AMS_DRY_STATUS_IMAGE_SIZE);
-    const wxSize bmp_sz = m_humidity_image.bmp().GetSize();
+    const wxSize bmp_sz = m_humidity_image.GetBmpSize();
     m_humidity_img->Show(true);
     m_humidity_img->SetBitmap(m_humidity_image.bmp());
     m_humidity_img->SetMinSize(bmp_sz);
