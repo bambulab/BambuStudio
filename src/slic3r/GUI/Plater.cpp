@@ -1444,7 +1444,9 @@ void Sidebar::priv::adjust_filament_title_layout()
 }
 bool Sidebar::priv::is_fila_switch_ready()
 {
-    if (!wxGetApp().plater()->is_same_printer_for_connected_and_selected(false)) {
+    // The sidebar is built inside the Plater's constructor, before GUI_App::plater() is set.
+    Plater *plater = wxGetApp().plater();
+    if (!plater || !plater->is_same_printer_for_connected_and_selected(false)) {
         return false;
     }
     auto device_manager = wxGetApp().getDeviceManager();
@@ -1474,7 +1476,9 @@ void Sidebar::priv::update_extruder_separator_icon(bool show, bool ready)
     last_show = show;
     last_ready = ready;
 
-    if (!wxGetApp().plater()->is_same_printer_for_connected_and_selected(false)) {
+    // Called from the Sidebar constructor too, before GUI_App::plater() is set.
+    Plater *plater = wxGetApp().plater();
+    if (!plater || !plater->is_same_printer_for_connected_and_selected(false)) {
         extruder_separator_icon->Hide();
         m_panel_printer_content->Refresh();
         return;
