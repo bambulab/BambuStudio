@@ -110,7 +110,7 @@ struct ModifierSlicing
         print.export_gcode(path.string(), &result, nullptr);
         std::ifstream in(path.string());
         std::string   line, role;
-        double        x = 0., f = 0., min_x = 1e9, z = 0.;
+        double        x = 0., f = 0., z = 0.;
         struct Move { double x0, x1, f; };
         std::vector<Move> moves;
         while (std::getline(in, line)) {
@@ -132,16 +132,14 @@ struct ModifierSlicing
                 }
             }
             // Skip the first layer, it has a speed of its own.
-            if (moved && e > 0. && z > 0.3 && role == feature) {
+            if (moved && e > 0. && z > 0.3 && role == feature)
                 moves.push_back({ x0, x, f });
-                min_x = std::min({ min_x, x0, x });
-            }
         }
         in.close();
         boost::filesystem::remove(path);
         std::pair<std::set<int>, std::set<int>> out;
         for (const Move &move : moves) {
-            const double center = 0.5 * (move.x0 + move.x1) - min_x;
+            const double center = 0.5 * (move.x0 + move.x1);
             (center > MOD_MIN_X && center < MOD_MAX_X ? out.first : out.second).insert(int(std::lround(move.f / 60.)));
         }
         return out;
@@ -218,6 +216,18 @@ TEST_CASE("Speed modifier still sets the wall speeds", "[ModifierWalls]")
     const auto [inner_in, inner_out] = slowed.gcode_wall_speeds("Inner wall");
     CHECK(inner_in == std::set<int>{ 40 });
     CHECK(inner_out == std::set<int>{ 300 });
+}
+
+TEST_CASE("Seam inside of a wall segment keeps the modifier speed", "[ModifierWalls]")
+{
+    const std::string wall_generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    CAPTURE(wall_generator);
+
+    // A random seam splits the walls anywhere, not only at their corners.
+    ModifierSlicing slowed({ { "wall_generator", wall_generator }, { "seam_position", "random" } }, slow_down);
+    const auto [outer_in, outer_out] = slowed.gcode_wall_speeds("Outer wall");
+    CHECK(outer_in == std::set<int>{ 30 });
+    CHECK(outer_out == std::set<int>{ 200 });
 }
 
 TEST_CASE("Walls follow a later change of the modifier speed", "[ModifierWalls]")
