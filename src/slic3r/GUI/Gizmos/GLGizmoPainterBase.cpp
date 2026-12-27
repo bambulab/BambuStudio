@@ -1538,7 +1538,6 @@ void TriangleSelectorPatch::update_triangles_per_type()
     for (int i = 0; i < m_triangle_patches.size(); i++) {
         auto& patch = m_triangle_patches[i];
         patch.type = (EnforcerBlockerType)i;
-        patch.triangle_indices.reserve(triangles_per_state[i] * 3);
         patch.patch_vertices.reserve(triangles_per_state[i] * 3 * 6);
     }
 
@@ -1550,32 +1549,8 @@ void TriangleSelectorPatch::update_triangles_per_type()
         if (state < 0 || state >= int(m_triangle_patches.size()))
             state = 0;
         auto& patch = m_triangle_patches[state];
-        //patch.triangle_indices.insert(patch.triangle_indices.end(), triangle.verts_idxs.begin(), triangle.verts_idxs.end());
-        for (int i = 0; i < 3; ++i) {
-            int j = triangle.verts_idxs[i];
-            int index = int(patch.patch_vertices.size() / 6);
-            //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: i=%2%, j=%3%, index=%4%, v[%5%,%6%,%7%]")%__LINE__%i%j%index%m_vertices[j].v(0)%m_vertices[j].v(1)%m_vertices[j].v(2);
-            patch.patch_vertices.emplace_back(m_vertices[j].v(0));
-            patch.patch_vertices.emplace_back(m_vertices[j].v(1));
-            patch.patch_vertices.emplace_back(m_vertices[j].v(2));
-            if (i == 0) {
-                patch.patch_vertices.emplace_back(1.0);
-                patch.patch_vertices.emplace_back(0.0);
-                patch.patch_vertices.emplace_back(0.0);
-            }
-            else if (i == 1) {
-                patch.patch_vertices.emplace_back(0.0);
-                patch.patch_vertices.emplace_back(1.0);
-                patch.patch_vertices.emplace_back(0.0);
-            }
-            else {
-                patch.patch_vertices.emplace_back(0.0);
-                patch.patch_vertices.emplace_back(0.0);
-                patch.patch_vertices.emplace_back(1.0);
-            }
-            patch.triangle_indices.emplace_back( index);
-        }
-        //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: state=%2%, vertice size=%3%, triangle size %4%")%__LINE__%state%patch.patch_vertices.size()%patch.triangle_indices.size();
+        const auto& v = triangle.verts_idxs;
+        patch.append_triangle(m_vertices[v[0]].v, m_vertices[v[1]].v, m_vertices[v[2]].v);
     }
     //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format("exit");
 }
@@ -1616,18 +1591,12 @@ void TriangleSelectorPatch::update_triangles_per_patch()
 
     auto calc_fragment_area = [this](const TrianglePatch& patch, float max_limit_area, int stride) {
         double total_area = 0.f;
-        const std::vector<int>& ti = patch.triangle_indices;
-        /*for (int i = 0; i < ti.size() / 3; i++) {
-            total_area += std::abs((m_vertices[ti[i]].v - m_vertices[ti[i + 1]].v)
-                .cross(m_vertices[ti[i]].v - m_vertices[ti[i + 2]].v).norm()) / 2;
-            if (total_area >= max_limit_area)
-                break;
-        }*/
         const std::vector<float>& vertices = patch.patch_vertices;
-        for (int i = 0; i < ti.size(); i+=3) {
-            stl_vertex v0(vertices[ti[i] * stride], vertices[ti[i] * stride + 1], vertices[ti[i] * stride + 2]);
-            stl_vertex v1(vertices[ti[i + 1] * stride], vertices[ti[i + 1] * stride + 1], vertices[ti[i + 1] * stride + 2]);
-            stl_vertex v2(vertices[ti[i + 2] * stride], vertices[ti[i + 2] * stride + 1], vertices[ti[i + 2] * stride + 2]);
+        for (size_t i = 0; i < vertices.size(); i += 3 * stride) {
+            const float* v = vertices.data() + i;
+            stl_vertex v0(v[0], v[1], v[2]);
+            stl_vertex v1(v[stride], v[stride + 1], v[stride + 2]);
+            stl_vertex v2(v[2 * stride], v[2 * stride + 1], v[2 * stride + 2]);
             total_area += std::abs((v0 - v1).cross(v0 - v2).norm()) / 2;
             if (total_area >= max_limit_area)
                 break;
@@ -1656,31 +1625,8 @@ void TriangleSelectorPatch::update_triangles_per_patch()
             assert(!m_triangles[current_facet].is_split());
 
             if (!visited[current_facet]) {
-                Triangle& triangle = m_triangles[current_facet];
-                for (int i = 0; i < 3; ++i) {
-                    int j = triangle.verts_idxs[i];
-                    int index = int(patch.patch_vertices.size() / 6);
-                    patch.patch_vertices.emplace_back(m_vertices[j].v(0));
-                    patch.patch_vertices.emplace_back(m_vertices[j].v(1));
-                    patch.patch_vertices.emplace_back(m_vertices[j].v(2));
-                    if (i == 0) {
-                        patch.patch_vertices.emplace_back(1.0);
-                        patch.patch_vertices.emplace_back(0.0);
-                        patch.patch_vertices.emplace_back(0.0);
-                    }
-                    else if (i == 1) {
-                        patch.patch_vertices.emplace_back(0.0);
-                        patch.patch_vertices.emplace_back(1.0);
-                        patch.patch_vertices.emplace_back(0.0);
-                    }
-                    else {
-                        patch.patch_vertices.emplace_back(0.0);
-                        patch.patch_vertices.emplace_back(0.0);
-                        patch.patch_vertices.emplace_back(1.0);
-                    }
-                    patch.triangle_indices.emplace_back( index);
-                }
-                //patch.triangle_indices.insert(patch.triangle_indices.end(), triangle.verts_idxs.begin(), triangle.verts_idxs.end());
+                const auto& v = m_triangles[current_facet].verts_idxs;
+                patch.append_triangle(m_vertices[v[0]].v, m_vertices[v[1]].v, m_vertices[v[2]].v);
                 patch.facet_indices.push_back(current_facet);
 
                 std::vector<int> touching_triangles = get_all_touching_triangles(current_facet, neighbors[current_facet], neighbors_propagated[current_facet]);
@@ -1728,19 +1674,11 @@ void TriangleSelectorPatch::update_render_data()
     if (m_paint_changed || (m_triangle_patches.size() == 0)) {
         this->release_geometry();
 
-        /*m_patch_vertices.reserve(m_vertices.size() * 3);
-        for (const Vertex& vr : m_vertices) {
-            m_patch_vertices.emplace_back(vr.v.x());
-            m_patch_vertices.emplace_back(vr.v.y());
-            m_patch_vertices.emplace_back(vr.v.z());
-        }
-        this->finalize_vertices();*/
-
         if (m_filter_state)
             update_triangles_per_patch();
         else
             update_triangles_per_type();
-        this->finalize_triangle_indices();
+        this->finalize_vertices();
 
         m_paint_changed = false;
     }
@@ -1752,119 +1690,63 @@ void TriangleSelectorPatch::update_render_data()
     //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", exit");
 }
 
-void TriangleSelectorPatch::render(int triangle_indices_idx)
+void TriangleSelectorPatch::render(int patch_idx)
 {
-    assert(triangle_indices_idx < this->m_triangle_indices_VBO_ids.size());
-    assert(this->m_triangle_patches.size() == this->m_triangle_indices_VBO_ids.size());
-    //assert(this->m_vertices_VBO_id != 0);
-    assert(this->m_triangle_patches.size() == this->m_vertices_VBO_ids.size());
-    assert(this->m_vertices_VBO_ids[triangle_indices_idx] != 0);
-    assert(this->m_triangle_indices_VBO_ids[triangle_indices_idx] != 0);
-
+    assert(has_VBOs(patch_idx));
+    assert(m_vertex_counts[patch_idx] > 0);
     const auto& shader = wxGetApp().get_current_shader();
     if (shader == nullptr)
         return;
 
-    int position_id = -1;
-    int color_id = -1;
-
-    if (this->m_triangle_indices_sizes[triangle_indices_idx] > 0) {
-        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, this->m_vertices_VBO_ids[triangle_indices_idx]));
-        position_id = shader->get_attrib_location("v_position");
-
-        if (position_id != -1) {
-            glsafe(::glVertexAttribPointer((GLint)position_id, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr));
-            glsafe(::glEnableVertexAttribArray((GLint)position_id));
-        }
-        color_id = shader->get_attrib_location("v_color");
-        if (color_id != -1) {
-            glsafe(::glVertexAttribPointer((GLint)color_id, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (const void*)(3 * sizeof(float))));
-            glsafe(::glEnableVertexAttribArray((GLint)color_id));
-        }
-
-        //glsafe(::glVertexPointer(3, GL_FLOAT, 3 * sizeof(float), nullptr));
-        //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: triangle_indices_idx %2%, bind vertex vbo, buffer id %3%")%__LINE__%triangle_indices_idx%this->m_vertices_VBO_ids[triangle_indices_idx];
+    glsafe(::glBindBuffer(GL_ARRAY_BUFFER, m_vertices_VBO_ids[patch_idx]));
+    const int position_id = shader->get_attrib_location("v_position");
+    if (position_id != -1) {
+        glsafe(::glVertexAttribPointer(position_id, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr));
+        glsafe(::glEnableVertexAttribArray(position_id));
+    }
+    const int color_id = shader->get_attrib_location("v_color");
+    if (color_id != -1) {
+        glsafe(::glVertexAttribPointer(color_id, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (const void*)(3 * sizeof(float))));
+        glsafe(::glEnableVertexAttribArray(color_id));
     }
 
-    // Render using the Vertex Buffer Objects.
-    if (this->m_triangle_indices_sizes[triangle_indices_idx] > 0) {
-        glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, this->m_triangle_indices_VBO_ids[triangle_indices_idx]));
-        glsafe(::glDrawElements(GL_TRIANGLES, GLsizei(this->m_triangle_indices_sizes[triangle_indices_idx]), GL_UNSIGNED_INT, nullptr));
-        glsafe(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-        //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: triangle_indices_idx %2%, bind indices vbo, buffer id %3%")%__LINE__%triangle_indices_idx%this->m_triangle_indices_VBO_ids[triangle_indices_idx];
-    }
+    glsafe(::glDrawArrays(GL_TRIANGLES, 0, GLsizei(m_vertex_counts[patch_idx])));
 
-    if (this->m_triangle_indices_sizes[triangle_indices_idx] > 0)
-    {
-        if (position_id != -1) {
-            glsafe(::glDisableVertexAttribArray(position_id));
-        }
-        if (color_id != -1) {
-            glsafe(::glDisableVertexAttribArray(color_id));
-        }
-        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
-    }
+    if (position_id != -1)
+        glsafe(::glDisableVertexAttribArray(position_id));
+    if (color_id != -1)
+        glsafe(::glDisableVertexAttribArray(color_id));
+    glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
 }
 
 void TriangleSelectorPatch::release_geometry()
 {
-    /*if (m_vertices_VBO_id) {
-        glsafe(::glDeleteBuffers(1, &m_vertices_VBO_id));
-        m_vertices_VBO_id = 0;
-    }*/
-    for (auto& vertice_VBO_id : m_vertices_VBO_ids) {
-        glsafe(::glDeleteBuffers(1, &vertice_VBO_id));
-        vertice_VBO_id = 0;
+    for (auto& id : m_vertices_VBO_ids) {
+        glsafe(::glDeleteBuffers(1, &id));
     }
-    for (auto& triangle_indices_VBO_id : m_triangle_indices_VBO_ids) {
-        glsafe(::glDeleteBuffers(1, &triangle_indices_VBO_id));
-        triangle_indices_VBO_id = 0;
-    }
-    this->clear();
+    m_vertices_VBO_ids.clear();
+    m_vertex_counts.clear();
+    m_triangle_patches.clear();
 
     BOOST_LOG_TRIVIAL(info) << boost::format("released geometry");
 }
 
 void TriangleSelectorPatch::finalize_vertices()
 {
-    /*assert(m_vertices_VBO_id == 0);
-    if (!this->m_patch_vertices.empty()) {
-        glsafe(::glGenBuffers(1, &this->m_vertices_VBO_id));
-        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, this->m_vertices_VBO_id));
-        glsafe(::glBufferData(GL_ARRAY_BUFFER, this->m_patch_vertices.size() * sizeof(float), this->m_patch_vertices.data(), GL_STATIC_DRAW));
-        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
-        this->m_patch_vertices.clear();
-    }*/
-}
-
-void TriangleSelectorPatch::finalize_triangle_indices()
-{
     m_vertices_VBO_ids.resize(m_triangle_patches.size());
-    m_triangle_indices_VBO_ids.resize(m_triangle_patches.size());
-    m_triangle_indices_sizes.resize(m_triangle_patches.size());
-    assert(std::all_of(m_triangle_indices_VBO_ids.cbegin(), m_triangle_indices_VBO_ids.cend(), [](const auto& ti_VBO_id) { return ti_VBO_id == 0; }));
+    m_vertex_counts.resize(m_triangle_patches.size());
+    for (size_t i = 0; i < m_triangle_patches.size(); ++i) {
+        auto& vertices = m_triangle_patches[i].patch_vertices;
+        if (vertices.empty())
+            continue;
 
-    for (size_t buffer_idx = 0; buffer_idx < m_triangle_patches.size(); ++buffer_idx) {
-        std::vector<float>& patch_vertices = m_triangle_patches[buffer_idx].patch_vertices;
-        if (!patch_vertices.empty()) {
-            glsafe(::glGenBuffers(1, &m_vertices_VBO_ids[buffer_idx]));
-            glsafe(::glBindBuffer(GL_ARRAY_BUFFER, m_vertices_VBO_ids[buffer_idx]));
-            glsafe(::glBufferData(GL_ARRAY_BUFFER, patch_vertices.size() * sizeof(float), patch_vertices.data(), GL_STATIC_DRAW));
-            glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
-            //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: buffer_idx %2%, vertices size %3%, buffer id %4%")%__LINE__%buffer_idx%patch_vertices.size()%m_vertices_VBO_ids[buffer_idx];
-            patch_vertices.clear();
-        }
-
-        std::vector<int>& triangle_indices = m_triangle_patches[buffer_idx].triangle_indices;
-        m_triangle_indices_sizes[buffer_idx] = triangle_indices.size();
-        if (!triangle_indices.empty()) {
-            glsafe(::glGenBuffers(1, &m_triangle_indices_VBO_ids[buffer_idx]));
-            glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_triangle_indices_VBO_ids[buffer_idx]));
-            glsafe(::glBufferData(GL_ELEMENT_ARRAY_BUFFER, triangle_indices.size() * sizeof(int), triangle_indices.data(), GL_STATIC_DRAW));
-            glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-            //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: buffer_idx %2%, vertices size %3%, buffer id %4%")%__LINE__%buffer_idx%triangle_indices.size()%m_triangle_indices_VBO_ids[buffer_idx];
-            triangle_indices.clear();
-        }
+        assert(vertices.size() % 18 == 0);
+        m_vertex_counts[i] = vertices.size() / 6;
+        glsafe(::glGenBuffers(1, &m_vertices_VBO_ids[i]));
+        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, m_vertices_VBO_ids[i]));
+        glsafe(::glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(float), vertices.data(), GL_STATIC_DRAW));
+        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
+        std::vector<float>().swap(vertices);
     }
 }
 

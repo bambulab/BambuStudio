@@ -126,6 +126,17 @@ struct TrianglePatch {
     // if area is larger than GapAreaMax, stop accumulate left triangle areas to improve performance
     float area = 0.f;
 
+    // The wireframe shader needs a distinct barycentric coordinate at each corner.
+    // Vertices are already in draw order, so no element buffer is needed.
+    void append_triangle(const stl_vertex& a, const stl_vertex& b, const stl_vertex& c)
+    {
+        patch_vertices.insert(patch_vertices.end(), {
+            a(0), a(1), a(2), 1.f, 0.f, 0.f,
+            b(0), b(1), b(2), 0.f, 1.f, 0.f,
+            c(0), c(1), c(2), 0.f, 0.f, 1.f
+        });
+    }
+
     bool is_fragment() const;
 };
 
@@ -158,46 +169,17 @@ public:
 protected:
     // Release the geometry data, release OpenGL VBOs.
     void release_geometry();
-    // Finalize the initialization of the geometry, upload the geometry to OpenGL VBO objects
-    // and possibly releasing it if it has been loaded into the VBOs.
     void finalize_vertices();
-    // Finalize the initialization of the indices, upload the indices to OpenGL VBO objects
-    // and possibly releasing it if it has been loaded into the VBOs.
-    void finalize_triangle_indices();
 
-    void clear()
+    [[nodiscard]] bool has_VBOs(size_t patch_idx) const
     {
-        // BBS
-        this->m_vertices_VBO_ids.clear();
-        this->m_triangle_indices_VBO_ids.clear();
-        this->m_triangle_indices_sizes.clear();
-
-        for (TrianglePatch& patch : this->m_triangle_patches)
-        {
-            patch.patch_vertices.clear();
-            patch.triangle_indices.clear();
-        }
-        this->m_triangle_patches.clear();
+        assert(patch_idx < m_vertices_VBO_ids.size());
+        return m_vertices_VBO_ids[patch_idx] != 0;
     }
 
-    [[nodiscard]] inline bool has_VBOs(size_t triangle_indices_idx) const
-    {
-        assert(triangle_indices_idx < this->m_triangle_patches.size());
-        return this->m_triangle_indices_VBO_ids[triangle_indices_idx] != 0;
-    }
-
-    //std::vector<float>          m_patch_vertices;
-    std::vector<TrianglePatch>  m_triangle_patches;
-
-    // When the triangle indices are loaded into the graphics card as Vertex Buffer Objects,
-    // the above mentioned std::vectors are cleared and the following variables keep their original length.
-    std::vector<size_t>         m_triangle_indices_sizes;
-
-    // IDs of the Vertex Array Objects, into which the geometry has been loaded.
-    // Zero if the VBOs are not sent to GPU yet.
-    //unsigned int                m_vertices_VBO_id{ 0 };
-    std::vector<unsigned int>   m_vertices_VBO_ids;
-    std::vector<unsigned int>   m_triangle_indices_VBO_ids;
+    std::vector<TrianglePatch> m_triangle_patches;
+    std::vector<size_t>        m_vertex_counts;
+    std::vector<unsigned int>  m_vertices_VBO_ids;
 
     std::vector<std::array<float, 4>> m_ebt_colors;
 
