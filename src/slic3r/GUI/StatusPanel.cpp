@@ -5115,7 +5115,7 @@ void sGetSwitchInfo(MachineObject *obj, const std::string &ams_id, const std::st
     }
 
     if (obj->GetFilaSwitch()->IsInstalled()) {
-        if (obj->GetFilaSystem()->IsVirtualTrayId(ams_id)) {
+        if (obj->GetFilaSystem()->IsVirtualTrayId(ams_id) && !obj->GetFilaSwitch()->IsExtSlotUsable(atoi(ams_id.c_str()))) {
             const auto &err_info = _L("\"Load\" or \"Unload\" is not supported for external spool while using Filament Track Switch.");
             load_error_info      = err_info;
             unload_error_info    = err_info;

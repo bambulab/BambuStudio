@@ -59,6 +59,14 @@ public:
 
     CaliStatus GetCaliStatus() const { return m_cali_status; };
 
+    // Direct feed: the printer reports that one extruder is fed directly (external spool / TPU inlet)
+    // and that the switch will not route AMS filament to it. Only set by firmware that supports it.
+    std::optional<int> GetDirectFeedExtruderId() const { return m_direct_feed_extruder_id; };
+
+    // Whether the external (virtual) slot can be used. Always true without a switch.
+    // With a switch, only the external slot of the direct feed extruder is usable.
+    bool IsExtSlotUsable(int ams_id) const;
+
     void Reset();
     void ParseFilaSwitchInfo(const nlohmann::json& print_jj);
 
@@ -75,6 +83,8 @@ private:
 
     std::optional<int> m_out_a_extruder_id;
     std::optional<int> m_out_b_extruder_id;
+
+    std::optional<int> m_direct_feed_extruder_id;
 
     CaliStatus m_cali_status = CaliStatus::CALI_IDLE;
 };

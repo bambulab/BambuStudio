@@ -25,6 +25,7 @@
 
 #include <wx/timer.h>
 #include <cstdint>
+#include <set>
 #include <memory>
 
 #include "GUI_Utils.hpp"
@@ -306,6 +307,9 @@ public:
     bool        m_has_unmatch_filament {false};
     int         m_current_filament_id;
     ShowType    m_show_type{ShowType::RIGHT};
+    // external slot ids that stay usable with a Filament Track Switch (direct feed), refreshed in update()
+    std::set<int> m_usable_ext_slots_with_switch;
+    bool is_ext_slot_usable(int ams_id) const { return m_usable_ext_slots_with_switch.count(ams_id) > 0; }
     std::string m_tag_material;
     wxScrolledWindow *m_scrolled_window{nullptr};
     wxBoxSizer *m_sizer_main{nullptr};
