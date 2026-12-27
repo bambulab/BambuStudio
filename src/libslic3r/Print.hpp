@@ -132,7 +132,7 @@ enum PrintStep {
 
 enum PrintObjectStep {
     posSlice, posPerimeters, posPrepareInfill,
-    posInfill, posIroning, posSupportMaterial,
+    posInfill, posIroning, posContouring, posSupportMaterial,
     // BBS
     posDetectOverhangsForLift,
     posSimplifyWall, posSimplifyInfill, posSimplifySupportPath,
@@ -520,6 +520,8 @@ public:
     static SlicingParameters    slicing_parameters(const DynamicPrintConfig &full_config, const ModelObject &model_object, float object_max_z, std::vector<int> variant_index = std::vector<int>());
 
     size_t                      num_printing_regions() const throw() { return m_shared_regions->all_regions.size(); }
+    // Is Z contouring enabled for any region of this object?
+    bool                        need_z_contouring() const;
     const PrintRegion&          printing_region(size_t idx) const throw() { return *m_shared_regions->all_regions[idx].get(); }
     //FIXME returing all possible regions before slicing, thus some of the regions may not be slicing at the end.
     std::vector<std::reference_wrapper<const PrintRegion>> all_regions() const;
@@ -621,6 +623,7 @@ private:
     void prepare_infill();
     void infill();
     void ironing();
+    void contour_z();
     void generate_support_material();
     void simplify_extrusion_path();
 

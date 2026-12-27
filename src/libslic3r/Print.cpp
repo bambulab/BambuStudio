@@ -2387,6 +2387,16 @@ void Print::process(std::unordered_map<std::string, long long>* slice_time, bool
             }
         }
 
+        for (PrintObject *obj : m_objects) {
+            if (need_slicing_objects.count(obj) != 0) {
+                obj->contour_z();
+            }
+            else {
+                if (obj->set_started(posContouring))
+                    obj->set_done(posContouring);
+            }
+        }
+
         if (slice_time && has_ironing)
             (*slice_time)[TIME_IRONING] += Slic3r::Utils::get_current_milliseconds_time_monotonic() - start_time;
 
@@ -2464,6 +2474,8 @@ void Print::process(std::unordered_map<std::string, long long>* slice_time, bool
                     obj->set_done(posInfill);
                 if (obj->set_started(posIroning))
                     obj->set_done(posIroning);
+                if (obj->set_started(posContouring))
+                    obj->set_done(posContouring);
                 if (obj->set_started(posSupportMaterial))
                     obj->set_done(posSupportMaterial);
                 if (obj->set_started(posDetectOverhangsForLift))
@@ -2489,6 +2501,8 @@ void Print::process(std::unordered_map<std::string, long long>* slice_time, bool
                 obj->ironing();
                 if (slice_time)
                     (*slice_time)[TIME_IRONING] += Slic3r::Utils::get_current_milliseconds_time_monotonic() - start_time;
+
+                obj->contour_z();
 
                 if (slice_time)
                     start_time = Slic3r::Utils::get_current_milliseconds_time_monotonic();
@@ -4589,6 +4603,8 @@ std::string PrintStatistics::finalize_output_path(const std::string &path_in) co
 #define JSON_EXTRUSION_ROLE                    "role"
 #define JSON_EXTRUSION_NO_EXTRUSION            "no_extrusion"
 #define JSON_EXTRUSION_LOOP_ROLE               "loop_role"
+#define JSON_EXTRUSION_Z_CONTOUR_POINTS        "z_contour_points"
+#define JSON_EXTRUSION_Z_CONTOUR_OFFSETS       "z_contour_offsets"
 
 
 static void to_json(json& j, const Points& p_s) {
@@ -4683,6 +4699,10 @@ static void to_json(json& j, const ExtrusionPath& extrusion_path) {
     j[JSON_EXTRUSION_HEIGHT] = extrusion_path.height;
     j[JSON_EXTRUSION_ROLE] = extrusion_path.role();
     j[JSON_EXTRUSION_NO_EXTRUSION] = extrusion_path.is_force_no_extrusion();
+    if (extrusion_path.z_contour) {
+        j[JSON_EXTRUSION_Z_CONTOUR_POINTS]  = extrusion_path.z_contour->points();
+        j[JSON_EXTRUSION_Z_CONTOUR_OFFSETS] = extrusion_path.z_contour->z_offsets();
+    }
 }
 
 static bool convert_extrusion_to_json(json& entity_json, json& entity_paths_json, const ExtrusionEntity* extrusion_entity) {
@@ -5019,6 +5039,12 @@ static void from_json(const json& j, ExtrusionPath& extrusion_path) {
     extrusion_path.height                 =    j[JSON_EXTRUSION_HEIGHT];
     extrusion_path.set_extrusion_role(j[JSON_EXTRUSION_ROLE]);
     extrusion_path.set_force_no_extrusion(j[JSON_EXTRUSION_NO_EXTRUSION]);
+    if (j.contains(JSON_EXTRUSION_Z_CONTOUR_POINTS)) {
+        const Points               points    = j[JSON_EXTRUSION_Z_CONTOUR_POINTS];
+        const std::vector<coord_t> z_offsets = j[JSON_EXTRUSION_Z_CONTOUR_OFFSETS];
+        if (! points.empty() && points.size() == z_offsets.size())
+            extrusion_path.z_contour = std::make_shared<const ZContour>(points, z_offsets);
+    }
 }
 
 static bool convert_extrusion_from_json(const json& entity_json, ExtrusionEntityCollection& entity_collection) {

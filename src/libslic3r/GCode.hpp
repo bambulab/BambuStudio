@@ -511,7 +511,7 @@ private:
     std::string     extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing);
     std::string     extrude_support(const ExtrusionEntityCollection &support_fills);
 
-    std::string travel_to(const Point &point, ExtrusionRole role, std::string comment, double z = DBL_MAX);
+    std::string travel_to(const Point &point, ExtrusionRole role, std::string comment, double z = DBL_MAX, bool to_z_contour = false);
 
     void reset_last_acceleration();
     // BBS
@@ -687,6 +687,10 @@ private:
     coordf_t m_nominal_z;
     double   m_sub_layer_flow_ratio = 0.0;
     double   m_sub_layer_height     = 0.0;
+    // The nozzle follows a Z contour, it may be below the top of the layer. The value is the Z to continue at without hitting the contour.
+    std::optional<double> m_z_contour_top;
+    // Raise the nozzle from a Z contour to the top of the layer.
+    std::string leave_z_contour();
     bool m_need_change_layer_lift_z = false;
     int m_start_gcode_filament = -1;
     std::string m_filament_instances_code;

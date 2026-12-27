@@ -6377,6 +6377,8 @@ std::string GCode::change_layer(coordf_t print_z)
     if (m_layer_count > 0)
         // Increment a progress bar indicator.
         gcode += m_writer.update_progress(++ m_layer_index, m_layer_count);
+    // The first travel of the next layer may move in XY before it moves up.
+    gcode += this->leave_z_contour();
     //BBS
     //coordf_t z = print_z + m_config.z_offset.value;  // in unscaled coordinates
     coordf_t z = print_z;  // in unscaled coordinates
@@ -7485,6 +7487,9 @@ double GCode::calc_max_volumetric_speed(const double layer_height, const double 
     return res;
 }
 
+// Travels up to this length (mm) between two Z contours go straight from one to the other.
+static constexpr double Z_CONTOUR_SHORT_TRAVEL = 1.;
+
 std::string GCode::_extrude(const ExtrusionPath &path, std::string description, double speed, bool use_seperate_speed, bool is_first_slope)
 {
     std::string gcode;
@@ -7493,10 +7498,21 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
         description += " (bridge)";
 
     const ExtrusionPathSloped *sloped = dynamic_cast<const ExtrusionPathSloped *>(&path);
-    const auto get_sloped_z = [&sloped, this](double z_ratio) {
+    const auto get_sloped_z = [&sloped, this](double z_ratio, double z_offset = 0.) {
         const auto height = sloped->height;
-        return lerp(m_nominal_z - height, m_nominal_z, z_ratio);
+        return lerp(m_nominal_z - height, m_nominal_z + z_offset, z_ratio);
     };
+
+    // Follow the surface of the model. Sub-layers of mixed filaments have heights of their own.
+    const ZContour *z_contour = m_sub_layer_flow_ratio > 0. ? nullptr : path.z_contour.get();
+    double          start_z   = sloped == nullptr ? DBL_MAX : get_sloped_z(sloped->slope_begin.z_ratio);
+    if (z_contour != nullptr) {
+        const double z_offset = unscale_(z_contour->z_offset_at(path.first_point()));
+        start_z = sloped == nullptr ? m_nominal_z + z_offset : get_sloped_z(sloped->slope_begin.z_ratio, z_offset);
+    }
+    // The previous or this path is contoured and they don't meet at the same height.
+    const bool z_contour_step = (z_contour != nullptr || m_z_contour_top) &&
+        std::abs(m_writer.get_position().z() - (start_z == DBL_MAX ? m_nominal_z : start_z)) > EPSILON;
 
     auto temp_travel_speed = m_writer.config.travel_speed;
     auto temp_travel_speed_z = m_writer.config.travel_speed_z;
@@ -7509,12 +7525,13 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
     // go to first point of extrusion path
     //BBS: path.first_point is 2D point. But in lazy raise case, lift z is done in travel_to function.
     //Add m_need_change_layer_lift_z when change_layer in case of no lift if m_last_pos is equal to path.first_point() by chance
-    if (!m_last_pos_defined || m_last_pos != path.first_point() || m_need_change_layer_lift_z || (sloped != nullptr && !sloped->is_flat())) {
+    if (!m_last_pos_defined || m_last_pos != path.first_point() || m_need_change_layer_lift_z || (sloped != nullptr && !sloped->is_flat()) || z_contour_step) {
         gcode += this->travel_to(
             path.first_point(),
             path.role(),
             "move to first " + description + " point",
-            sloped == nullptr ? DBL_MAX : get_sloped_z(sloped->slope_begin.z_ratio)
+            start_z,
+            z_contour != nullptr
         );
         m_need_change_layer_lift_z = false;
     }
@@ -7720,6 +7737,9 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
     bool is_flow_calib = m_curr_print && m_curr_print->calib_mode() == CalibMode::Calib_Flow_Rate;
     double flow_ratio  = this->config().print_flow_ratio.value;
     auto _mm3_per_mm_for_speed = (is_flow_calib && flow_ratio > 0) ? _mm3_per_mm / flow_ratio : _mm3_per_mm;
+    // Z contouring extrudes more where the surface is above the top of the layer.
+    if (z_contour != nullptr && path.role() != erIroning && z_contour->max_z_offset() > 0)
+        _mm3_per_mm_for_speed *= 1. + unscale_(z_contour->max_z_offset()) / path.height;
 
     if( speed == 0 )
     {
@@ -7892,6 +7912,10 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
         }
     };
 
+    // The preview keeps the contoured moves in the layer they belong to.
+    if (z_contour != nullptr)
+        gcode += ";" + GCodeProcessor::Z_Contour_Start_Tag + "\n";
+
     double path_length = 0.;
     {
         std::string comment = GCodeWriter::full_gcode_comment ? description : "";
@@ -7901,7 +7925,8 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
         if ((!m_config.enable_arc_fitting && !is_support(path.role())) ||
             path.polyline.fitting_result.empty() ||
             m_config.spiral_mode ||
-            sloped != nullptr) {
+            sloped != nullptr ||
+            z_contour != nullptr) {
             double path_length  = 0.;
             double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
             for (const Line &line : path.polyline.lines()) {
@@ -7910,7 +7935,22 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
                 if (line_length < EPSILON) continue;
                 path_length += line_length;
 
-                if (sloped == nullptr) {
+                if (z_contour != nullptr) {
+                    const double z_begin = unscale_(z_contour->z_offset_at(line.a));
+                    const double z_end   = unscale_(z_contour->z_offset_at(line.b));
+                    double       dE      = e_per_mm * line_length;
+                    double       z       = m_nominal_z + z_end;
+                    // Ironing only smooths the surface, its flow doesn't depend on the height.
+                    if (path.role() != erIroning)
+                        dE *= std::max(0., 1. + 0.5 * (z_begin + z_end) / path.height);
+                    if (sloped != nullptr) {
+                        const auto [z_ratio, e_ratio, slope_speed] = sloped->interpolate(path_length / total_length);
+                        z = get_sloped_z(z_ratio, z_end);
+                        dE *= e_ratio;
+                    }
+                    const Vec2d dest2d = this->point_to_gcode(line.b);
+                    gcode += m_writer.extrude_to_xyz(Vec3d(dest2d.x(), dest2d.y(), z), dE, comment, path.is_force_no_extrusion());
+                } else if (sloped == nullptr) {
                     gcode += m_writer.extrude_to_xy(
                         this->point_to_gcode(line.b),
                         e_per_mm * line_length,
@@ -7978,6 +8018,12 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
             }
         }
     }
+    m_z_contour_top.reset();
+    if (z_contour != nullptr) {
+        gcode += ";" + GCodeProcessor::Z_Contour_End_Tag + "\n";
+        m_z_contour_top = m_nominal_z + std::max(0., unscale_(z_contour->max_z_offset()));
+    }
+
     // Ironing extrusions mark and command
     if (path.role() == erSupportIroning || path.role() == erIroning) { gcode += "M1031 S0 ;IRONING_EXTRUSIONS_END\n"; }
 
@@ -8115,8 +8161,18 @@ void GCode::_mark_objects_finished(size_t layer_idx)
     m_pending_remaining_objects_gcode = true;
 }
 
+std::string GCode::leave_z_contour()
+{
+    std::string gcode;
+    // The position is unknown after a custom G-code, don't move in that case.
+    if (m_z_contour_top && m_writer.is_current_position_clear() && m_writer.get_position().z() < *m_z_contour_top - EPSILON)
+        gcode = m_writer.travel_to_z(*m_z_contour_top, "leave Z contour");
+    m_z_contour_top.reset();
+    return gcode;
+}
+
 // This method accepts &point in print coordinates.
-std::string GCode::travel_to(const Point &point, ExtrusionRole role, std::string comment, double z )
+std::string GCode::travel_to(const Point &point, ExtrusionRole role, std::string comment, double z, bool to_z_contour)
 {
     /*  Define the travel move as a line between current position and the taget point.
         This is expressed in print coordinates, so it will need to be translated by
@@ -8182,6 +8238,15 @@ std::string GCode::travel_to(const Point &point, ExtrusionRole role, std::string
         // }
     }
 
+
+    // Neighbor lines of a Z contour have a similar height, there is no need to raise the nozzle in between.
+    // Wiping may have moved the nozzle away from the start of the travel.
+    if (std::max(travel.length(), (point - this->last_pos()).cast<double>().norm()) > scale_(Z_CONTOUR_SHORT_TRAVEL)) {
+        gcode += this->leave_z_contour();
+        // Descend above the start of the next contour, not on the way to it.
+        if (to_z_contour)
+            m_writer.set_avoid_z_descent_travel(true);
+    }
 
     // if needed, write the gcode_label_objects_end then gcode_label_objects_start
     m_writer.add_object_change_labels(gcode);
@@ -8256,6 +8321,8 @@ std::string GCode::travel_to(const Point &point, ExtrusionRole role, std::string
         }
         this->set_last_pos(travel.points.back());
     }
+    if (to_z_contour)
+        m_writer.set_avoid_z_descent_travel(false);
 
     return gcode;
 }
@@ -8422,6 +8489,9 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
 
     if (m_writer.filament() == nullptr)
         return gcode;
+
+    // Don't wipe or travel below the surface.
+    gcode += this->leave_z_contour();
 
     // wipe (if it's enabled for this extruder and we have a stored wipe path and no-zero wipe distance)
     if (FILAMENT_CONFIG(wipe) && m_wipe.has_path() && scale_(FILAMENT_CONFIG(wipe_distance)) > SCALED_EPSILON) {

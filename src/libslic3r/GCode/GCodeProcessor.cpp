@@ -47,6 +47,9 @@ static const Slic3r::Vec3f DEFAULT_EXTRUDER_OFFSET = Slic3r::Vec3f::Zero();
 
 namespace Slic3r {
 
+const std::string GCodeProcessor::Z_Contour_Start_Tag = " Z_CONTOUR_START";
+const std::string GCodeProcessor::Z_Contour_End_Tag   = " Z_CONTOUR_END";
+
 const std::vector<std::string> GCodeProcessor::ReservedTags = {
     " FEATURE: ",
     " WIPE_START",
@@ -2596,6 +2599,7 @@ void GCodeProcessor::reset()
     m_cached_position.reset();
     m_wiping = false;
     m_flushing = false;
+    m_z_contoured = false;
     m_virtual_flushing = false;
     m_skippable = false;
     m_skippable_type = SkipType::stNone;
@@ -3486,6 +3490,12 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
             }
         }
         m_print_z = print_z;
+        return;
+    }
+
+    // Z contouring
+    if (comment == Z_Contour_Start_Tag || comment == Z_Contour_End_Tag) {
+        m_z_contoured = comment == Z_Contour_Start_Tag;
         return;
     }
 
@@ -6310,7 +6320,8 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type)
         m_object_label_id,
         m_print_z,
         m_pa_line_calibration,
-        resolve_move_nozzle_id()
+        resolve_move_nozzle_id(),
+        m_z_contoured
     });
 
     if (type == EMoveType::Seam) {

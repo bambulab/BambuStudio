@@ -77,6 +77,7 @@ set(lisbslic3r_sources
     Color.cpp
     Color.hpp
     CommonDefs.hpp
+    ContourZ.cpp
     Config.cpp
     Config.hpp
     CurveAnalyzer.cpp

@@ -699,6 +699,13 @@ void Layer::set_outlook_range(LockRegionParam &lock_param){
         }
     }
 }
+
+static bool dont_alternate_fill_direction(const LayerRegion &layerm)
+{
+    const PrintRegionConfig &config = layerm.region().config();
+    return config.zaa_enabled && config.zaa_dont_alternate_fill_direction;
+}
+
 // friend to Layer
 void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive::Octree* support_fill_octree, FillLightning::Generator* lightning_generator)
 {
@@ -727,6 +734,7 @@ void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive:
         f->lock_region_id = surface_fill.region_id;
         f->z 		= this->print_z;
         f->angle 	= surface_fill.params.angle;
+        f->dont_alternate_fill_direction = dont_alternate_fill_direction(*m_regions[surface_fill.region_id]);
         f->adapt_fill_octree = (surface_fill.params.pattern == ipSupportCubic) ? support_fill_octree : adaptive_fill_octree;
         if (surface_fill.params.pattern == ipZigZag) {
             if (f->layer_id % 2 == 0)
@@ -942,6 +950,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(FillAdaptive::Oc
 		f->lock_region_id = surface_fill.region_id;
 		f->z = this->print_z;
 		f->angle = surface_fill.params.angle;
+		f->dont_alternate_fill_direction = dont_alternate_fill_direction(*m_regions[surface_fill.region_id]);
 		f->adapt_fill_octree = (surface_fill.params.pattern == ipSupportCubic) ? support_fill_octree : adaptive_fill_octree;
 
 		if (surface_fill.params.pattern == ipLightning)
@@ -1217,6 +1226,7 @@ void Layer::make_ironing()
         // Create the filler object.
         f->spacing = ironing_params.line_spacing;
         f->angle = float(ironing_params.angle);
+        f->dont_alternate_fill_direction = dont_alternate_fill_direction(*ironing_params.layerm);
         f->link_max_length = (coord_t) scale_(3. * f->spacing);
 		double  extrusion_height = ironing_params.height * f->spacing / nozzle_dmr;
 		float  extrusion_width  = Flow::rounded_rectangle_extrusion_width_from_spacing(float(nozzle_dmr), float(extrusion_height));

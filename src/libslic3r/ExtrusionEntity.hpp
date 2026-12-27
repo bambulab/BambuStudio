@@ -7,6 +7,7 @@
 #include "Polyline.hpp"
 
 #include <assert.h>
+#include <memory>
 #include <string_view>
 #include <numeric>
 
@@ -209,10 +210,31 @@ protected:
 
 typedef std::vector<ExtrusionEntity*> ExtrusionEntitiesPtr;
 
+// Z profile of an extrusion following the surface of the model, see PrintObject::contour_z().
+// It is defined by the position in XY, thus it stays valid if the path is split, clipped or reversed.
+class ZContour
+{
+public:
+    // Scaled Z offsets from the print_z of the layer.
+    ZContour(const Points &points, const std::vector<coord_t> &z_offsets);
+    coord_t z_offset_at(const Point &point) const;
+    coord_t max_z_offset() const { return m_max_z_offset; }
+    const Points&               points()    const { return m_points; }
+    const std::vector<coord_t>& z_offsets() const { return m_z_offsets; }
+
+private:
+    Points                                 m_points;
+    std::vector<coord_t>                   m_z_offsets;
+    std::vector<std::pair<Point, coord_t>> m_sorted;
+    coord_t                                m_max_z_offset { 0 };
+};
+
 class ExtrusionPath : public ExtrusionEntity
 {
 public:
     Polyline polyline;
+    // Only set if the path is contoured in Z.
+    std::shared_ptr<const ZContour> z_contour;
     double overhang_degree = 0;
     int curve_degree = 0;
     // Volumetric velocity. mm^3 of plastic per mm of linear head motion. Used by the G-code generator.
@@ -231,6 +253,7 @@ public:
     ExtrusionPath(const ExtrusionPath &rhs)
         : ExtrusionEntity(rhs)
         , polyline(rhs.polyline)
+        , z_contour(rhs.z_contour)
         , overhang_degree(rhs.overhang_degree)
         , curve_degree(rhs.curve_degree)
         , mm3_per_mm(rhs.mm3_per_mm)
@@ -244,6 +267,7 @@ public:
     ExtrusionPath(ExtrusionPath &&rhs)
         : ExtrusionEntity(rhs)
         , polyline(std::move(rhs.polyline))
+        , z_contour(rhs.z_contour)
         , overhang_degree(rhs.overhang_degree)
         , curve_degree(rhs.curve_degree)
         , mm3_per_mm(rhs.mm3_per_mm)
@@ -257,6 +281,7 @@ public:
     ExtrusionPath(const Polyline &polyline, const ExtrusionPath &rhs)
         : ExtrusionEntity(rhs)
         , polyline(polyline)
+        , z_contour(rhs.z_contour)
         , overhang_degree(rhs.overhang_degree)
         , curve_degree(rhs.curve_degree)
         , mm3_per_mm(rhs.mm3_per_mm)
@@ -270,6 +295,7 @@ public:
     ExtrusionPath(Polyline &&polyline, const ExtrusionPath &rhs)
         : ExtrusionEntity(rhs)
         , polyline(std::move(polyline))
+        , z_contour(rhs.z_contour)
         , overhang_degree(rhs.overhang_degree)
         , curve_degree(rhs.curve_degree)
         , mm3_per_mm(rhs.mm3_per_mm)
@@ -293,6 +319,7 @@ public:
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
         this->polyline = rhs.polyline;
+        this->z_contour = rhs.z_contour;
         return *this;
     }
     ExtrusionPath& operator=(ExtrusionPath&& rhs) {
@@ -307,6 +334,7 @@ public:
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
         this->polyline = std::move(rhs.polyline);
+        this->z_contour = rhs.z_contour;
         return *this;
     }
 

@@ -63,6 +63,22 @@ endif()
 set_property(TARGET periodic_modifier_tests PROPERTY FOLDER "tests")
 add_test(periodic_modifier_tests periodic_modifier_tests ${CATCH_EXTRA_ARGS})
 
+add_executable(z_contouring_tests
+	fff_print_tests.cpp
+	test_data.cpp
+	test_data.hpp
+	test_z_contouring.cpp
+	)
+target_link_libraries(z_contouring_tests test_common libslic3r
+	libcurl
+	OpenSSL::SSL OpenSSL::Crypto
+)
+if (MSVC)
+	target_link_options(z_contouring_tests PRIVATE /FORCE:UNRESOLVED)
+endif()
+set_property(TARGET z_contouring_tests PROPERTY FOLDER "tests")
+add_test(z_contouring_tests z_contouring_tests "[ZContouring]" ${CATCH_EXTRA_ARGS})
+
 add_executable(filament_group_capacity_tests
 	fff_print_tests.cpp
 	test_data.cpp
