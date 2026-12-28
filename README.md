@@ -9,6 +9,9 @@ Bambu Studio is based on [PrusaSlicer](https://github.com/prusa3d/PrusaSlicer) b
 
 See the [wiki](https://github.com/bambulab/BambuStudio/wiki) and the [documentation directory](https://github.com/bambulab/BambuStudio/tree/master/doc) for more information.
 
+> [!NOTE]
+> For an update on the availability of previous Bambu Studio releases, please see our [official announcement](https://github.com/bambulab/BambuStudio/issues/13814).
+
 # What are Bambu Studio's main features?
 Key features are:
 - Basic slicing features & GCode viewer
