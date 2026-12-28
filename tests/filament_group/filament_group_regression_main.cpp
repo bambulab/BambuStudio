@@ -221,8 +221,6 @@ static std::vector<PropertySpec>& get_property_specs() {
 // whichever way that goes, the entry gets removed here instead of quietly hiding a regression.
 static const std::map<std::string, std::string> KNOWN_FAILURES = {
     {"A_mode_match_150", "match mode exceeds max_group_size since 9d8e4d315 (#13614)"},
-    {"B_basic_47", "scores above its baseline since a56460272 widened the candidate pool (#13614)"},
-    {"B_constraint_88", "scores above its baseline since a56460272 widened the candidate pool (#13614)"},
 };
 
 TEST_CASE("FilamentGroup golden regression", "[filament_group][golden]") {
