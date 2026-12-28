@@ -208,6 +208,10 @@ public:
 	// Appends into internal structure m_plan containing info about the future wipe tower
 	// to be used before building begins. The entries must be added ordered in z.
     void plan_toolchange(float z_par, float layer_height_par, unsigned int old_tool, unsigned int new_tool, float wipe_volume_ec = 0.f, float wipe_volume_nc = 0.f, float prime_volume = 0.f);
+    // Same as plan_toolchange(), but the outgoing filament is purged into the chute and must stay off the tower.
+    void plan_toolchange_from_chute(float z_par, float layer_height_par, unsigned int old_tool, unsigned int new_tool, float wipe_volume, float purge_volume);
+    // Filament loaded when the tower layer planned last is finished, needed if no tool change happens on that layer.
+    void set_layer_finish_tool(unsigned int tool) { if (!m_plan.empty()) m_plan.back().finish_tool = int(tool); }
 
 
 	// Iterates through prepared m_plan, generates ToolChangeResults and appends them to "result"
@@ -958,6 +962,9 @@ private:
 		float toolchanges_depth() const { float sum = 0.f; for (const auto &a : tool_changes) sum += a.required_depth; return sum; }
 
 		std::vector<ToolChange> tool_changes;
+		// Incoming filament -> outgoing filament that stays off the tower. Such a tool change has old_tool == new_tool.
+		std::map<size_t, size_t> chute_tools;
+		int finish_tool{-1};
 
 		WipeTowerInfo(float z_par, float layer_height_par)
 			: z{z_par}, height{layer_height_par}, depth{0}, extra_spacing{1.f} {}
