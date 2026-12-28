@@ -70,6 +70,7 @@
         "40"
     ],
     "interface_shells": "0",
+    "mmu_segmented_region_max_width": "1.5",
     "internal_bridge_support_thickness": "0.8",
     "internal_solid_infill_line_width": "0.42",
     "internal_solid_infill_speed": [
