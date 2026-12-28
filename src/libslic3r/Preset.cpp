@@ -1179,7 +1179,7 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     "enable_pressure_advance", "pressure_advance", "chamber_temperatures", "fins_extrude_safe_temp", "filament_notes",
     "filament_long_retractions_when_cut","filament_retraction_distances_when_cut","filament_shrink", "filament_velocity_adaptation_factor",
     //BBS filament change length while the extruder color
-    "filament_change_length","filament_change_length_nc","filament_idle_travel_cooling_enabled","filament_prime_volume","filament_prime_volume_nc","filament_prime_in_chute","filament_chute_prime_volume","filament_flush_volumetric_speed","filament_flush_temp","filament_flush_temp_fast",
+    "filament_change_length","filament_change_length_nc","filament_idle_travel_cooling_enabled","filament_prime_volume","filament_prime_volume_nc","filament_prime_in_chute","filament_chute_prime_volume","filament_skip_prime","filament_flush_volumetric_speed","filament_flush_temp","filament_flush_temp_fast",
     "long_retractions_when_ec", "retraction_distances_when_ec",
     "filament_enable_overhang_speed",
     "filament_bridge_speed",

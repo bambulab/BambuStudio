@@ -23,10 +23,11 @@ struct SliceResult
     std::map<double, double>       layer_tower_e; // print z -> length extruded on the prime tower
     std::map<int, int>             changes;       // filament -> number of changes to it
     std::vector<std::pair<int, double>> chute;    // filament, purged length
+    std::map<size_t, double>       flushed;       // filament -> volume reported as flushed
 };
 
 // A plate on a stem. Filament 1 prints the object and the supports, filament 2 the support interface.
-SliceResult slice_plate(bool chute, const std::string &printer_model, double volume = 60.)
+SliceResult slice_plate(bool chute, const std::string &printer_model, double volume = 60., bool skip = false)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_num_filaments(2);
@@ -41,7 +42,7 @@ SliceResult slice_plate(bool chute, const std::string &printer_model, double vol
         { "support_filament", 1 }, { "support_interface_top_layers", 3 }, { "skirt_loops", 0 }, { "brim_type", "no_brim" },
         { "wipe_tower_x", "100" }, { "wipe_tower_y", "100" },
         { "printable_area", "0x0,300x0,300x300,0x300" },
-        { "filament_prime_in_chute", chute ? "0,1" : "0,0" },
+        { "filament_prime_in_chute", chute ? "0,1" : "0,0" }, { "filament_skip_prime", skip ? "0,1" : "0,0" },
     });
     config.set_key_value("filament_chute_prime_volume", new ConfigOptionFloats({ 60., volume }));
     config.set_key_value("change_filament_gcode", new ConfigOptionString(
@@ -82,6 +83,7 @@ SliceResult slice_plate(bool chute, const std::string &printer_model, double vol
     print.process();
     GCodeProcessorResult processed;
     print.export_gcode(path.string(), &processed, nullptr);
+    result.flushed = processed.print_statistics.flush_per_filament;
     boost::filesystem::load_string_file(path, result.gcode);
     boost::filesystem::remove(path);
 
@@ -133,9 +135,28 @@ TEST_CASE("A filament purged into the chute stays off the prime tower", "[ChuteP
     }
     CHECK(on.tower_e.at(0) > 0.);
     CHECK(on.tower_e.count(1) == 0);
+    // The purge is reported for the filament that was purged.
+    CHECK(on.flushed.count(0) == off.flushed.count(0));
+    REQUIRE(on.flushed.count(1) == 1);
+    CHECK(on.flushed.at(1) == Approx(72. * on.changes.at(1)).epsilon(0.001));
 
     // The first filament fills the place of the second one: no layer of the tower is missing.
     CHECK(on.layer_tower_e.size() == off.layer_tower_e.size());
+}
+
+TEST_CASE("A filament that is not purged stays off the prime tower", "[ChutePrime]")
+{
+    const SliceResult off = slice_plate(false, "Bambu Lab H3C");
+    // Skipping the purge wins over purging into the chute.
+    for (bool chute : {false, true}) {
+        const SliceResult skip = slice_plate(chute, "Bambu Lab H3C", 72., true);
+        CHECK(skip.changes == off.changes);
+        CHECK(skip.chute.empty());
+        CHECK(skip.flushed.count(1) == 0);
+        CHECK(skip.tower_e.at(0) > 0.);
+        CHECK(skip.tower_e.count(1) == 0);
+        CHECK(skip.layer_tower_e.size() == off.layer_tower_e.size());
+    }
 }
 
 TEST_CASE("Purging into the chute is only used by the H3C", "[ChutePrime]")

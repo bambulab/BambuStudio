@@ -5596,7 +5596,7 @@ GCode::LayerResult GCode::process_layer(
         has_insert_timelapse_gcode |= m_farthest_point_timelapse.inserted_this_layer;
 
         const bool finish_wipe_tower = has_wipe_tower && extruder_id == layer_tools.wipe_tower_finish_extruder();
-        // This filament stays off the wipe tower: purge it into the chute, wipe and go on printing.
+        // This filament stays off the wipe tower: purge it into the chute if needed, wipe and go on printing.
         if (auto chute_it = layer_tools.chute_flush_volumes.find(extruder_id); has_wipe_tower && chute_it != layer_tools.chute_flush_volumes.end()) {
             gcode += this->set_extruder(extruder_id, print_z, false, &chute_it->second);
             this->reset_last_acceleration();
@@ -8782,7 +8782,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     dyn_config.set_key_value("is_prime_tower_interface", new ConfigOptionBool(false));
     dyn_config.set_key_value("filament_tower_interface_purge_volume", new ConfigOptionFloat(0));
     dyn_config.set_key_value("filament_tower_interface_print_temp", new ConfigOptionFloat(-1));
-    if (chute_flush_volume) {
+    const bool purge_into_chute = chute_flush_volume && !m_config.filament_skip_prime.get_at(new_filament_id);
+    if (purge_into_chute) {
         // The filament change G-code purges this length [mm] into the chute and wipes the nozzle afterwards.
         dyn_config.set_key_value("is_prime_tower_interface", new ConfigOptionBool(true));
         dyn_config.set_key_value("filament_tower_interface_purge_volume", new ConfigOptionFloat(m_config.filament_chute_prime_volume.get_at(new_filament_id) / new_filament_area));
@@ -8841,10 +8842,10 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         toolchange_gcode_parsed = placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
         gcode += toolchange_gcode_parsed;
-        if (chute_flush_volume) {
+        if (purge_into_chute) {
             // The printer purges on its own command. Tell the G-code processor, so that the filament used and the time are right.
             char buf[128];
-            snprintf(buf, sizeof(buf), "; VFLUSH_START\n;VG1 E%.3f F%d\n; VFLUSH_END\n",
+            snprintf(buf, sizeof(buf), "; VFLUSH_START PRIME\n;VG1 E%.3f F%d\n; VFLUSH_END\n",
                      m_config.filament_chute_prime_volume.get_at(new_filament_id) / new_filament_area, new_filament_e_feedrate);
             gcode += buf;
         }

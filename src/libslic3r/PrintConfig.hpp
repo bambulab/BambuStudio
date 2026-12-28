@@ -1807,6 +1807,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloats,             filament_prime_volume_nc))
     ((ConfigOptionBools,              filament_prime_in_chute))
     ((ConfigOptionFloats,             filament_chute_prime_volume))
+    ((ConfigOptionBools,              filament_skip_prime))
     ((ConfigOptionFloatsNullable,     filament_preheat_temperature_delta))
     ((ConfigOptionFloatsNullable,     filament_cooling_before_tower))
     ((ConfigOptionFloats,             filament_tower_interface_pre_extrusion_dist))

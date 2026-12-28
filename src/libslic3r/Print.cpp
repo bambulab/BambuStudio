@@ -375,6 +375,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "filament_prime_volume_nc"
             || opt_key == "filament_prime_in_chute"
             || opt_key == "filament_chute_prime_volume"
+            || opt_key == "filament_skip_prime"
             || opt_key == "flush_into_infill"
             || opt_key == "flush_into_support"
             || opt_key == "initial_layer_infill_speed"
@@ -4266,6 +4267,9 @@ void Print::_make_wipe_tower()
         // Only offered for the H3C. The smooth timelapse and wrapping detection visit the tower on every layer,
         // whatever filament is loaded, so they do not support filaments that stay off the tower.
         const bool can_prime_in_chute = m_config.printer_model.value == "Bambu Lab H3C" && !enable_timelapse_print() && !m_config.enable_wrapping_detection;
+        auto stays_off_tower = [this, can_prime_in_chute](unsigned int filament) {
+            return can_prime_in_chute && (m_config.filament_prime_in_chute.get_at(filament) || m_config.filament_skip_prime.get_at(filament));
+        };
 
         for (auto& layer_tools : m_wipe_tower_data.tool_ordering.layer_tools()) { // for all layers
             ++layer_idx;
@@ -4304,7 +4308,7 @@ void Print::_make_wipe_tower()
                 int prev_nozzle_filament = nozzle_recorder.get_filament_in_nozzle(nozzle_id);
 
                 float volume_to_purge = 0;
-                const bool prime_in_chute = can_prime_in_chute && m_config.filament_prime_in_chute.get_at(filament_id);
+                const bool prime_in_chute = stays_off_tower(filament_id);
 
                 if(!nozzle_recorder.is_nozzle_empty(nozzle_id) && filament_id != prev_nozzle_filament){
                     volume_to_purge = multi_extruder_flush[extruder_id][prev_nozzle_filament][filament_id];
@@ -4329,7 +4333,7 @@ void Print::_make_wipe_tower()
                 }
                 if (prime_in_chute) {
                     layer_tools.chute_flush_volumes[filament_id] = volume_to_purge;
-                } else if (can_prime_in_chute && m_config.filament_prime_in_chute.get_at(old_filament_id)) {
+                } else if (stays_off_tower(old_filament_id)) {
                     // The outgoing filament must not touch the tower either.
                     const bool same_nozzle = group_result->are_filaments_same_nozzle(old_filament_id, filament_id, layer_idx);
                     wipe_tower.plan_toolchange_from_chute((float)layer_tools.print_z, (float)layer_tools.wipe_tower_layer_height, old_filament_id, filament_id,

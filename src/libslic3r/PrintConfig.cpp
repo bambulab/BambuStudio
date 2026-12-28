@@ -3813,6 +3813,14 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionFloats{60.});
 
+    def = this->add("filament_skip_prime", coBools);
+    def->label   = L("No purge, skip prime tower");
+    def->tooltip = L("Keep this filament off the prime tower and don't purge it into the chute either. Only the nozzle is wiped before printing. "
+                     "If the hotend held a different filament, the flushing volume is still purged. "
+                     "This filament prints the prime tower only on layers where no other filament is used.");
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionBools{false});
+
     def = this->add("filament_pre_heating_enabled", coBools);
     def->label   = L("Pre-heating when extruder change");
     def->tooltip = L("Pre-heat the hotend during the idle period before an extruder change.");
