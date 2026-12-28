@@ -2531,13 +2531,46 @@ void PrintObject::discover_vertical_shells()
             BOOST_LOG_TRIVIAL(debug) << "Discovering vertical shells for region " << region_id << " in parallel - end : cache top / bottom";
         }
 
+        // Without interface shells, this region has no top surface where another region continues above it. When
+        // that region is printed with another filament (painted or a multi-material part), its first layer would lie
+        // on sparse infill: it doesn't bond, stays on the nozzle and tears the part off. Collect these areas, indexed
+        // by the upper layer, so that they are backed by solid layers the same way as the top surfaces.
+        std::vector<Polygons> covered_by_other_filament;
+        if (top_bottom_surfaces_all_regions && ! spiral_mode) {
+            auto same_filaments = [&region](const PrintRegion &other) {
+                return region.config().wall_filament.value == other.config().wall_filament.value &&
+                       region.config().sparse_infill_filament.value == other.config().sparse_infill_filament.value &&
+                       region.config().solid_infill_filament.value == other.config().solid_infill_filament.value;
+            };
+            covered_by_other_filament.resize(num_layers);
+            tbb::parallel_for(tbb::blocked_range<size_t>(1, std::max(num_layers, size_t(1)), grain_size),
+                [this, region_id, &same_filaments, &covered_by_other_filament](const tbb::blocked_range<size_t> &range) {
+                    for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
+                        m_print->throw_if_canceled();
+                        const LayerRegion &lower = *m_layers[idx_layer - 1]->m_regions[region_id];
+                        if (lower.slices.empty())
+                            continue;
+                        Polygons others;
+                        for (const LayerRegion *upper : m_layers[idx_layer]->m_regions)
+                            if (! same_filaments(upper->region()))
+                                polygons_append(others, to_polygons(upper->slices.surfaces));
+                        if (others.empty())
+                            continue;
+                        // Drop what is narrower than a line, or a slanted boundary would add solid infill on every layer.
+                        covered_by_other_filament[idx_layer] = opening(
+                            intersection(others, to_polygons(lower.slices.surfaces)), 0.5f * float(lower.flow(frSolidInfill).scaled_width()));
+                    }
+                });
+            m_print->throw_if_canceled();
+        }
+
         BOOST_LOG_TRIVIAL(debug) << "Discovering vertical shells for region " << region_id << " in parallel - start : ensure vertical wall thickness";
         grain_size = 1;
         // 从第低到高按层遍历
 #if USE_TBB_IN_INFILL
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, num_layers, grain_size),
-            [this, region_id, &cache_top_botom_regions]
+            [this, region_id, &cache_top_botom_regions, &covered_by_other_filament]
             (const tbb::blocked_range<size_t>& range) {
                 // printf("discover_vertical_shells from %d to %d\n", range.begin(), range.end());
                 for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
@@ -2605,6 +2638,8 @@ void PrintObject::discover_vertical_shells()
                                 combine_holes(cache.holes);
                             }
                             combine_shells(cache.top_surfaces);
+                            if (! covered_by_other_filament.empty())
+                                combine_shells(covered_by_other_filament[i]);
 	                    }
                         if (!at_least_one_top_projected && i < int(cache_top_botom_regions.size())) {
                             // Lets consider this a special case - with only 1 top solid and minimal shell thickness settings, the
