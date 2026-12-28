@@ -117,8 +117,9 @@ SliceResult slice_plate(bool chute, const std::string &printer_model, double vol
 
 TEST_CASE("A filament purged into the chute stays off the prime tower", "[ChutePrime]")
 {
-    const SliceResult off = slice_plate(false, "Bambu Lab H3C");
-    const SliceResult on  = slice_plate(true, "Bambu Lab H3C", 72.);
+    const std::string printer_model = GENERATE("Bambu Lab H3C", "Bambu Lab P3C");
+    const SliceResult off = slice_plate(false, printer_model);
+    const SliceResult on  = slice_plate(true, printer_model, 72.);
 
     // Without the option both filaments are primed on the tower.
     CHECK(off.chute.empty());
@@ -159,9 +160,9 @@ TEST_CASE("A filament that is not purged stays off the prime tower", "[ChutePrim
     }
 }
 
-TEST_CASE("Purging into the chute is only used by the H3C", "[ChutePrime]")
+TEST_CASE("Purging into the chute is only used by the H3C and P3C", "[ChutePrime]")
 {
-    const SliceResult on = slice_plate(true, "Bambu Lab P3C");
+    const SliceResult on = slice_plate(true, "Bambu Lab H2C");
     CHECK(on.chute.empty());
     CHECK(on.tower_e.at(1) > 0.);
 }

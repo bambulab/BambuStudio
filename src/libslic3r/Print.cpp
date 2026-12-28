@@ -4264,9 +4264,10 @@ void Print::_make_wipe_tower()
         if (auto first_nozzle_info = group_result->get_nozzle_for_filament(old_filament_id, layer_idx))
             nozzle_recorder.set_nozzle_status(first_nozzle_info->group_id, old_filament_id);
 
-        // Only offered for the H3C. The smooth timelapse and wrapping detection visit the tower on every layer,
+        // Only offered for the H3C and P3C. The smooth timelapse and wrapping detection visit the tower on every layer,
         // whatever filament is loaded, so they do not support filaments that stay off the tower.
-        const bool can_prime_in_chute = m_config.printer_model.value == "Bambu Lab H3C" && !enable_timelapse_print() && !m_config.enable_wrapping_detection;
+        const bool can_prime_in_chute = (m_config.printer_model.value == "Bambu Lab H3C" || m_config.printer_model.value == "Bambu Lab P3C") &&
+                                        !enable_timelapse_print() && !m_config.enable_wrapping_detection;
         auto stays_off_tower = [this, can_prime_in_chute](unsigned int filament) {
             return can_prime_in_chute && (m_config.filament_prime_in_chute.get_at(filament) || m_config.filament_skip_prime.get_at(filament));
         };

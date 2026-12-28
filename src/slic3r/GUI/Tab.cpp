@@ -5474,7 +5474,8 @@ void TabFilament::toggle_options()
                         "filament_tower_interface_purge_volume", "filament_tower_interface_print_temp"})
             toggle_line(el, is_tower_interface_supported);
 
-        const bool chute_prime = printer_config.opt_string("printer_model") == "Bambu Lab H3C";
+        const std::string &printer_model = printer_config.opt_string("printer_model");
+        const bool chute_prime = printer_model == "Bambu Lab H3C" || printer_model == "Bambu Lab P3C";
         const bool skip_prime  = m_config->opt_bool("filament_skip_prime", 0u);
         toggle_line("filament_prime_in_chute", chute_prime && !skip_prime);
         toggle_line("filament_chute_prime_volume", chute_prime && !skip_prime && m_config->opt_bool("filament_prime_in_chute", 0u));
