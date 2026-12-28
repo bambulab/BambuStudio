@@ -895,3 +895,55 @@ void wxMediaCtrl3::OnRenderTimer(wxTimerEvent &evt)
         m_need_refresh.store(false);
     }
 }
+
+#ifdef _WIN32
+#include <fstream>
+#include <filesystem>
+#include <future>
+
+// Decode a single fresh camera frame, without attaching a player to a window.
+int save_camera_frame(const std::string &url, const std::string &output)
+{
+    auto &api = StaticBambuLib::get(nullptr);
+    if (!api.Bambu_Create || !api.Bambu_Open || !api.Bambu_StartStream || !api.Bambu_GetStreamInfo ||
+        !api.Bambu_ReadSample || !api.Bambu_Close || !api.Bambu_Destroy) return -1000;
+    Bambu_Tunnel tunnel = nullptr;
+    int rc = api.Bambu_Create(&tunnel, url.c_str());
+    if (rc != 0 || !tunnel) return rc ? rc : -1001;
+    struct Release {
+        BambuLib &api;
+        Bambu_Tunnel tunnel;
+        ~Release() { api.Bambu_Close(tunnel); api.Bambu_Destroy(tunnel); }
+    } release{api, tunnel};
+    rc = api.Bambu_Open(tunnel);
+    if (rc != 0) return rc;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    do {
+        if (std::chrono::steady_clock::now() >= deadline) return -1002;
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        rc = api.Bambu_StartStream(tunnel, true);
+    } while (rc == Bambu_would_block);
+    if (rc) return rc;
+    Bambu_StreamInfo info{};
+    if ((rc = api.Bambu_GetStreamInfo(tunnel, 0, &info))) return rc;
+    AVVideoDecoder decoder;
+    if (decoder.open(info) != 0) return -1003;
+    const auto settle = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
+    while (std::chrono::steady_clock::now() < deadline) {
+        Bambu_Sample sample{};
+        rc = api.Bambu_ReadSample(tunnel, &sample);
+        if (rc == Bambu_would_block) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            continue;
+        }
+        if (rc != 0) return rc;
+        if (sample.itrack != 0 || !sample.buffer || sample.size <= 0) continue;
+        decoder.decode(sample);
+        if (!decoder.got_frame() || std::chrono::steady_clock::now() < settle) continue;
+        wxImage frame;
+        if (!decoder.toWxImage(frame, wxDefaultSize)) return -1004;
+        return frame.SaveFile(wxString::FromUTF8(output.c_str()), wxBITMAP_TYPE_PNG) ? 0 : -1005;
+    }
+    return -1006;
+}
+#endif

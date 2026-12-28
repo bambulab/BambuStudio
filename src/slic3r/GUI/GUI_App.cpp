@@ -186,6 +186,234 @@ typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
     #include <gtk/gtk.h>
 #endif
 
+#ifdef _WIN32
+#include "CLITemperatures.hpp"
+#include "CLIActiveJob.hpp"
+#include "CLIPrintSubmit.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
+#include "DeviceCore/DevLamp.h"
+#include "DeviceCore/DevConfigUtil.h"
+#include <boost/nowide/cstdlib.hpp>
+#include "DeviceCore/DevBed.h"
+#include "DeviceCore/DevChamber.h"
+#include "DeviceCore/DevExtruderSystem.h"
+
+#include "DeviceCore/DevCamera.h"
+#include "slic3r/Utils/FileTransferObject.hpp"
+#include <wx/mstream.h>
+#include <future>
+#include <fstream>
+#include <filesystem>
+
+int save_camera_frame(const std::string &, const std::string &);
+
+static void check_camera_request(Slic3r::MachineObject *device)
+{
+    using namespace Slic3r;
+    static const std::string output = []() -> std::string {
+        auto value = boost::nowide::getenv("STUDIO_CLI_CAMERA_PNG");
+        return value ? value : "";
+    }();
+    if (output.empty()) return;
+    static std::future<void> work;
+    if (work.valid() && work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    std::error_code ec;
+    if (!std::filesystem::remove(std::filesystem::u8path(output + ".request"), ec)) return;
+    const auto status = [path=output+".status"](const std::string &msg) {
+        std::ofstream(std::filesystem::u8path(path), std::ios::app) << msg << std::endl;
+    };
+    auto *agent = GUI::wxGetApp().getAgent();
+    if (!agent || !device->GetCamera() || !device->GetCamera()->IsIpcamReady() || device->is_camera_busy_off()) {
+        status("Camera not ready");
+        return;
+    }
+    const std::string id = device->get_dev_id();
+    const std::string version = device->get_ota_version();
+    const std::string suffix = "&device=" + id + "&net_ver=" + agent->get_version() + "&dev_ver=" + version +
+        "&cli_id=" + GUI::wxGetApp().app_config->get("slicer_uuid") + "&cli_ver=" + std::string(SLIC3R_VERSION);
+    const int remote = device->get_liveview_remote();
+    const auto local = device->liveview_local;
+    std::string lan;
+    if (local > MachineObject::LVL_Disable && !device->get_dev_ip().empty() && !device->get_access_code().empty()) {
+        // Use the same in-process LAN transport as MediaPlayCtrl. Never export a camera URL.
+        const auto ip = device->get_dev_ip();
+        if (local == MachineObject::LVL_Rtsps)
+            lan = "bambu:///rtsps___bblp:" + device->get_access_code() + "@" + ip + "/streaming/live/1?proto=rtsps" + suffix;
+        else if (local == MachineObject::LVL_Local)
+            lan = "bambu:///local/" + ip + ".?port=6000&user=bblp&passwd=" + device->get_access_code() + suffix;
+    }
+    auto pending = std::make_shared<std::promise<std::string>>();
+    auto url = pending->get_future();
+    if (remote > 0 && remote <= 3) {
+        const std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
+        agent->get_camera_url(id + "|" + version + "|" + protocols[remote], [pending](std::string address) {
+            try { pending->set_value(address); } catch (const std::future_error &) {}
+        });
+    } else pending->set_value("");
+    status("Camera requested: local mode " + std::to_string(int(local)) + " remote mode " + std::to_string(remote) +
+           " preview " + std::to_string(device->is_support_liveview_preview));
+    if (device->is_support_liveview_preview && !device->get_dev_ip().empty() && !device->get_access_code().empty()) {
+        static std::shared_ptr<FileTransferObject> preview;
+        if (preview) preview->CancelAll();
+        preview = std::make_shared<FileTransferObject>();
+        preview->SetTunnelUrl("bambu:///local/" + device->get_dev_ip() + "?port=6000&user=bblp&passwd=" + device->get_access_code());
+        preview->DownloadMemFile("mem:/26", "", [status](int rc, int response, std::string, std::vector<std::byte> bytes) {
+            if (rc || bytes.empty()) {
+                status("Preview unavailable: " + std::to_string(rc) + " / " + std::to_string(response));
+                return;
+            }
+            wxMemoryInputStream stream(bytes.data(), bytes.size());
+            wxImage image(stream, wxBITMAP_TYPE_ANY);
+            if (image.IsOk() && image.SaveFile(wxString::FromUTF8((output + ".preview.png").c_str()),wxBITMAP_TYPE_PNG))
+                status("Preview saved");
+            else status("Preview decode failed");
+        });
+    } else status("Local preview unavailable");
+
+    work = std::async(std::launch::async, [status, lan, suffix, url=std::move(url)]() mutable {
+        try {
+            if (url.wait_for(std::chrono::seconds(12)) == std::future_status::ready) {
+                const auto remote_url = url.get();
+                if (remote_url.rfind("bambu:///", 0) != 0) {
+                    status(remote_url.empty() ? "Empty camera reply" : "Camera link unavailable");
+                } else {
+                    const int rc = save_camera_frame(remote_url + suffix, output);
+                    status("Studio stream result " + std::to_string(rc));
+                    if (!rc) return;
+                }
+            }
+            if (!lan.empty()) {
+                const int rc = save_camera_frame(lan, output);
+                status("Studio LAN stream result " + std::to_string(rc));
+                if (!rc) return;
+            }
+            status("No frame");
+        } catch (...) { status("Camera capture failed"); }
+    });
+}
+
+static std::future<void> cli_print_worker;
+static std::shared_ptr<Slic3r::CLIPrint::PrinterAck> cli_print_ack;
+
+static void publish_temperatures(Slic3r::MachineObject *machine, int previous_report)
+{
+    using namespace Slic3r;
+    static const bool enabled = GetEnvironmentVariableW(L"STUDIO_CLI_TEMPERATURES", nullptr, 0) > 0;
+    if (!enabled || machine->m_push_count == previous_report || !machine->is_info_ready(false)) return;
+    auto *system = machine->GetExtderSystem();
+    if (!system || !machine->GetBed() || !machine->GetChamber() || system->GetTotalExtderCount() != 2) return;
+    const auto left = system->GetExtderById(DEPUTY_EXTRUDER_ID);
+    const auto right = system->GetExtderById(MAIN_EXTRUDER_ID);
+    if (!left || !right) return;
+    static const std::string target_name = [] {
+        const char *name = boost::nowide::getenv("STUDIO_CLI_LIGHT_PRINTER");
+        return std::string(name ? name : "");
+    }();
+    const bool target = !target_name.empty() && machine->get_dev_name() == target_name &&
+                        DevPrinterConfigUtil::get_printer_type(machine->printer_type) == "N6";
+    auto *lamp = machine->GetLamp();
+    const auto effect = lamp ? lamp->GetChamberLight() : DevLamp::LIGHT_EFFECT_UNKOWN;
+    const int light = effect == DevLamp::LIGHT_EFFECT_ON ? 1 : effect == DevLamp::LIGHT_EFFECT_OFF ? 0 : -1;
+    const bool available = target && light >= 0 && !machine->is_in_printing() && !machine->is_in_upgrading() &&
+                           !machine->is_in_calibration() && !lamp->HasLampCloseRecheck();
+    static Temperatures::Channel channel(GetCurrentProcessId(), true);
+    channel.publish({GetTickCount64(), GetCurrentProcessId(), machine->m_push_count,
+                     left->GetCurrentTemp(), right->GetCurrentTemp(), machine->GetBed()->GetBedTemp(),
+                     machine->GetChamber()->GetChamberTemp(), light, target, available});
+    // Nowide reuses one buffer for getenv. Own each value before the next lookup.
+    const auto environment = [](const char *key) -> std::string {
+        const char *value = boost::nowide::getenv(key);
+        return value ? value : "";
+    };
+    static const auto file = environment("STUDIO_CLI_PLATE");
+    static const auto slot = environment("STUDIO_CLI_AMS_SLOT");
+    static const bool permit = environment("STUDIO_CLI_ALLOW_PRINT") == "1";
+    if (target) check_camera_request(machine);
+    if (target && !file.empty()) {
+        if (cli_print_ack)
+            cli_print_ack->observe(machine->get_dev_id(), machine->job_id_, machine->is_in_printing());
+        CLIPrint::handle_plate_request([&](const CLIPrint::PlateCheck &q, CLIPrint::PendingSend &send) {
+            if (target_name != q.printer || slot != q.slot ||
+                slot.size() != 2 || slot[0] != 'A' || slot[1] < '1' || slot[1] > '4')
+                throw std::runtime_error("Printer or AMS slot differs from the running Studio selection.");
+            if (q.confirm && !permit)
+                throw std::runtime_error("This Studio session only allows dry runs.");
+            auto locked = std::make_shared<CLIPrint::LockedPlate>(file);
+            const auto &plate = *locked;
+            if (plate.info.dwVolumeSerialNumber != q.volume || plate.info.nFileIndexHigh != q.file_high ||
+                plate.info.nFileIndexLow != q.file_low)
+                throw std::runtime_error("File differs from the plate selected at Studio startup.");
+            const auto fila = machine->GetFilaSystem();
+            const auto state = machine->print_status.empty() ? machine->iot_print_status : machine->print_status;
+            const bool idle = (state == "IDLE" || state == "FINISH") && !machine->is_in_printing() &&
+                              !machine->is_in_upgrading() && !machine->is_in_calibration();
+            const bool standard = left->GetNozzleFlowType() == NozzleFlowType::S_FLOW &&
+                                  right->GetNozzleFlowType() == NozzleFlowType::S_FLOW;
+            const bool diameters = std::abs(left->GetNozzleDiameter() - 0.4f) < 0.001f &&
+                                   std::abs(right->GetNozzleDiameter() - 0.4f) < 0.001f;
+            auto *agent = GUI::wxGetApp().getAgent();
+            const bool connected = agent && agent->is_user_login() && agent->is_server_connected();
+            std::ostringstream details;
+            details << "Studio PID " << GetCurrentProcessId() << " report " << machine->m_push_count
+                    << " / state " << state << " / cloud " << connected << " / left " << left->GetNozzleDiameter()
+                    << " right " << right->GetNozzleDiameter() << " standard " << standard;
+            DevAmsTray *tray = nullptr;
+            bool routed = false;
+            if (fila) {
+                for (const auto &[id, unit] : fila->GetAmsList()) {
+                    if (!unit) continue;
+                    const auto routes = unit->GetBindedExtruderSet();
+                    details << " / AMS " << id << " extruders";
+                    for (int ext : routes) details << " " << ext;
+                    for (const auto &[sid, candidate] : unit->GetTrays()) {
+                        if (!candidate) continue;
+                        const int port = std::stoi(sid);
+                        const auto label = DevFilaSystem::GetTrayNameByAmsSlotId(machine->get_dev_id(),
+                                                unit->GetAmdIdInt(), port, unit->GetAmsType());
+                        details << " / " << label << (candidate->is_exists ? " present " : " empty ")
+                                << candidate->m_fila_type << " " << candidate->setting_id << " " << candidate->color;
+                        if (label != slot) continue;
+                        if (tray) throw std::runtime_error("Ambiguous AMS slot.");
+                        tray = candidate;
+                        routed = routes.count(DEPUTY_EXTRUDER_ID) && unit->GetTrayId(port) == slot[1]-'1';
+                        if (tray->remain_g >= 0) details << " grams " << tray->remain_g;
+                        else details << " grams unknown";
+                        details << " percent " << tray->remain;
+                    }
+                }
+            }
+            const bool ready = idle && connected && standard && diameters && routed && tray &&
+                               tray->is_exists && tray->is_tray_info_ready() &&
+                               tray->m_fila_type == "PLA" && tray->setting_id == "GFA00";
+            if (!ready) throw std::runtime_error("Preflight mismatch: " + details.str());
+            CLIPrint::Request request{file, target_name, slot, q.confirm, tray->color, tray->remain_g};
+            const auto summary = CLIPrint::run(request, [&](BBL::PrintParams &job) {
+                static bool attempted = false;
+                if (attempted || GetTickCount64() > q.deadline)
+                    throw std::runtime_error("Submission expired or already attempted.");
+                job.dev_id = machine->get_dev_id();
+                attempted = true;
+                if (machine->is_support_wait_sending_finish) {
+                    cli_print_ack = std::make_shared<CLIPrint::PrinterAck>();
+                    cli_print_ack->device = job.dev_id;
+                }
+                // Keep the plate locked and leave the report handler free to process acknowledgments.
+                send = [agent, job, locked, ack = cli_print_ack]() mutable {
+                    CLIPrint::send_selected(*agent, job, ack);
+                };
+            });
+            return summary + " / " + details.str();
+        }, cli_print_worker);
+    }
+    if (target) {
+        const bool turn_on = Temperatures::consume_light_request(true);
+        const bool turn_off = Temperatures::consume_light_request(false);
+        if (available && turn_on != turn_off && light != int(turn_on))
+            lamp->CtrlSetChamberLight(turn_on ? DevLamp::LIGHT_EFFECT_ON : DevLamp::LIGHT_EFFECT_OFF);
+    }
+}
+#endif
+
 using namespace std::literals;
 namespace pt = boost::property_tree;
 
@@ -2485,7 +2713,13 @@ void GUI_App::init_networking_callbacks()
                 if (MachineObject* obj = this->m_device_manager->get_user_machine(dev_id)) {
                     auto sel = this->m_device_manager->get_selected_machine();
                     if (sel && sel->get_dev_id() == dev_id) {
+#ifdef _WIN32
+                        const int previous_report = obj->m_push_count;
+#endif
                         obj->parse_json("cloud", msg);
+#ifdef _WIN32
+                        publish_temperatures(obj, previous_report);
+#endif
                         GUI::wxGetApp().sidebar().load_ams_list(obj);
                         // STUDIO-18155: AMS 状态变化驱动耗材同步（本地 store + 节流后云端）
                         // 仅在在位字段实际变化时才推 spool list，避免每条 MQTT 都整体重渲。
@@ -2543,8 +2777,14 @@ void GUI_App::init_networking_callbacks()
                 }
 
                 if (MachineObject* obj = m_device_manager->get_my_machine(dev_id)) {
+#ifdef _WIN32
+                    const int previous_report = obj->m_push_count;
+#endif
                     obj->parse_json("lan", msg);
                     if (this->m_device_manager->get_selected_machine() == obj) {
+#ifdef _WIN32
+                        publish_temperatures(obj, previous_report);
+#endif
                         GUI::wxGetApp().sidebar().load_ams_list(obj);
                         // STUDIO-18155: AMS 状态变化驱动耗材同步（本地 store + 节流后云端）
                         // 仅在在位字段实际变化时才推 spool list，避免每条 MQTT 都整体重渲。
@@ -3063,6 +3303,10 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+#ifdef _WIN32
+    if (cli_print_ack) cli_print_ack->stop();
+    if (cli_print_worker.valid()) cli_print_worker.wait();
+#endif
 #ifdef __APPLE__
     UnRegisterMacPowerCallBack();
 #endif

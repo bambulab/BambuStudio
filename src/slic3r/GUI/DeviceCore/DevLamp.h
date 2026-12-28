@@ -23,6 +23,7 @@ namespace Slic3r
     public:
         void SetChamberLight(const std::string& status);
         void SetChamberLight(LIGHT_EFFECT effect) { m_chamber_light = effect; }
+        LIGHT_EFFECT GetChamberLight() const { return m_chamber_light; }
         bool IsChamberLightOn() const { return m_chamber_light == LIGHT_EFFECT_ON || m_chamber_light == LIGHT_EFFECT_FLASHING; }
 
         void SetLampCloseRecheck(bool enable) { m_lamp_close_recheck = enable;};

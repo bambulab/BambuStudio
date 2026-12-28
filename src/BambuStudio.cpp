@@ -108,6 +108,12 @@ using namespace nlohmann;
     #include "slic3r/GUI/GUI_Init.hpp"
 #endif /* SLIC3R_GUI */
 
+#if defined(_WIN32) && defined(SLIC3R_GUI)
+#include "CLIPrint.hpp"
+#include "CLITemperatures.hpp"
+#include "CLIActiveJob.hpp"
+#endif
+
 using namespace Slic3r;
 
 /*typedef struct _error_message{
@@ -1800,6 +1806,79 @@ int CLI::run(int argc, char **argv)
         return CLI_INVALID_PARAMS;
     }
     BOOST_LOG_TRIVIAL(info) << "finished setup params, argc="<< argc << std::endl;
+#ifdef _WIN32
+    const auto light_action = std::find_if(m_actions.begin(), m_actions.end(), [](const std::string &key) {
+        return key == "light_on" || key == "light_off" || key == "temperatures";
+    });
+    if (light_action != m_actions.end()) {
+#ifdef SLIC3R_GUI
+        const int pid = m_config.opt_int(*light_action);
+        if (pid <= 0 || m_cli_option_order.size() != 1 || !m_input_files.empty())
+            return CLI_INVALID_PARAMS;
+        try {
+            const Temperatures::Channel channel(pid, false);
+            const auto data = *light_action == "temperatures" ? channel.read(pid)
+                                                              : channel.set_light(pid, *light_action == "light_on");
+            const nlohmann::json output = {{"studio_pid", pid}, {"report", data.report},
+                {"age_ms", GetTickCount64() - data.received}, {"left_c", data.left},
+                {"right_c", data.right}, {"bed_c", data.bed}, {"chamber_c", data.chamber},
+                {"light", data.light < 0 ? "unknown" : data.light ? "on" : "off"},
+                {"target_x2d", data.target}, {"light_available", data.available}};
+            boost::nowide::cout << output.dump() << std::endl;
+            return 0;
+        } catch (const std::exception &error) {
+            boost::nowide::cerr << error.what() << std::endl;
+        }
+#endif
+        return CLI_ENVIRONMENT_ERROR;
+    }
+    if (std::find(m_actions.begin(), m_actions.end(), "check_cloud") != m_actions.end()) {
+#ifdef SLIC3R_GUI
+        if (argc != 2 || !m_config.opt_bool("check_cloud")) {
+            boost::nowide::cerr << "Use --check-cloud by itself.\n";
+            return CLI_INVALID_PARAMS;
+        }
+        try {
+            CLIPrint::check_cloud();
+            boost::nowide::cout << "Cloud printer list accessible.\n";
+            return 0;
+        } catch (const std::runtime_error &e) {
+            boost::nowide::cerr << e.what() << std::endl;
+        } catch (...) {
+            boost::nowide::cerr << "Cloud check failed.\n";
+        }
+#endif
+        return CLI_ENVIRONMENT_ERROR;
+    }
+    if (std::find(m_actions.begin(), m_actions.end(), "print") != m_actions.end() ||
+        m_config.opt_bool("confirm_print") || !m_config.opt_string("ams_slot").empty() ||
+        !m_config.opt_string("printer").empty() || m_config.opt_int("studio_pid") != 0) {
+#ifdef SLIC3R_GUI
+        const int host = m_config.opt_int("studio_pid");
+        const size_t expected_options = 3 + (host > 0) + m_config.opt_bool("confirm_print");
+        if (host < 0 || m_actions.size() != 1 || m_actions.front() != "print" || !m_input_files.empty() ||
+            !m_transforms.empty() || m_cli_option_order.size() != expected_options) {
+            boost::nowide::cerr << "Usage: --print FILE --printer NAME --ams-slot A3 [--studio-pid PID] [--confirm-print]\n";
+            return CLI_INVALID_PARAMS;
+        }
+        try {
+            CLIPrint::Request request{m_config.opt_string("print"), m_config.opt_string("printer"),
+                                      m_config.opt_string("ams_slot"), m_config.opt_bool("confirm_print")};
+            const auto result = host ? CLIPrint::request_plate(host, request)
+                                     : CLIPrint::run(request, CLIPrint::submit_cloud);
+            boost::nowide::cout << result << std::endl;
+            return 0;
+        } catch (const std::runtime_error &error) {
+            boost::nowide::cerr << error.what() << std::endl;
+        } catch (...) {
+            boost::nowide::cerr << "Unable to verify the slice or printer. Check the printer before retrying.\n";
+        }
+#else
+        boost::nowide::cerr << "Printing requires Studio with network support.\n";
+#endif
+        return CLI_INVALID_PARAMS;
+    }
+#endif
     std::string temp_path = wxFileName::GetTempDir().utf8_str().data();
     set_temporary_dir(temp_path);
 

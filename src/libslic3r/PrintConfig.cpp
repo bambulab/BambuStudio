@@ -11446,6 +11446,33 @@ CLIActionsConfigDef::CLIActionsConfigDef()
     def->cli = "gcodeviewer";
     def->set_default_value(new ConfigOptionBool(false));*/
 
+#ifdef _WIN32
+    for (const auto *key : {"light_on", "light_off"}) {
+        def = this->add(key, coInt);
+        def->label = "Set chamber light";
+        def->tooltip = "Set the selected X2D chamber light and wait for a fresh printer report.";
+        def->cli_params = "PID";
+        def->set_default_value(new ConfigOptionInt(0));
+    }
+
+    def = this->add("temperatures", coInt);
+    def->label = "Read live temperatures";
+    def->tooltip = "Read the selected printer's latest temperatures from a running Studio process.";
+    def->cli_params = "PID";
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("check_cloud", coBool);
+    def->label = "Check cloud access";
+    def->tooltip = "Request the printer list without sending a job or showing account details.";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("print", coString);
+    def->label = "Print a sliced X2D plate";
+    def->tooltip = "Check one sliced 3MF offline. Use --confirm-print to submit it through Studio.";
+    def->cli_params = "file.gcode.3mf";
+    def->set_default_value(new ConfigOptionString(""));
+#endif
+
     def = this->add("slice", coInt);
     def->label = "Slice";
     def->tooltip = "Slice the plates: 0-all plates, i-plate i, others-invalid";
@@ -11660,6 +11687,24 @@ CLITransformConfigDef::CLITransformConfigDef()
 CLIMiscConfigDef::CLIMiscConfigDef()
 {
     ConfigOptionDef* def;
+
+#ifdef _WIN32
+    def = this->add("printer", coString);
+    def->tooltip = "Exact cloud printer name for --print.";
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("studio_pid", coInt);
+    def->tooltip = "Use the selected X2D in this running Studio process for --print.";
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("ams_slot", coString);
+    def->tooltip = "PLA Basic slot A1 through A4 for --print.";
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("confirm_print", coBool);
+    def->tooltip = "Submit once after checking the file, clear textured PEI bed, 0.4 mm nozzles and loaded PLA.";
+    def->set_default_value(new ConfigOptionBool(false));
+#endif
 
     /*def = this->add("ignore_nonexistent_config", coBool);
     def->label = L("Ignore non-existent config files");

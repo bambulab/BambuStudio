@@ -64,3 +64,9 @@ add_subdirectory(cpp17 EXCLUDE_FROM_ALL)    # does not have to be built all the 
 # add_subdirectory(example)
 
 add_subdirectory(material_color_label)
+
+if (WIN32)
+    add_executable(cli_print_test cli_print.cpp ../src/CLIPrint.cpp)
+    target_include_directories(cli_print_test PRIVATE ../src ${EXPAT_INCLUDE_DIRS})
+    target_link_libraries(cli_print_test PRIVATE miniz ${EXPAT_LIBRARIES})
+endif()
