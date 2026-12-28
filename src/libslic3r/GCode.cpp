@@ -8841,6 +8841,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     if (!change_filament_gcode.empty()) {
         toolchange_gcode_parsed = placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
+        if (chute_flush_volume) {
+            // The wipe tower does not clean the nozzle, so wipe it before the head leaves the wiper (G387), as the machine start G-code does.
+            const size_t leave_wiper = toolchange_gcode_parsed.find("\nG387 ");
+            toolchange_gcode_parsed.insert(leave_wiper == std::string::npos ? toolchange_gcode_parsed.size() : leave_wiper + 1, "G150.1 ; wipe nozzle\nM400\n");
+        }
         gcode += toolchange_gcode_parsed;
         if (purge_into_chute) {
             // The printer purges on its own command. Tell the G-code processor, so that the filament used and the time are right.

@@ -23,6 +23,7 @@ struct SliceResult
     std::map<double, double>       layer_tower_e; // print z -> length extruded on the prime tower
     std::map<int, int>             changes;       // filament -> number of changes to it
     std::vector<std::pair<int, double>> chute;    // filament, purged length
+    std::map<int, int>             wipes;         // filament -> number of nozzle wipes between the purge and leaving the wiper
     std::map<size_t, double>       flushed;       // filament -> volume reported as flushed
 };
 
@@ -49,7 +50,10 @@ SliceResult slice_plate(bool chute, const std::string &printer_model, double vol
         "T[next_filament_id]\n"
         "{if is_prime_tower_interface && filament_tower_interface_purge_volume !=0}\n"
         "M620.13 W0 L{filament_tower_interface_purge_volume} T{filament_tower_interface_print_temp} R0.0\n"
-        "{endif}\n"));
+        "{endif}\n"
+        "M983.3\n"
+        "G387 Y295 J1 F60000\n"
+        "G387 Y265 J1 F18000\n"));
     // Defaults of vectors of enums miss the names needed to export the config into G-code.
     for (const std::string &key : config.keys()) {
         const t_config_enum_values *names = print_config_def.get(key)->enum_keys_map;
@@ -91,7 +95,13 @@ SliceResult slice_plate(bool chute, const std::string &printer_model, double vol
     std::string        line, feature;
     int                filament = 0;
     double             z        = 0.;
+    std::string        previous[3];
     while (std::getline(lines, line)) {
+        if (line.rfind("G387 Y295", 0) == 0 && previous[0] == "M400" && previous[1].rfind("G150.1", 0) == 0 && previous[2] == "M983.3")
+            ++result.wipes[filament];
+        previous[2] = previous[1];
+        previous[1] = previous[0];
+        previous[0] = line;
         if (line.rfind("; FEATURE: ", 0) == 0)
             feature = line.substr(11);
         else if (line.rfind("; Z_HEIGHT: ", 0) == 0)
@@ -123,6 +133,7 @@ TEST_CASE("A filament purged into the chute stays off the prime tower", "[ChuteP
 
     // Without the option both filaments are primed on the tower.
     CHECK(off.chute.empty());
+    CHECK(off.wipes.empty());
     CHECK(off.tower_e.at(0) > 0.);
     CHECK(off.tower_e.at(1) > 0.);
 
@@ -130,6 +141,7 @@ TEST_CASE("A filament purged into the chute stays off the prime tower", "[ChuteP
     CHECK(on.changes == off.changes);
     REQUIRE(on.changes.at(1) > 0);
     CHECK(int(on.chute.size()) == on.changes.at(1));
+    CHECK(on.wipes == std::map<int, int>{{1, on.changes.at(1)}});
     for (const auto &[filament, length] : on.chute) {
         CHECK(filament == 1);
         CHECK(length == Approx(72. / (0.25 * M_PI * 1.75 * 1.75)).epsilon(0.001));
@@ -153,6 +165,7 @@ TEST_CASE("A filament that is not purged stays off the prime tower", "[ChutePrim
         const SliceResult skip = slice_plate(chute, "Bambu Lab H3C", 72., true);
         CHECK(skip.changes == off.changes);
         CHECK(skip.chute.empty());
+        CHECK(skip.wipes == std::map<int, int>{{1, skip.changes.at(1)}});
         CHECK(skip.flushed.count(1) == 0);
         CHECK(skip.tower_e.at(0) > 0.);
         CHECK(skip.tower_e.count(1) == 0);
