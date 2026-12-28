@@ -11,6 +11,9 @@
 
 #include <numeric>
 #include <unordered_set>
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 #include <boost/range/adaptor/reversed.hpp>
 
 namespace Slic3r {
@@ -447,28 +450,27 @@ static std::vector<TravelPoint> simplify_travel(const AvoidCrossingPerimeters::B
 
         visitor.pt_current = &current_point;
 
-        if (!next.do_not_remove)
-            for (size_t point_idx_2 = point_idx + 1; point_idx_2 < travel.size(); ++point_idx_2) {
-            // Workaround for some issue in MSVC 19.29.30037 32-bit compiler.
-#if defined(_WIN32) && !defined(_WIN64)
-                if (bool volatile do_not_remove = travel[point_idx_2].do_not_remove; do_not_remove) break;
-#else
-                if (travel[point_idx_2].do_not_remove) break;
-#endif
-                if (travel[point_idx_2].point == current_point) {
-                    next      = travel[point_idx_2];
-                    point_idx = point_idx_2;
-                    continue;
+        if (!next.do_not_remove) {
+            // Points up to the first one that has to stay can be skipped.
+            size_t end_idx = point_idx + 1;
+            while (end_idx < travel.size() && !travel[end_idx].do_not_remove) ++end_idx;
+            // Jump to the farthest point reachable in a straight line. Searching from the far end finds it
+            // without testing all the nearer ones.
+            for (size_t point_idx_2 = end_idx - 1; point_idx_2 > point_idx; --point_idx_2) {
+                bool reachable = travel[point_idx_2].point == current_point;
+                if (!reachable) {
+                    visitor.pt_next = &travel[point_idx_2].point;
+                    boundary.grid.visit_cells_intersecting_line(*visitor.pt_current, *visitor.pt_next, visitor);
+                    // Check if deleting point causes crossing a boundary
+                    reachable = !visitor.intersect;
                 }
-
-                visitor.pt_next = &travel[point_idx_2].point;
-                boundary.grid.visit_cells_intersecting_line(*visitor.pt_current, *visitor.pt_next, visitor);
-                // Check if deleting point causes crossing a boundary
-                if (!visitor.intersect) {
+                if (reachable) {
                     next      = travel[point_idx_2];
                     point_idx = point_idx_2;
+                    break;
                 }
             }
+        }
 
         simplified_path.emplace_back(next);
     }
@@ -1029,12 +1031,13 @@ static ExPolygons inner_offset(const ExPolygons &ex_polygons, double offset_dis)
     }
     resample_expolygons(ex_poly_result, offset_dis / 2, scaled<double>(0.5));
 
-    for (ExPolygon &ex_poly : ex_poly_result) {
+    // Each island is offset on its own.
+    auto offset_island = [&min_contour_width_values, offset_dis](ExPolygon &ex_poly) {
         BoundingBox bbox(get_extents(ex_poly));
         bbox.offset(SCALED_EPSILON);
 
         // Filter out expolygons smaller than 0.1mm^2
-        if (Vec2d bbox_size = bbox.size().cast<double>(); bbox_size.x() * bbox_size.y() < Slic3r::sqr(scale_(0.1f))) continue;
+        if (Vec2d bbox_size = bbox.size().cast<double>(); bbox_size.x() * bbox_size.y() < Slic3r::sqr(scale_(0.1f))) return;
 
         for (const double &min_contour_width : min_contour_width_values) {
             const size_t min_contour_width_idx = &min_contour_width - &min_contour_width_values.front();
@@ -1090,7 +1093,13 @@ static ExPolygons inner_offset(const ExPolygons &ex_polygons, double offset_dis)
                 break;
             }
         }
-    }
+    };
+    // Isolated, so that a thread waiting here doesn't pick up another stage of the G-code pipeline.
+    tbb::this_task_arena::isolate([&ex_poly_result, &offset_island] {
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, ex_poly_result.size()), [&ex_poly_result, &offset_island](const tbb::blocked_range<size_t> &range) {
+            for (size_t i = range.begin(); i < range.end(); ++i) offset_island(ex_poly_result[i]);
+        });
+    });
     return ex_poly_result;
 }
 
@@ -1159,154 +1168,70 @@ static ExPolygons get_boundary(const Layer &layer, float perimeter_spacing, bool
     return boundary;
 }
 
-// Local-coordinate (pre-instance-shift) external boundary geometry for a single object on a single
-// layer: each island run through the resample + variable-width inner-offset pipeline. This is the
-// expensive part of get_boundary_external()'s per-object work and depends only on
-// (object, layer, is_support_layer, include_supports_in_boundary) - never on any PrintInstance's
-// world-space shift - so it is cached per (object, layer). See ObjectBoundaryCache.
-static ExPolygons compute_object_boundary_local(const PrintObject *object, const Layer &layer, const SupportLayer *support_layer,
-                                                bool include_supports_in_boundary, float perimeter_spacing, float offset_dis,
-                                                const std::vector<double> &min_contour_width_values)
+// The layers an object contributes to the external boundary at a print height: the one printed there and, when
+// the boundary is built from a support layer, the one below. Copies of an object share their layers, and so
+// share an entry of the cache.
+static AvoidCrossingPerimeters::ObjectBoundaryCache::Key object_boundary_layers(const PrintObject *object, const Layer &layer, const SupportLayer *support_layer)
 {
-    ExPolygons ex_polys_per_obj;
-    ExPolygons offset_ex_polys_per_obj;
-
-    if (const Layer *l = object->get_layer_at_printz(layer.print_z, EPSILON); l)
-        for (const ExPolygon &island : l->lslices) { ex_polys_per_obj.emplace_back(island); }
-    if (support_layer) {
-        auto *layer_below = object->get_first_layer_bellow_printz(layer.print_z, EPSILON);
-        if (layer_below)
-            for (const ExPolygon &island : layer_below->lslices) ex_polys_per_obj.emplace_back(island);
-        if (include_supports_in_boundary) append(ex_polys_per_obj, get_support_polygons(support_layer, perimeter_spacing));
-    }
-
-    for (ExPolygon &ex_poly : ex_polys_per_obj) {
-        for (auto iter = ex_poly.holes.begin(); iter != ex_poly.holes.end();) {
-            auto out_offset_holes = offset(*iter, scale_(1.0f));
-            if (out_offset_holes.empty()) {
-                iter = ex_poly.holes.erase(iter);
-            } else {
-                ++iter;
-            }
-        }
-    }
-
-    // compute offset_dis distances for each hole per_obj
-    resample_expolygons(ex_polys_per_obj, offset_dis / 2.0, scaled<double>(0.5));
-
-    for (auto &ex_poly : ex_polys_per_obj) {
-        BoundingBox bbox(get_extents(ex_poly));
-        bbox.offset(SCALED_EPSILON);
-        if (Vec2d bbox_size = bbox.size().cast<double>(); bbox_size.x() * bbox_size.y() < Slic3r::sqr(scale_(0.1f))) continue;
-        // ex_polys_num += 1;
-        for (const auto &min_contour_width : min_contour_width_values) {
-            const size_t min_contour_width_idx = &min_contour_width - &min_contour_width_values.front();
-
-            const double search_radius = 2. * (offset_dis + min_contour_width);
-
-            EdgeGrid::Grid grid;
-            grid.set_bbox(bbox);
-            grid.create(ex_poly, coord_t(0.7 * search_radius));
-
-            std::vector<std::vector<float>> ex_poly_distances;
-            precompute_expolygon_distances(ex_poly, ex_poly_distances);
-
-            std::vector<std::vector<float>> offsets;
-            offsets.reserve(ex_poly.holes.size() + 1);
-            for (size_t idx_contour = 0; idx_contour <= ex_poly.holes.size(); ++idx_contour) {
-                const Polygon &poly = (idx_contour == 0) ? ex_poly.contour : ex_poly.holes[idx_contour - 1];
-                assert(poly.is_counter_clockwise() == (idx_contour == 0));
-                std::vector<float> distances = contour_distance(grid, ex_poly_distances[idx_contour], idx_contour, poly, offset_dis, search_radius);
-                for (float &distance : distances) {
-                    if (distance < min_contour_width)
-                        distance = 0.f;
-                    else if (distance > min_contour_width + 2. * offset_dis)
-                        distance = -float(offset_dis);
-                    else
-                        distance = -(distance - float(min_contour_width)) / 2.f;
-                }
-                offsets.emplace_back(distances);
-            }
-            ExPolygons offset_ex_poly = variable_offset_inner_ex(ex_poly, offsets);
-            if (offset_ex_poly.size() == 1 && offset_ex_poly.front().holes.size() == ex_poly.holes.size()) {
-                ex_poly = std::move(offset_ex_poly.front());
-                break;
-            } else if ((min_contour_width_idx + 1) < min_contour_width_values.size())
-                continue;
-            else if (offset_ex_poly.size() == 1) {
-                ex_poly = std::move(offset_ex_poly.front());
-                break;
-            } else if (offset_ex_poly.size() > 1) {
-                // fix_after_inner_offset called inside variable_offset_inner_ex sometimes produces
-                // tiny artefacts polygons, so these artefacts are removed.
-                double max_area     = offset_ex_poly.front().area();
-                size_t max_area_idx = 0;
-                for (size_t poly_idx = 1; poly_idx < offset_ex_poly.size(); ++poly_idx) {
-                    double area = offset_ex_poly[poly_idx].area();
-                    if (max_area < area) {
-                        max_area     = area;
-                        max_area_idx = poly_idx;
-                    }
-                }
-                ex_poly = std::move(offset_ex_poly[max_area_idx]);
-                break;
-            }
-        }
-    }
-
-    for (const auto &ex_poly : ex_polys_per_obj) {
-        if (ex_poly.empty()) continue;
-        // append(holes_per_obj, ex_poly.holes);
-        offset_ex_polys_per_obj.emplace_back(ex_poly);
-    }
-    return offset_ex_polys_per_obj;
+    return {object->get_layer_at_printz(layer.print_z, EPSILON),
+            support_layer ? object->get_first_layer_bellow_printz(layer.print_z, EPSILON) : nullptr};
 }
 
-// Returns compute_object_boundary_local()'s result for (object, print height), computing and caching
-// it on first use for this print height and reusing the cached value on every subsequent call at the
-// same height. The cache is invalidated (cleared) whenever the print height (layer.print_z) changes.
-static const ExPolygons &get_object_boundary_local_cached(AvoidCrossingPerimeters::ObjectBoundaryCache &cache, const PrintObject *object,
-                                                          const Layer &layer, const SupportLayer *support_layer,
-                                                          bool include_supports_in_boundary, float perimeter_spacing, float offset_dis,
-                                                          const std::vector<double> &min_contour_width_values)
+// Boundary geometry of a single object on a single layer, before it is shifted to an instance's place: each
+// island run through the resample + variable-width inner-offset pipeline. This is the expensive part of
+// get_boundary_external().
+static ExPolygons compute_object_boundary_local(const AvoidCrossingPerimeters::ObjectBoundaryCache::Key &layers, const SupportLayer *support_layer,
+                                                bool include_supports_in_boundary, float perimeter_spacing, float offset_dis)
 {
-    if (cache.built_for_print_z != layer.print_z) {
-        cache.per_object.clear();
-        cache.built_for_print_z = layer.print_z;
-    }
-    auto it = cache.per_object.find(object);
-    if (it == cache.per_object.end())
-        it = cache.per_object.emplace(object, compute_object_boundary_local(object, layer, support_layer, include_supports_in_boundary,
-                                                                            perimeter_spacing, offset_dis, min_contour_width_values))
-                 .first;
-    return it->second;
+    ExPolygons islands;
+    if (layers.first) append(islands, layers.first->lslices);
+    if (layers.second) append(islands, layers.second->lslices);
+    if (support_layer && include_supports_in_boundary) append(islands, get_support_polygons(support_layer, perimeter_spacing));
+
+    ExPolygons out = inner_offset(islands, offset_dis);
+    out.erase(std::remove_if(out.begin(), out.end(), [](const ExPolygon &ex_poly) { return ex_poly.empty(); }), out.end());
+    return out;
 }
 
 static Polygons get_boundary_external(const Layer &layer, bool include_supports_in_boundary,
                                       AvoidCrossingPerimeters::ObjectBoundaryCache &boundary_cache)
 {
-    const float perimeter_spacing = get_perimeter_spacing_external(layer);
-    // const float flow_width        = get_external_perimeter_width(layer);
-    const float offset_dis        = 1.5 * perimeter_spacing;
-    // double      min_contour_width = {offset_dis / 2.};
-    const std::vector<double> min_contour_width_values = {offset_dis / 2., offset_dis, 2. * offset_dis + SCALED_EPSILON};
-    ExPolygons offset_ex_polygons;
+    const auto &objects = layer.object()->print()->objects();
+    if (boundary_cache.built_for_print_z != layer.print_z) {
+        // First use at this print height: compute every object's boundary, all objects at once.
+        const float perimeter_spacing = get_perimeter_spacing_external(layer);
+        const float offset_dis        = 1.5 * perimeter_spacing;
+        auto const *support_layer     = dynamic_cast<const SupportLayer *>(&layer);
 
-    // Collect all holes for all printed objects and their instances, which will be printed at the same time as passed "layer".
-    auto const *support_layer = dynamic_cast<const SupportLayer *>(&layer);
-    for (const PrintObject *object : layer.object()->print()->objects()) {
-        // The per-object local boundary geometry depends only on (object, layer); reuse it across the
-        // repeated rebuilds within this layer instead of recomputing the expensive offset pipeline.
-        const ExPolygons &offset_ex_polys_per_obj = get_object_boundary_local_cached(boundary_cache, object, layer, support_layer,
-                                                                                     include_supports_in_boundary, perimeter_spacing,
-                                                                                     offset_dis, min_contour_width_values);
+        boundary_cache.by_layers.clear();
+        boundary_cache.by_object.clear();
+        for (const PrintObject *object : objects)
+            boundary_cache.by_object[object] = &*boundary_cache.by_layers.emplace(object_boundary_layers(object, layer, support_layer), ExPolygons()).first;
+
+        std::vector<AvoidCrossingPerimeters::ObjectBoundaryCache::Entry *> entries;
+        entries.reserve(boundary_cache.by_layers.size());
+        for (auto &entry : boundary_cache.by_layers) entries.emplace_back(&entry);
+        // Isolated, so that a thread waiting here doesn't pick up another stage of the G-code pipeline.
+        tbb::this_task_arena::isolate([&] {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, entries.size()), [&](const tbb::blocked_range<size_t> &range) {
+                for (size_t i = range.begin(); i < range.end(); ++i)
+                    entries[i]->second = compute_object_boundary_local(entries[i]->first, support_layer, include_supports_in_boundary, perimeter_spacing, offset_dis);
+            });
+        });
+        boundary_cache.built_for_print_z = layer.print_z;
+    }
+
+    // Collect the boundaries of all printed objects and their instances, which will be printed at the same time as passed "layer".
+    Polygons out;
+    for (const PrintObject *object : objects) {
+        const Polygons object_boundary = to_polygons(boundary_cache.by_object.at(object)->second);
         for (const PrintInstance &instance : object->instances()) {
-            size_t index = offset_ex_polygons.size();
-            append(offset_ex_polygons, offset_ex_polys_per_obj);
-            for (; index < offset_ex_polygons.size(); ++index) offset_ex_polygons[index].translate(instance.shift);
+            size_t index = out.size();
+            append(out, object_boundary);
+            for (; index < out.size(); ++index) out[index].translate(instance.shift);
         }
     }
-    return to_polygons(offset_ex_polygons);
+    return out;
 }
 
 static void init_boundary_distances(AvoidCrossingPerimeters::Boundary *boundary)
@@ -1336,9 +1261,11 @@ static void init_boundary(AvoidCrossingPerimeters::Boundary *boundary, Polygons 
     boundary->boundaries = std::move(boundary_polygons);
 
     BoundingBox bbox(get_extents(boundary->boundaries));
+    boundary->extents = bbox;
     for (const auto& merge_point : merge_poins) {
         bbox.merge(merge_point);
     }
+    boundary->grid_extents = bbox;
     bbox.offset(bbox.radius());
     boundary->bbox = BoundingBoxf(bbox.min.cast<double>(), bbox.max.cast<double>());
     boundary->grid.set_bbox(bbox);
@@ -1381,14 +1308,21 @@ Polyline AvoidCrossingPerimeters::travel_to(const GCode &gcodegen, const Point &
     const std::vector<BoundingBox> &lslices_bboxes   = gcodegen.layer()->lslices_bboxes;
     bool                            is_support_layer = (dynamic_cast<const SupportLayer *>(gcodegen.layer()) != nullptr);
     bool                            include_supports_in_boundary = gcodegen.config().avoid_crossing_wall_includes_support;
-    if (!use_external && (is_support_layer || (!m_lslices_offset.empty() && !any_expolygon_contains(m_lslices_offset, m_lslices_offset_bboxes, m_grid_lslice, travel)))) {
+    if (!use_external && (is_support_layer || (m_lslices && !m_lslices->expolygons.empty() && !any_expolygon_contains(m_lslices->expolygons, m_lslices->bboxes, m_lslices->grid, travel)))) {
+        // The same layer comes round again for each copy of the object and each filament.
+        auto internal_boundary = [&]() -> Polygons {
+            const Layer &layer = *gcodegen.layer();
+            auto [it, inserted] = m_internal_boundary_cache.try_emplace({&layer, include_supports_in_boundary});
+            if (inserted) it->second = to_polygons(get_boundary(layer, get_perimeter_spacing(layer), include_supports_in_boundary));
+            return it->second;
+        };
         // Initialize m_internal only when it is necessary.
         if (m_internal.boundaries.empty()) {
-            init_boundary(&m_internal, to_polygons(get_boundary(*gcodegen.layer(), get_perimeter_spacing(*gcodegen.layer()), include_supports_in_boundary)), {start, end});
+            init_boundary(&m_internal, internal_boundary(), {start, end});
         } else if (!(m_internal.bbox.contains(startf) && m_internal.bbox.contains(endf))) {
             // check if start and end are in bbox, if not, merge start and end points to bbox
             m_internal.clear();
-            init_boundary(&m_internal, to_polygons(get_boundary(*gcodegen.layer(), get_perimeter_spacing(*gcodegen.layer()), include_supports_in_boundary)), {start, end});
+            init_boundary(&m_internal, internal_boundary(), {start, end});
         }
 
         if (!m_internal.boundaries.empty()) {
@@ -1397,13 +1331,34 @@ Polyline AvoidCrossingPerimeters::travel_to(const GCode &gcodegen, const Point &
             result_pl.points.back()   = end;
         }
     } else if (use_external) {
+        // init_layer() ran since the last external travel. The boundary covers the whole plate, so it is still
+        // good if the new object is printed at the height the boundary was built for.
+        if (m_external_unchecked) {
+            m_external_unchecked = false;
+            if (m_external_print_z != gcodegen.layer()->print_z)
+                m_external.clear();
+            else if (!m_external.boundaries.empty()) {
+                // The grid's cells are laid out from the boundary's extents and this travel's end points, and which
+                // of several equal crossings is found first depends on them. Lay them out anew if they would differ,
+                // so that a travel doesn't depend on the objects printed before it.
+                BoundingBox grid_extents = m_external.extents;
+                grid_extents.merge(start);
+                grid_extents.merge(end);
+                if (grid_extents.min != m_external.grid_extents.min || grid_extents.max != m_external.grid_extents.max) {
+                    Polygons boundaries = std::move(m_external.boundaries);
+                    init_boundary(&m_external, std::move(boundaries), {start, end});
+                }
+            }
+        }
         // Initialize m_external only when exist any external travel for the current layer.
         if (m_external.boundaries.empty()) {
             init_boundary(&m_external, get_boundary_external(*gcodegen.layer(), include_supports_in_boundary, m_object_boundary_cache), {start, end});
+            m_external_print_z = gcodegen.layer()->print_z;
         } else if (!(m_external.bbox.contains(startf) && m_external.bbox.contains(endf))) {
             // check if start and end are in bbox
             m_external.clear();
             init_boundary(&m_external, get_boundary_external(*gcodegen.layer(), include_supports_in_boundary, m_object_boundary_cache), {start, end});
+            m_external_print_z = gcodegen.layer()->print_z;
         }
 
         // Trim the travel line by the bounding box.
@@ -1441,8 +1396,11 @@ Polyline AvoidCrossingPerimeters::travel_to(const GCode &gcodegen, const Point &
         *could_be_wipe_disabled = false;
     } else if (max_detour_length_exceeded) {
         *could_be_wipe_disabled = false;
-    } else
-        *could_be_wipe_disabled = !need_wipe(gcodegen, m_lslices_offset, m_lslices_offset_bboxes, m_grid_lslice, travel, result_pl, travel_intersection_count);
+    } else {
+        static const LslicesOffset no_lslices{};
+        const LslicesOffset       &lslices_offset = m_lslices ? *m_lslices : no_lslices;
+        *could_be_wipe_disabled = !need_wipe(gcodegen, lslices_offset.expolygons, lslices_offset.bboxes, lslices_offset.grid, travel, result_pl, travel_intersection_count);
+    }
 
     return result_pl;
 }
@@ -1452,26 +1410,34 @@ Polyline AvoidCrossingPerimeters::travel_to(const GCode &gcodegen, const Point &
 void AvoidCrossingPerimeters::init_layer(const Layer &layer)
 {
     m_internal.clear();
-    m_external.clear();
-    // Note: m_object_boundary_cache is intentionally NOT cleared here. init_layer() is called once per
-    // object at each print height, so clearing here would defeat cross-object reuse within a height.
-    // The cache self-invalidates by print_z inside get_object_boundary_local_cached().
+    // Called once per object and filament at each print height, while m_external covers the whole plate.
+    // Rebuilding it for every object is quadratic in their number, so travel_to() decides whether to keep it.
+    m_external_unchecked = true;
+    // Likewise the caches below and m_object_boundary_cache are kept until the print height changes.
+    if (m_layer_caches_print_z != layer.print_z) {
+        m_internal_boundary_cache.clear();
+        m_lslices_offset_cache.clear();
+        m_layer_caches_print_z = layer.print_z;
+    }
 
-    m_lslices_offset.clear();
-    m_lslices_offset_bboxes.clear();
+    auto [it, inserted] = m_lslices_offset_cache.try_emplace(&layer);
+    m_lslices = &it->second;
+    if (!inserted) return;
+
+    LslicesOffset &lslices = it->second;
     for (auto coeff : {0.6f, 0.5f, 0.45f}) {
-        m_lslices_offset = offset_ex(layer.lslices, -get_external_perimeter_width(layer) * coeff);
-        if (!m_lslices_offset.empty()) break;
-    }    
-    m_lslices_offset_bboxes.reserve(m_lslices_offset.size());
-    for (const auto &ex_polygon : m_lslices_offset) m_lslices_offset_bboxes.emplace_back(get_extents(ex_polygon));
+        lslices.expolygons = offset_ex(layer.lslices, -get_external_perimeter_width(layer) * coeff);
+        if (!lslices.expolygons.empty()) break;
+    }
+    lslices.bboxes.reserve(lslices.expolygons.size());
+    for (const auto &ex_polygon : lslices.expolygons) lslices.bboxes.emplace_back(get_extents(ex_polygon));
 
     BoundingBox bbox_slice(get_extents(layer.lslices));
     bbox_slice.offset(SCALED_EPSILON);
 
-    m_grid_lslice.set_bbox(bbox_slice);
+    lslices.grid.set_bbox(bbox_slice);
     //FIXME 1mm grid?
-    m_grid_lslice.create(m_lslices_offset, coord_t(scale_(1.)));
+    lslices.grid.create(lslices.expolygons, coord_t(scale_(1.)));
 }
 
 #if 0
