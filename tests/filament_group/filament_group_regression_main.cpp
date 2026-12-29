@@ -10,7 +10,6 @@
 #include <string>
 #include <vector>
 #include <algorithm>
-#include <map>
 #include <numeric>
 
 namespace fs = std::filesystem;
@@ -217,12 +216,6 @@ static std::vector<PropertySpec>& get_property_specs() {
 
 // ============ Layer 1: Golden Regression ============
 
-// Goldens that fail until the algorithm owners decide on #13614. Each one still has to fail, so
-// whichever way that goes, the entry gets removed here instead of quietly hiding a regression.
-static const std::map<std::string, std::string> KNOWN_FAILURES = {
-    {"A_mode_match_150", "match mode exceeds max_group_size since 9d8e4d315 (#13614)"},
-};
-
 TEST_CASE("FilamentGroup golden regression", "[filament_group][golden]") {
     auto files = get_golden_files();
     if (files.empty()) {
@@ -257,17 +250,9 @@ TEST_CASE("FilamentGroup golden regression", "[filament_group][golden]") {
         const bool score_checked = result.elapsed_ms < FilamentGroup::KMEDOIDS_TIMEOUT_MS;
         if (!score_checked)
             WARN("Search stopped at its time limit; score not checked");
-        const bool score_ok = !score_checked || eval.full_score <= base.full_score + tolerance;
-
-        if (auto known = KNOWN_FAILURES.find(tc.metadata.id); known != KNOWN_FAILURES.end()) {
-            WARN("Known failure: " << known->second);
-            INFO("It passes now: remove it from KNOWN_FAILURES");
-            REQUIRE_FALSE((result.constraints_ok && score_ok));
-        } else {
-            REQUIRE(result.constraints_ok);
-            if (score_checked)
-                REQUIRE(eval.full_score <= base.full_score + tolerance);
-        }
+        REQUIRE(result.constraints_ok);
+        if (score_checked)
+            REQUIRE(eval.full_score <= base.full_score + tolerance);
         REQUIRE(result.elapsed_ms < 20000.0 * TIME_LIMIT_SCALE);
     }
 }

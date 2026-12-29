@@ -201,10 +201,13 @@ inline void build_config_a(FilamentGroupContext& ctx, int num_filaments, TestRng
     ni.nozzle_list.push_back({"0.4", NozzleVolumeType::nvtStandard, 1, 1});
     ni.extruder_nozzle_list = {{0, {0}}, {1, {1}}};
 
-    ctx.machine_info.max_group_size = {num_filaments / 2 + 1, num_filaments / 2 + 1};
+    // At least the slots loaded below: on a printer the limit is the number of AMS slots.
+    const int slots_per_extruder = 4;
+    const int max_group_size     = std::max(slots_per_extruder, num_filaments / 2 + 1);
+    ctx.machine_info.max_group_size = {max_group_size, max_group_size};
     ctx.machine_info.prefer_non_model_filament = {false, true};
     ctx.machine_info.master_extruder_id = 0;
-    ctx.machine_info.machine_filament_info = generate_machine_filament_info(2, 4, rng);
+    ctx.machine_info.machine_filament_info = generate_machine_filament_info(2, slots_per_extruder, rng);
 
     ctx.group_info.filament_volume_map.assign(num_filaments, (int)NozzleVolumeType::nvtHybrid);
 
