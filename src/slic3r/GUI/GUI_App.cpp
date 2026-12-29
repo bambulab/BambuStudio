@@ -8816,7 +8816,7 @@ void GUI_App::remove_ping_bind_dialog()
 {
     if (m_ping_code_binding_dialog != nullptr) {
         m_ping_code_binding_dialog->Destroy();
-        delete m_mall_publish_dialog;
+        delete m_ping_code_binding_dialog;
         m_ping_code_binding_dialog = nullptr;
     }
 }
