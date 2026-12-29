@@ -1606,7 +1606,9 @@ void CalibrationPresetPage::on_select_nozzle_volume_type(wxCommandEvent &evt, si
 
 void CalibrationPresetPage::on_select_plate_type(wxCommandEvent& evt)
 {
-    select_default_compatible_filament();
+    // A plate change must not move calibration to a different tray or nozzle.
+    if (get_selected_filament_combobox().empty())
+        select_default_compatible_filament();
     check_filament_compatible();
 }
 
