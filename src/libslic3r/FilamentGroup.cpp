@@ -1305,6 +1305,7 @@ namespace Slic3r
         std::iota(r_nodes.begin(), r_nodes.end(), 0);
         std::vector<int>machine_filament_capacity(machine_filament_list.size(),l_nodes.size());
         std::vector<int>extruder_filament_count(2, 0);
+        std::vector<int>machine_filament_use_count(machine_filament_list.size(), 0);
 
         auto is_extruder_filament_compatible = [&unprintable_limit_indices](int filament_idx, int extruder_id) {
             auto iter = unprintable_limit_indices.find(filament_idx);
@@ -1327,7 +1328,7 @@ namespace Slic3r
             return unlink_limits;
             };
 
-        auto optimize_map_to_machine_filament = [&](const std::vector<int>& map_to_machine_filament, const std::vector<int>& l_nodes, const std::vector<int>& r_nodes, std::vector<int>& filament_map) {
+        auto optimize_map_to_machine_filament = [&](const std::vector<int>& map_to_machine_filament, const std::vector<int>& l_nodes, const std::vector<int>& r_nodes, std::vector<int>& filament_map, bool share_slots = true) {
             std::vector<int> ungrouped_filaments;
             std::vector<int> filaments_to_optimize;
 
@@ -1335,10 +1336,12 @@ namespace Slic3r
                 auto& machine_filament = machine_filament_list[machine_filament_idx];
                 filament_map[used_filaments[filament_idx]] = machine_filament.extruder_id;  // set extruder id to filament map
                 extruder_filament_count[machine_filament.extruder_id] += 1; // increase filament count in extruder
+                machine_filament_use_count[machine_filament_idx] += 1;
                 };
             auto unmap_filament_to_machine_filament = [&](int filament_idx, int machine_filament_idx) {
                 auto& machine_filament = machine_filament_list[machine_filament_idx];
                 extruder_filament_count[machine_filament.extruder_id] -= 1; // increase filament count in extruder
+                machine_filament_use_count[machine_filament_idx] -= 1;
                 };
 
             for (size_t idx = 0; idx < map_to_machine_filament.size(); ++idx) {
@@ -1349,7 +1352,7 @@ namespace Slic3r
                 int used_filament_idx = l_nodes[idx];
                 int machine_filament_idx = r_nodes[map_to_machine_filament[idx]];
                 auto& machine_filament = machine_filament_list[machine_filament_idx];
-                if (machine_filament_set[machine_filament].size() > 1 && unprintable_limit_indices.count(used_filament_idx) == 0)
+                if (share_slots && machine_filament_set[machine_filament].size() > 1 && unprintable_limit_indices.count(used_filament_idx) == 0)
                     filaments_to_optimize.emplace_back(idx);
 
                 map_filament_to_machine_filament(used_filament_idx, machine_filament_idx);
@@ -1437,7 +1440,24 @@ namespace Slic3r
                 return group;
         }
 
-        // additionally remove type limits
+        // No loaded filament has the type of the remaining ones, so the user has to load a spool for each of them.
+        // Give each its own slot that no matched filament uses, or one extruder could get more than its AMS holds.
+        {
+            l_nodes = ungrouped_filaments;
+            auto unlink_limits = build_unlink_limits(l_nodes, r_nodes, [&machine_filament_list, is_extruder_filament_compatible](int used_filament_idx, int machine_filament_idx) {
+                return is_extruder_filament_compatible(used_filament_idx, machine_filament_list[machine_filament_idx].extruder_id);
+                });
+            std::vector<int> free_slot_capacity(machine_filament_list.size());
+            for (size_t idx = 0; idx < free_slot_capacity.size(); ++idx)
+                free_slot_capacity[idx] = machine_filament_use_count[idx] == 0 ? 1 : 0;
+
+            MatchModeGroupSolver s(match_cost_matrix, l_nodes, r_nodes, free_slot_capacity, unlink_limits);
+            ungrouped_filaments = optimize_map_to_machine_filament(s.solve(), l_nodes, r_nodes, group, false);
+            if (ungrouped_filaments.empty())
+                return group;
+        }
+
+        // more filaments than free slots: let them share
         {
             l_nodes = ungrouped_filaments;
             auto unlink_limits = build_unlink_limits(l_nodes, r_nodes, [&machine_filament_list, is_extruder_filament_compatible](int used_filament_idx, int machine_filament_idx) {
