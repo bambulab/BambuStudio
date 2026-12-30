@@ -5,6 +5,7 @@
 #include "GUI_App.hpp"
 #include "GLShader.hpp"
 #include "OpenGLManager.hpp"
+#include "OpenGLUtils.hpp"
 
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Model.hpp"
@@ -905,6 +906,40 @@ static GLenum get_index_type(const GLModel::Geometry &data)
     }
 }
 
+static size_t chunkable_primitive_vertex_count(GLenum mode)
+{
+    switch (mode) {
+    case GL_TRIANGLES: return 3;
+    case GL_QUADS:     return 4;
+    case GL_LINES:     return 2;
+    default:           return 0; // strips, fans, loops, points cannot be arbitrarily split
+    }
+}
+
+static void draw_model_elements_chunked_if_d3d12(
+    GLenum mode, size_t first_index, size_t index_count, GLenum index_type, size_t index_stride_bytes)
+{
+    if (index_count == 0)
+        return;
+
+    const size_t prim_verts = chunkable_primitive_vertex_count(mode);
+    if (prim_verts == 0 || !OpenGLManager::is_d3d12_mapping_layer() || index_count <= D3D12_MAX_INDICES_PER_DRAW_CALL) {
+        glsafe(::glDrawElements(mode, static_cast<GLsizei>(index_count), index_type,
+                                reinterpret_cast<const void*>(static_cast<uintptr_t>(first_index) * index_stride_bytes)));
+        return;
+    }
+
+    const auto chunks = compute_draw_element_chunks(
+        first_index, index_count, D3D12_MAX_INDICES_PER_DRAW_CALL, prim_verts);
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        const auto& chunk = chunks[i];
+        glsafe(::glDrawElements(mode, static_cast<GLsizei>(chunk.index_count), index_type,
+                                reinterpret_cast<const void*>(static_cast<uintptr_t>(chunk.first_index) * index_stride_bytes)));
+        if (i + 1 < chunks.size())
+            glsafe(::glFlush());
+    }
+}
+
 void GLModel::render_geometry() const {
     render_geometry(0,std::make_pair<size_t, size_t>(0, get_indices_count()));
 }
@@ -969,7 +1004,8 @@ void GLModel::render_geometry(int i,const std::pair<size_t, size_t> &range) cons
     shader->set_uniform("uniform_color", data.color.get_data());
 
     glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, render_data.ibo_id));
-    glsafe(::glDrawElements(mode, range.second - range.first, index_type, (const void *) (range.first * Geometry::index_stride_bytes(data))));
+    if (range.second > range.first)
+        draw_model_elements_chunked_if_d3d12(mode, range.first, range.second - range.first, index_type, Geometry::index_stride_bytes(data));
     glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
 
     if (tex_coord_id != -1) glsafe(::glDisableVertexAttribArray(tex_coord_id));
@@ -1040,7 +1076,8 @@ void GLModel::render_geometry_with_vertice_color(int i, const std::pair<size_t, 
     }
 
     glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, render_data.ibo_id));
-    glsafe(::glDrawElements(mode, range.second - range.first, index_type, (const void *) (range.first * Geometry::index_stride_bytes(data))));
+    if (range.second > range.first)
+        draw_model_elements_chunked_if_d3d12(mode, range.first, range.second - range.first, index_type, Geometry::index_stride_bytes(data));
     glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
 
     if (normal_id != -1) glsafe(::glDisableVertexAttribArray(normal_id));

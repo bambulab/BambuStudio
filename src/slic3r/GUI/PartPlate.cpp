@@ -695,6 +695,7 @@ void PartPlate::render_logo(bool bottom, bool render_cali)
     }
 	// render bed textures
     if (!real_gcode) {
+        m_partplate_list->ensure_bedtype_textures_loaded(bed_type_idx);
         for (auto &part : m_partplate_list->bed_texture_info[bed_type_idx].parts) {
             if (part.texture) {
                 if (part.buffer && part.buffer->is_initialized()
@@ -732,6 +733,7 @@ void PartPlate::render_logo(bool bottom, bool render_cali)
     bool is_zh        = wxGetApp().app_config->get("language") == "zh_CN";
     int  language_idx = (int) (is_zh ? ExtruderOnlyAreaType::Chinese:ExtruderOnlyAreaType::Engilish);
     if (!is_single_extruder && !real_gcode) {
+        m_partplate_list->ensure_extruder_only_area_textures_loaded(language_idx);
         for (auto &part : m_partplate_list->extruder_only_area_info[language_idx].parts) {
             if (part.texture) {
                 if (part.buffer && part.buffer->is_initialized()) {
@@ -7892,10 +7894,13 @@ void PartPlateList::BedTextureInfo::TexturePart::reset()
     if (texture) {
         texture->reset();
         delete texture;
+        texture = nullptr;
     }
+    texture_load_attempted = false;
     if (buffer) {
         release_vbo();
         delete buffer;
+        buffer = nullptr;
     }
 }
 
@@ -8234,48 +8239,71 @@ void PartPlateList::load_bedtype_textures(const VendorProfile::PrinterModel *pri
 	if (PartPlateList::is_load_bedtype_textures) return;
 
     init_bed_type_info(printer_model, current_extruder_count);
-	GLint max_tex_size = OpenGLManager::get_gl_info().get_max_tex_size();
-	GLint logo_tex_size = (max_tex_size < 2048) ? max_tex_size : 2048;
-	for (int i = 0; i < (unsigned int)btCount; ++i) {
-		for (int j = 0; j < bed_texture_info[i].parts.size(); j++) {
-			std::string filename = resources_dir() + "/images/" + bed_texture_info[i].parts[j].filename;
-			if (boost::filesystem::exists(filename)) {
-				PartPlateList::bed_texture_info[i].parts[j].texture = new GLTexture();
-				if (!PartPlateList::bed_texture_info[i].parts[j].texture->load_from_svg_file(filename, true, false, false, logo_tex_size)) {
-					BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
-				}
-			} else {
-				BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
-			}
-		}
-	}
 	PartPlateList::is_load_bedtype_textures = true;
+}
+
+void PartPlateList::ensure_bedtype_textures_loaded(int bed_type_idx)
+{
+    if (bed_type_idx < 0 || bed_type_idx >= static_cast<int>(btCount))
+        return;
+
+    GLint max_tex_size  = OpenGLManager::get_gl_info().get_max_tex_size();
+    GLint logo_tex_size = (max_tex_size < 2048) ? max_tex_size : 2048;
+    for (auto &part : bed_texture_info[bed_type_idx].parts) {
+        if (part.texture || part.texture_load_attempted)
+            continue;
+        part.texture_load_attempted = true;
+        std::string filename = resources_dir() + "/images/" + part.filename;
+        if (boost::filesystem::exists(filename)) {
+            part.texture = new GLTexture();
+            if (!part.texture->load_from_svg_file(filename, true, false, false, logo_tex_size)) {
+                BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
+                part.texture->reset();
+                delete part.texture;
+                part.texture = nullptr;
+            }
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
+        }
+    }
 }
 
 void PartPlateList::load_extruder_only_area_textures() {
     if (PartPlateList::is_load_extruder_only_area_textures) return;
 
-    auto ok  = init_extruder_only_area_info();
-    if (!ok) {
-        PartPlateList::is_load_extruder_only_area_textures = true;
-        return;
-    }
-    GLint max_tex_size  = OpenGLManager::get_gl_info().get_max_tex_size();
-    GLint logo_tex_size = (max_tex_size < 2048) ? max_tex_size : 2048;
-    for (int i = 0; i < (unsigned int) ExtruderOnlyAreaType::btAreaCount; ++i) {
-        for (int j = 0; j < extruder_only_area_info[i].parts.size(); j++) {
-            std::string filename = resources_dir() + "/images/" + extruder_only_area_info[i].parts[j].filename;
-            if (boost::filesystem::exists(filename)) {
-                PartPlateList::extruder_only_area_info[i].parts[j].texture = new GLTexture();
-                if (!PartPlateList::extruder_only_area_info[i].parts[j].texture->load_from_svg_file(filename, true, false, false, logo_tex_size)) {
-                    BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
-                }
-            } else {
-                BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
-            }
+    if (!init_extruder_only_area_info()) {
+        for (size_t i = 0; i < static_cast<size_t>(ExtruderOnlyAreaType::btAreaCount); ++i) {
+            extruder_only_area_info[i].reset();
+            extruder_only_area_info[i].parts.clear();
         }
     }
     PartPlateList::is_load_extruder_only_area_textures = true;
+}
+
+void PartPlateList::ensure_extruder_only_area_textures_loaded(int language_idx)
+{
+    if (language_idx < 0 || language_idx >= static_cast<int>(ExtruderOnlyAreaType::btAreaCount))
+        return;
+
+    GLint max_tex_size  = OpenGLManager::get_gl_info().get_max_tex_size();
+    GLint logo_tex_size = (max_tex_size < 2048) ? max_tex_size : 2048;
+    for (auto &part : extruder_only_area_info[language_idx].parts) {
+        if (part.texture || part.texture_load_attempted)
+            continue;
+        part.texture_load_attempted = true;
+        std::string filename = resources_dir() + "/images/" + part.filename;
+        if (boost::filesystem::exists(filename)) {
+            part.texture = new GLTexture();
+            if (!part.texture->load_from_svg_file(filename, true, false, false, logo_tex_size)) {
+                BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
+                part.texture->reset();
+                delete part.texture;
+                part.texture = nullptr;
+            }
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
+        }
+    }
 }
 
 void PartPlateList::init_cali_texture_info()
