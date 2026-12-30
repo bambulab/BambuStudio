@@ -1291,8 +1291,8 @@ static void cut_segmented_layers(const std::vector<ExPolygons>        &input_exp
                                  std::vector<std::vector<ExPolygons>> &segmented_regions,
                                  const float                           cut_width,
                                  const float                           interlocking_depth,
-                                 const bool                            fill_inside_with_painted_color,
-                                 const std::function<void()>          &throw_on_cancel_callback)
+                                 const std::function<void()>          &throw_on_cancel_callback,
+                                 const bool                            fill_inside_with_painted_color = true)
 {
     struct Island
     {
@@ -2685,7 +2685,7 @@ std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(con
     const bool interlocking_beam = print_object.has_interlocking_beam();
     if (auto max_width = print_object.config().mmu_segmented_region_max_width, interlocking_depth = print_object.config().mmu_segmented_region_interlocking_depth;
         !interlocking_beam && (max_width > 0.f || interlocking_depth > 0.f)) {
-        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(interlocking_depth)), true, throw_on_cancel_callback);
+        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(interlocking_depth)), throw_on_cancel_callback);
         throw_on_cancel_callback();
     }
 
@@ -2930,7 +2930,7 @@ std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const P
     }
 
     if (max_width > 0.f) {
-        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(0)), false, throw_on_cancel_callback);
+        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(0)), throw_on_cancel_callback, false);
         throw_on_cancel_callback();
     }
 
