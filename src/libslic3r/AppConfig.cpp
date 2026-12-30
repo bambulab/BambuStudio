@@ -247,7 +247,7 @@ void AppConfig::set_defaults()
     }
 
     if (get("enable_record_gcodeviewer_option_item").empty())
-        set_bool("enable_record_gcodeviewer_option_item", false);
+        set_bool("enable_record_gcodeviewer_option_item", true);
     if (get("prefer_to_use_dgpu").empty())
         set_bool("prefer_to_use_dgpu", false);
 
