@@ -48,6 +48,11 @@ BeadingStrategy::Beading OuterWallInsetBeadingStrategy::compute(coord_t thicknes
     // No need to apply any inset if there is just a single wall.
     if (bead_count < 2)
     {
+        // A negative offset means the outline was shrunk that much more on each side, so a lone bead takes that width back.
+        if (bead_count == 1 && outer_wall_offset < 0)
+            for (coord_t &width : ret.bead_widths)
+                if (width > 0)
+                    width = std::max(width, thickness - 2 * outer_wall_offset);
         return ret;
     }
 
