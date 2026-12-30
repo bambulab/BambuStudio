@@ -10,6 +10,8 @@ uniform samplerBuffer s_segment_texture;
 out float moveId;
 out vec3 frag_normal;
 out vec3 frag_pos;
+flat out vec4 segment_side_width;
+flat out vec4 segment_up_height;
 
 void main()
 {
@@ -46,6 +48,9 @@ void main()
     vec2 width_height = texelFetch(s_width_height_data_texture, int(moveId)).rg;
     float width = width_height.x;
     float height = width_height.y;
+
+    segment_side_width = vec4(right_dir, width);
+    segment_up_height = vec4(up, height);
 
     float half_width = 0.5 * width;
     float half_height = 0.5 * height;

@@ -3,6 +3,7 @@
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
+#include "GLCanvas3D.hpp"
 #include "MsgDialog.hpp"
 #include "I18N.hpp"
 #include "UxProgramTermsDialog.hpp"
@@ -1124,6 +1125,11 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             }
         }
 
+        if ((param == "gcode_moire_filter" || param == "gcode_moire_strong" || param == "gcode_wall_texture") && wxGetApp().plater()) {
+            if (auto* canvas = wxGetApp().plater()->get_preview_canvas3D())
+                canvas->set_as_dirty();
+        }
+
         if (param == "enable_lod") {
             if (wxGetApp().plater()->is_project_dirty()) {
                 auto result = MessageDialog(static_cast<wxWindow *>(this), _L("The current project has unsaved changes, save it before continuing?"),
@@ -1688,6 +1694,15 @@ wxWindow *PreferencesDialog::create_3d_tab()
     auto item_enable_lod = create_item_checkbox(_L("Improve rendering performance by lod"), scrolled,
                                                 _L("Improved rendering performance under the scene of multiple plates and many models."), 50, "enable_lod");
 
+    auto item_moire = create_item_checkbox(_L("Reduce moire in G-code preview"), scrolled,
+        _L("Smooth fine layer and extrusion shading in the advanced G-code viewer. Zoom in to see individual lines."), 50, "gcode_moire_filter");
+
+    auto item_wall_texture = create_item_checkbox(_L("Show fine texture on distant walls"), scrolled,
+        _L("With moire reduction enabled, suggest layers too small to resolve. These marks do not represent individual layers."), 50, "gcode_wall_texture");
+
+    auto item_moire_strong = create_item_checkbox(_L("Strong moire filtering at steep viewing angles"), scrolled,
+        _L("Requires moire reduction. Further smooths shading at steep angles, but may change brightness on thin walls."), 50, "gcode_moire_strong");
+
     auto item_advanced_gcode = create_item_checkbox(_L("Enable advanced gcode viewer"), scrolled, _L("Enable advanced gcode viewer."), 50, "enable_advanced_gcode_viewer_");
 
     sizer->Add(title_3d, wxSizerFlags().Expand().Border(wxTOP, FromDIP(24)));
@@ -1710,6 +1725,9 @@ wxWindow *PreferencesDialog::create_3d_tab()
     sizer->Add(wrap_option_row(scrolled, item_enable_record_gcodeviewer), flags);
     sizer->Add(wrap_option_row(scrolled, item_enable_lod), flags);
     sizer->Add(wrap_option_row(scrolled, item_advanced_gcode), flags);
+    sizer->Add(wrap_option_row(scrolled, item_moire), flags);
+    sizer->Add(wrap_option_row(scrolled, item_moire_strong), flags);
+    sizer->Add(wrap_option_row(scrolled, item_wall_texture), flags);
 
     // [refactor-review] Not in Figma v2 3D tab; camera-fullscreen kept here (a 3D/
     // viewport-adjacent toggle). Reviewer: confirm placement.
@@ -2176,6 +2194,9 @@ void PreferencesDialog::on_reset_preferences()
         "gamma_correct_in_import_obj",
         "enable_lod",
         "enable_advanced_gcode_viewer_",
+        "gcode_moire_filter",
+        "gcode_moire_strong",
+        "gcode_wall_texture",
         "camera_fullscreen_active_monitor_only",
         "max_recent_count",
         "no_warn_when_modified_gcodes",
