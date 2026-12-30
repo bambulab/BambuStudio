@@ -1,0 +1,17 @@
+{
+    "type": "filament",
+    "name": "Overture High Speed TPU @BBL H2C 0.4 nozzle",
+    "inherits": "Generic TPU @BBL H2C 0.4 nozzle",
+    "from": "system",
+    "filament_id": "GFU90",
+    "setting_id": "GFSU90_00",
+    "instantiation": "true",
+    "description": "Unverified starting profile for Overture High Speed TPU 95A. Manually feed through the TPU path; do not use automatic AMS feeding. Calibrate flow and temperatures.",
+    "filament_vendor": ["Overture"],
+    "filament_density": ["1.19"],
+    "filament_max_volumetric_speed": ["5", "5", "5"],
+    "nozzle_temperature": ["225", "225", "225"],
+    "nozzle_temperature_initial_layer": ["225", "225", "225"],
+    "nozzle_temperature_range_low": ["200"],
+    "nozzle_temperature_range_high": ["240"]
+}

@@ -3772,6 +3772,10 @@
             "sub_path": "filament/Generic PETG HF @BBL X2D 0.4 nozzle.json"
         },
         {
+            "name": "Creality Hyper PETG-CF @BBL H2C 0.4 nozzle",
+            "sub_path": "filament/Creality Hyper PETG-CF @BBL H2C 0.4 nozzle.json"
+        },
+        {
             "name": "Generic PETG-CF @base",
             "sub_path": "filament/Generic PETG-CF @base.json"
         },
@@ -9394,6 +9398,10 @@
         {
             "name": "Bambu TPU for AMS @BBL X2D 0.8 nozzle",
             "sub_path": "filament/Bambu TPU for AMS @BBL X2D 0.8 nozzle.json"
+        },
+        {
+            "name": "Overture High Speed TPU @BBL H2C 0.4 nozzle",
+            "sub_path": "filament/Overture High Speed TPU @BBL H2C 0.4 nozzle.json"
         },
         {
             "name": "Generic TPU @base",
