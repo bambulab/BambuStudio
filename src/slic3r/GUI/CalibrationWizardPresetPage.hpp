@@ -307,8 +307,8 @@ public:
     NozzleVolumeType get_nozzle_volume_type(int extruder_id) const;
     ExtruderType get_extruder_type(int extruder_id) const;
 
-    // Cached per printer preset name for the page's lifetime: set_calibrate_printer rescans all
-    // filament presets on every call.
+    // Cached per printer preset name for one refresh pass (sync_ams_info clears it): set_calibrate_printer
+    // rescans all filament presets on every call.
     const std::set<std::string>& get_calibrate_filament_names(const std::string& printer_preset_name);
 
 protected:
