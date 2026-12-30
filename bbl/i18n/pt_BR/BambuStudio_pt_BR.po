@@ -12428,7 +12428,7 @@ msgid "Save the enhanced gcode locally"
 msgstr "Salvar o gcode aprimorado localmente"
 
 msgid "Print Plate"
-msgstr "Placa de impressão"
+msgstr "Imprimir Placa"
 
 msgid "Print the enhanced part immediately"
 msgstr "Imprimir a peça aprimorada imediatamente"
@@ -12950,10 +12950,10 @@ msgid "Export plate sliced file"
 msgstr "Exportar arquivo fatiado em placas"
 
 msgid "Slice plate"
-msgstr "Fatiar mesa"
+msgstr "Fatiar placa"
 
 msgid "Print plate"
-msgstr "Placa de impressão"
+msgstr "Imprimir placa"
 
 msgid "Paste from clipboard"
 msgstr "Colar da área de transferência"
@@ -12962,7 +12962,7 @@ msgid "Preferences"
 msgstr "Preferências"
 
 msgid "Show/Hide 3Dconnexion devices settings dialog"
-msgstr "Diálogo Mostrar/ocultar configurações de dispositivos 3Dconnexion"
+msgstr "Mostrar/ocultar configurações de dispositivos 3Dconnexion"
 
 msgid "Switch tab page"
 msgstr "Alternar página da guia"
@@ -13001,13 +13001,13 @@ msgid "Collapse/Expand the sidebar"
 msgstr "Recolher/Expandir a barra lateral"
 
 msgid "Any arrow"
-msgstr "Qualquer flecha"
+msgstr "Qualquer seta"
 
 msgid "Movement in camera space"
 msgstr "Movimento no espaço da câmera"
 
 msgid "Select a part"
-msgstr "Selecionar peça"
+msgstr "Selecionar uma peça"
 
 msgid "Shift+Left mouse button"
 msgstr "Shift+botão esquerdo do mouse"
@@ -13082,7 +13082,7 @@ msgid "Reset Window Layout"
 msgstr "Redefinir o layout da janela"
 
 msgid "Shift+E"
-msgstr ""
+msgstr "Shift+E"
 
 msgid "Show &Overhang"
 msgstr "Mostrar e saliência"
@@ -13091,7 +13091,7 @@ msgid "Select all objects"
 msgstr "Selecionar todos os objetos"
 
 msgid "Shift+D"
-msgstr ""
+msgstr "Shift+D"
 
 msgid "Delete all"
 msgstr "Apagar todos"
