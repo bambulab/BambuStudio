@@ -7,6 +7,7 @@
 #include <random>
 #include <cassert>
 #include <sstream>
+#include <tuple>
 #include "libslic3r/Log.hpp"
 
 namespace Slic3r
@@ -1328,7 +1329,7 @@ namespace Slic3r
             return unlink_limits;
             };
 
-        auto optimize_map_to_machine_filament = [&](const std::vector<int>& map_to_machine_filament, const std::vector<int>& l_nodes, const std::vector<int>& r_nodes, std::vector<int>& filament_map, bool share_slots = true) {
+        auto optimize_map_to_machine_filament = [&](const std::vector<int>& map_to_machine_filament, const std::vector<int>& l_nodes, const std::vector<int>& r_nodes, std::vector<int>& filament_map) {
             std::vector<int> ungrouped_filaments;
             std::vector<int> filaments_to_optimize;
 
@@ -1352,7 +1353,7 @@ namespace Slic3r
                 int used_filament_idx = l_nodes[idx];
                 int machine_filament_idx = r_nodes[map_to_machine_filament[idx]];
                 auto& machine_filament = machine_filament_list[machine_filament_idx];
-                if (share_slots && machine_filament_set[machine_filament].size() > 1 && unprintable_limit_indices.count(used_filament_idx) == 0)
+                if (machine_filament_set[machine_filament].size() > 1 && unprintable_limit_indices.count(used_filament_idx) == 0)
                     filaments_to_optimize.emplace_back(idx);
 
                 map_filament_to_machine_filament(used_filament_idx, machine_filament_idx);
@@ -1440,47 +1441,41 @@ namespace Slic3r
                 return group;
         }
 
-        // No loaded filament has the type of the remaining ones, so the user has to load a spool for each of them.
-        // Give each its own slot that no matched filament uses, or one extruder could get more than its AMS holds.
-        {
-            l_nodes = ungrouped_filaments;
-            auto unlink_limits = build_unlink_limits(l_nodes, r_nodes, [&machine_filament_list, is_extruder_filament_compatible](int used_filament_idx, int machine_filament_idx) {
-                return is_extruder_filament_compatible(used_filament_idx, machine_filament_list[machine_filament_idx].extruder_id);
-                });
-            std::vector<int> free_slot_capacity(machine_filament_list.size());
-            for (size_t idx = 0; idx < free_slot_capacity.size(); ++idx)
-                free_slot_capacity[idx] = machine_filament_use_count[idx] == 0 ? 1 : 0;
-
-            MatchModeGroupSolver s(match_cost_matrix, l_nodes, r_nodes, free_slot_capacity, unlink_limits);
-            ungrouped_filaments = optimize_map_to_machine_filament(s.solve(), l_nodes, r_nodes, group, false);
-            if (ungrouped_filaments.empty())
-                return group;
-        }
-
-        // more filaments than free slots: let them share
-        {
-            l_nodes = ungrouped_filaments;
-            auto unlink_limits = build_unlink_limits(l_nodes, r_nodes, [&machine_filament_list, is_extruder_filament_compatible](int used_filament_idx, int machine_filament_idx) {
-                return is_extruder_filament_compatible(used_filament_idx, machine_filament_list[machine_filament_idx].extruder_id);
-                });
-
-            MatchModeGroupSolver s(match_cost_matrix, l_nodes, r_nodes, machine_filament_capacity, unlink_limits);
-            ungrouped_filaments = optimize_map_to_machine_filament(s.solve(), l_nodes, r_nodes, group);
-            if (ungrouped_filaments.empty())
-                return group;
-        }
-
-        // remove all limits
-        {
-            l_nodes = ungrouped_filaments;
-            MatchModeGroupSolver s(match_cost_matrix, l_nodes, r_nodes, machine_filament_capacity, {});
-            auto ret = optimize_map_to_machine_filament(s.solve(), l_nodes, r_nodes, group);
-            for (size_t idx = 0; idx < ret.size(); ++idx) {
-                if (ret[idx] == MaxFlowGraph::INVALID_ID)
-                    assert(false);
-                else
-                    group[used_filaments[l_nodes[idx]]] = machine_filament_list[r_nodes[ret[idx]]].extruder_id;
+        // The remaining ones can't use any loaded filament of their type, so the user has to load a spool for each.
+        // Put each on an extruder that still has an AMS slot for it, the one with the closest color if both do.
+        std::vector<int> free_slots(2, 0);
+        for (int extruder_id = 0; extruder_id < 2; ++extruder_id) {
+            int loaded = 0, used = 0;
+            for (size_t idx = 0; idx < machine_filament_list.size(); ++idx) {
+                if (machine_filament_list[idx].extruder_id != extruder_id)
+                    continue;
+                ++loaded;
+                used += machine_filament_use_count[idx] > 0;
             }
+            // max_group_size also counts the empty slots
+            const auto &max_group_size = ctx.machine_info.max_group_size;
+            const int   slots          = extruder_id < (int) max_group_size.size() ? std::max(max_group_size[extruder_id], loaded) : loaded;
+            free_slots[extruder_id]    = slots - used;
+        }
+
+        // filaments that only one extruder can print choose first
+        std::stable_partition(ungrouped_filaments.begin(), ungrouped_filaments.end(),
+                              [&unprintable_limit_indices](int filament_idx) { return unprintable_limit_indices.count(filament_idx) > 0; });
+
+        for (int filament_idx : ungrouped_filaments) {
+            std::vector<float> color_cost(2, std::numeric_limits<float>::max());
+            for (size_t idx = 0; idx < machine_filament_list.size(); ++idx) {
+                float &closest = color_cost[machine_filament_list[idx].extruder_id];
+                closest        = std::min(closest, match_cost_matrix[filament_idx][idx]);
+            }
+            // Smaller is better. Once both are full, the one that is less over its limit comes first.
+            auto rank = [&](int extruder_id) {
+                return std::make_tuple(!is_extruder_filament_compatible(filament_idx, extruder_id), -std::min(free_slots[extruder_id], 1),
+                                       color_cost[extruder_id], extruder_id != ctx.machine_info.master_extruder_id);
+            };
+            const int extruder_id = rank(1) < rank(0) ? 1 : 0;
+            group[used_filaments[filament_idx]] = extruder_id;
+            --free_slots[extruder_id];
         }
 
         return group;
