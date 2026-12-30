@@ -1370,7 +1370,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 const CustomGCode::Info &gcode_info = it->second;
                 auto item = gcode_info.gcodes.begin();
                 while (item != gcode_info.gcodes.end()) {
-                    if (item->type == CustomGCode::Type::ToolChange && item->extruder <= scarf_seam_type.size() && scarf_seam_type[item->extruder - 1] != 0)
+                    if (item->type == CustomGCode::Type::ToolChange && item->extruder > 0 && size_t(item->extruder) <= scarf_seam_type.size() && scarf_seam_type[item->extruder - 1] != 0)
                         return true;
                     item++;
                 }
