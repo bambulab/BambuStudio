@@ -1282,29 +1282,107 @@ static std::vector<ExPolygons> extract_colored_segments(const std::vector<Colore
 }
 #endif
 
+// Trims painted regions so that they reach at most cut_width under the surface. What is trimmed off is printed with the
+// filament of the object (index 0), unless fill_inside_with_painted_color is set. Then the inside of each island gets a
+// color that is on the island's outline: it is printed on this layer anyway, so it needs no extra filament change.
+// The inside keeps the color of the layer below for as long as that color is on the outline, and only then changes to the
+// color that covers most of it. Each change starts new walls over sparse infill, which takes solid layers to support.
 static void cut_segmented_layers(const std::vector<ExPolygons>        &input_expolygons,
                                  std::vector<std::vector<ExPolygons>> &segmented_regions,
                                  const float                           cut_width,
                                  const float                           interlocking_depth,
+                                 const bool                            fill_inside_with_painted_color,
                                  const std::function<void()>          &throw_on_cancel_callback)
 {
+    struct Island
+    {
+        std::vector<double> color_areas; // What each color covers next to the outline, indexed by extruder_id.
+        int                 below = -1;  // The island of the layer below that overlaps this one the most.
+        size_t              inside_color = 0;
+    };
+
     BOOST_LOG_TRIVIAL(debug) << "MM segmentation - cutting segmented layers in parallel - begin";
-    const float interlocking_cut_width = interlocking_depth > 0.f ? std::max(cut_width - interlocking_depth, 0.f) : 0.f;
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, segmented_regions.size()),
-    [&segmented_regions, &input_expolygons, &cut_width, &interlocking_depth, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+    const size_t                     num_layers = segmented_regions.size();
+    std::vector<ExPolygons>          trimmed(num_layers); // Painted areas that are deeper than the limit.
+    std::vector<std::vector<Island>> islands(num_layers);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers),
+    [&segmented_regions, &input_expolygons, &trimmed, &islands, cut_width, interlocking_depth, fill_inside_with_painted_color, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             throw_on_cancel_callback();
             const float  region_cut_width       = ((layer_idx % 2 == 0) && (interlocking_depth != 0.f)) ? interlocking_depth : cut_width;
             const size_t num_extruders_plus_one = segmented_regions[layer_idx].size();
-            if (region_cut_width > 0.f) {
-                std::vector<ExPolygons> segmented_regions_cuts(num_extruders_plus_one); // Indexed by extruder_id
-                for (size_t extruder_idx = 0; extruder_idx < num_extruders_plus_one; ++extruder_idx)
-                    if (const ExPolygons &ex_polygons = segmented_regions[layer_idx][extruder_idx]; !ex_polygons.empty())
-                        segmented_regions_cuts[extruder_idx] = diff_ex(ex_polygons, offset_ex(input_expolygons[layer_idx], -region_cut_width));
-                segmented_regions[layer_idx] = std::move(segmented_regions_cuts);
+            if (region_cut_width <= 0.f)
+                continue;
+
+            std::vector<ExPolygons> segmented_regions_cuts(num_extruders_plus_one); // Indexed by extruder_id
+            const ExPolygons        inside = offset_ex(input_expolygons[layer_idx], -region_cut_width);
+            for (size_t extruder_idx = 0; extruder_idx < num_extruders_plus_one; ++extruder_idx)
+                if (const ExPolygons &ex_polygons = segmented_regions[layer_idx][extruder_idx]; !ex_polygons.empty())
+                    segmented_regions_cuts[extruder_idx] = diff_ex(ex_polygons, inside);
+
+            if (fill_inside_with_painted_color) {
+                ExPolygons painted;
+                for (size_t extruder_idx = 1; extruder_idx < num_extruders_plus_one; ++extruder_idx)
+                    append(painted, segmented_regions[layer_idx][extruder_idx]);
+                if (!painted.empty())
+                    trimmed[layer_idx] = intersection_ex(painted, inside);
+
+                for (const ExPolygon &expolygon : input_expolygons[layer_idx]) {
+                    Island &island = islands[layer_idx].emplace_back();
+                    island.color_areas.assign(num_extruders_plus_one, 0.);
+                    if (!trimmed[layer_idx].empty())
+                        for (size_t extruder_idx = 0; extruder_idx < num_extruders_plus_one; ++extruder_idx)
+                            if (!segmented_regions_cuts[extruder_idx].empty())
+                                island.color_areas[extruder_idx] = area(intersection_ex(segmented_regions_cuts[extruder_idx], ExPolygons{expolygon}));
+
+                    if (layer_idx > 0) {
+                        const BoundingBox bbox        = get_extents(expolygon);
+                        double            max_overlap = 0.;
+                        for (size_t below_idx = 0; below_idx < input_expolygons[layer_idx - 1].size(); ++below_idx)
+                            if (const ExPolygon &below = input_expolygons[layer_idx - 1][below_idx]; bbox.overlap(get_extents(below)))
+                                if (const double overlap = area(intersection_ex(ExPolygons{below}, ExPolygons{expolygon})); overlap > max_overlap) {
+                                    island.below = int(below_idx);
+                                    max_overlap  = overlap;
+                                }
+                    }
+                }
             }
+            segmented_regions[layer_idx] = std::move(segmented_regions_cuts);
         }
     }); // end of parallel_for
+
+    if (fill_inside_with_painted_color) {
+        // A color has to cover at least a square of the depth limit to count as being on the outline. Less may not be printed.
+        const double min_area = double(cut_width) * double(cut_width);
+        for (size_t layer_idx = 0; layer_idx < num_layers; ++layer_idx)
+            for (Island &island : islands[layer_idx]) {
+                if (trimmed[layer_idx].empty())
+                    continue; // Nothing is painted down to the inside, so it has the filament of the object.
+                const size_t color_below = island.below >= 0 && size_t(island.below) < islands[layer_idx - 1].size() ? islands[layer_idx - 1][island.below].inside_color : size_t(-1);
+                island.inside_color = color_below < island.color_areas.size() && island.color_areas[color_below] >= min_area ?
+                    color_below :
+                    size_t(std::max_element(island.color_areas.begin(), island.color_areas.end()) - island.color_areas.begin());
+            }
+
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&segmented_regions, &input_expolygons, &trimmed, &islands, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
+                throw_on_cancel_callback();
+                if (trimmed[layer_idx].empty())
+                    continue;
+                std::vector<ExPolygons> fills(segmented_regions[layer_idx].size());
+                for (size_t island_idx = 0; island_idx < islands[layer_idx].size(); ++island_idx)
+                    if (const size_t color = islands[layer_idx][island_idx].inside_color; color > 0)
+                        append(fills[color], intersection_ex(trimmed[layer_idx], ExPolygons{input_expolygons[layer_idx][island_idx]}));
+                for (size_t extruder_idx = 1; extruder_idx < fills.size(); ++extruder_idx)
+                    if (!fills[extruder_idx].empty()) {
+                        ExPolygons &region = segmented_regions[layer_idx][extruder_idx];
+                        append(region, std::move(fills[extruder_idx]));
+                        // Close the seams between the strips and the fill.
+                        region = offset2_ex(union_ex(region), float(SCALED_EPSILON), -float(SCALED_EPSILON));
+                    }
+            }
+        }); // end of parallel_for
+    }
     BOOST_LOG_TRIVIAL(debug) << "MM segmentation - cutting segmented layers in parallel - end";
 }
 
@@ -2607,7 +2685,7 @@ std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(con
     const bool interlocking_beam = print_object.has_interlocking_beam();
     if (auto max_width = print_object.config().mmu_segmented_region_max_width, interlocking_depth = print_object.config().mmu_segmented_region_interlocking_depth;
         !interlocking_beam && (max_width > 0.f || interlocking_depth > 0.f)) {
-        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(interlocking_depth)), throw_on_cancel_callback);
+        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(interlocking_depth)), true, throw_on_cancel_callback);
         throw_on_cancel_callback();
     }
 
@@ -2852,7 +2930,7 @@ std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const P
     }
 
     if (max_width > 0.f) {
-        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(0)), throw_on_cancel_callback);
+        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(max_width)), float(scale_(0)), false, throw_on_cancel_callback);
         throw_on_cancel_callback();
     }
 
