@@ -1426,6 +1426,12 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
+    // Each nozzle reads its own filaments x filaments block of the flush matrix.
+    if (const size_t filament_nums = m_config.filament_colour.values.size();
+        filament_nums > 1 && m_calib_params.mode == CalibMode::Calib_None &&
+        m_config.flush_volumes_matrix.values.size() < filament_nums * filament_nums * m_config.nozzle_diameter.values.size())
+        return { L("Flush volumes matrix do not match to the correct size!") };
+
     if (m_config.print_sequence == PrintSequence::ByObject && m_objects.size() > 1) {
         if (m_config.timelapse_type == TimelapseType::tlSmooth)
             return {L("Smooth mode of timelapse is not supported when \"by object\" sequence is enabled.")};
