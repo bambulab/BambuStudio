@@ -365,9 +365,13 @@ gst_bambusrc_start (GstBaseSrc * bsrc)
     return FALSE;
   }
 
-  int rv = 0;
   BAMBULIB(Bambu_SetLogger)(src->tnl, _log, (void *)src);
-  if ((rv = BAMBULIB(Bambu_Open)(src->tnl)) != Bambu_success) {
+#ifdef BAMBU_DYNAMIC
+  int rv = bambulib_open(_lib, src->tnl, src->location);
+#else
+  int rv = Bambu_Open(src->tnl);
+#endif
+  if (rv != Bambu_success) {
     BAMBULIB(Bambu_Destroy)(src->tnl);
     src->tnl = NULL;
     gst_bambu_last_error = rv;

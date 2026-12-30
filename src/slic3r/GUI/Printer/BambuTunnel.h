@@ -183,6 +183,9 @@ BAMBU_EXPORT void BAMBU_FUNC(Bambu_FreeLogMsg)(tchar const* msg);
 
 #ifdef BAMBU_DYNAMIC
 } BambuLib;
+
+// Studio-side wrapper, not an entry point in the plugin.
+int bambulib_open(const BambuLib *lib, Bambu_Tunnel tunnel, const char *url);
 #endif
 
 #ifdef __cplusplus
