@@ -5624,6 +5624,11 @@ GCode::LayerResult GCode::process_layer(
                     has_insert_wrapping_detection_gcode = true;
                 }
                 m_placeholder_parser.set("has_wipe_tower_this_layer", new ConfigOptionBool(true));
+                
+                // BBS: Raise to the wipe tower layer above mixed sublayers to avoid collision with mixed sublayers
+                if (!layer_tools.mixed_sub_layer_groups.empty() && m_writer.get_position().z() < print_z - EPSILON)
+                    gcode += m_writer.travel_to_z(print_z, "Raise to the wipe tower layer above mixed sublayers");
+                
                 gcode += m_wipe_tower->tool_change(*this, extruder_id, extruder_id == layer_tools.extruders.back());
             }
         } else {
