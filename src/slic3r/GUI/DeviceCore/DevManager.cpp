@@ -39,6 +39,8 @@ namespace Slic3r
 
     DeviceManager::~DeviceManager()
     {
+        stop_restore_local_machines();
+
         delete m_refresher;
 
         for (auto it = localMachineList.begin(); it != localMachineList.end(); it++)
@@ -371,9 +373,27 @@ namespace Slic3r
         return obj;
     }
 
+    void DeviceManager::stop_restore_local_machines()
+    {
+        m_shutting_down.store(true, std::memory_order_release);
+        try {
+            if (m_restore_local_thread.joinable() && m_restore_local_thread.get_id() != std::this_thread::get_id()) {
+                m_restore_local_thread.join();
+            }
+        } catch (const std::exception& ex) {
+            BOOST_LOG_TRIVIAL(error) << "restore_local_machines thread join failed: " << ex.what();
+        }
+    }
+
     void DeviceManager::restore_local_machines_from_user_access_config()
     {
+        if (m_shutting_down.load(std::memory_order_acquire) || GUI::wxGetApp().is_closing()) return;
         if (!m_agent || !GUI::wxGetApp().app_config) return;
+
+        if (m_restore_local_running.load(std::memory_order_acquire)) return;
+        if (m_restore_local_thread.joinable()) {
+            m_restore_local_thread.join();
+        }
 
         AppConfig* config = GUI::wxGetApp().app_config;
         if (!config->has_section("user_access_code") || !config->has_section("user_access_dev_ip")) return;
@@ -408,66 +428,82 @@ namespace Slic3r
         if (local_access_infos.empty()) return;
 
         NetworkAgent* agent = m_agent;
-        boost::thread([agent, local_access_infos] {
-            for (const auto& local_access_info : local_access_infos) {
-                if (GUI::wxGetApp().is_closing()) return;
+        m_restore_local_running.store(true, std::memory_order_release);
+        try {
+            m_restore_local_thread = std::thread([this, agent, local_access_infos = std::move(local_access_infos)]() {
+                struct RunningGuard
+                {
+                    std::atomic<bool>& flag;
+                    ~RunningGuard() { flag.store(false, std::memory_order_release); }
+                } guard{ m_restore_local_running };
 
-                // bind_detect is a hint, not a gate. It used to skip the device whenever the probe
-                // was not conclusive, so a sleeping printer or a transient network hiccup was
-                // enough to make a remembered LAN printer disappear from the list. Keep its data
-                // when it answers, otherwise log and connect with the persisted local info.
-                detectResult detectData;
-                const int    result        = agent->bind_detect(local_access_info.dev_ip, "secure", detectData);
-                const char*  reject_reason = nullptr;
-                if (result < 0) {
-                    reject_reason = "bind_detect failed";
-                } else {
-                    if (detectData.dev_id.empty()) {
-                        detectData.dev_id = local_access_info.dev_id;
-                    }
-                    if (detectData.dev_name.empty()) {
-                        detectData.dev_name = local_access_info.dev_id;
-                    }
+                for (const auto& local_access_info : local_access_infos) {
+                    if (m_shutting_down.load(std::memory_order_acquire) || GUI::wxGetApp().is_closing()) return;
 
-                    if (detectData.dev_id != local_access_info.dev_id) {
-                        reject_reason = "detected dev_id mismatch";
-                    } else if (detectData.connect_type != "farm") {
-                        if (detectData.bind_state == "occupied") {
-                            reject_reason = "the device is already occupied";
-                        } else if (detectData.connect_type == "cloud") {
-                            reject_reason = "the device is cloud";
+                    // bind_detect is a hint, not a gate. It used to skip the device whenever the probe
+                    // was not conclusive, so a sleeping printer or a transient network hiccup was
+                    // enough to make a remembered LAN printer disappear from the list. Keep its data
+                    // when it answers, otherwise log and connect with the persisted local info.
+                    detectResult detectData;
+                    const int    result        = agent->bind_detect(local_access_info.dev_ip, "secure", detectData);
+                    if (m_shutting_down.load(std::memory_order_acquire) || GUI::wxGetApp().is_closing()) return;
+
+                    const char*  reject_reason = nullptr;
+                    if (result < 0) {
+                        reject_reason = "bind_detect failed";
+                    } else {
+                        if (detectData.dev_id.empty()) {
+                            detectData.dev_id = local_access_info.dev_id;
+                        }
+                        if (detectData.dev_name.empty()) {
+                            detectData.dev_name = local_access_info.dev_id;
+                        }
+
+                        if (detectData.dev_id != local_access_info.dev_id) {
+                            reject_reason = "detected dev_id mismatch";
+                        } else if (detectData.connect_type != "farm") {
+                            if (detectData.bind_state == "occupied") {
+                                reject_reason = "the device is already occupied";
+                            } else if (detectData.connect_type == "cloud") {
+                                reject_reason = "the device is cloud";
+                            }
                         }
                     }
-                }
 
-                if (reject_reason) {
-                    BOOST_LOG_TRIVIAL(warning) << reject_reason << ", code=" << result << ", falling back to the persisted local info "
-                                               << KV(log_key::dev_id, local_access_info.dev_id) << "detected "
-                                               << KV(log_key::dev_id, detectData.dev_id);
+                    if (reject_reason) {
+                        BOOST_LOG_TRIVIAL(warning) << reject_reason << ", code=" << result << ", falling back to the persisted local info "
+                                                   << KV(log_key::dev_id, local_access_info.dev_id) << "detected "
+                                                   << KV(log_key::dev_id, detectData.dev_id);
 
-                    detectData              = detectResult();
-                    detectData.dev_id       = local_access_info.dev_id;
-                    detectData.dev_name     = local_access_info.dev_id;
-                    detectData.connect_type = "lan";
-                    detectData.bind_state   = "free";
-                    detectData.model_id     = DevPrinterConfigUtil::get_model_id_by_dev_id(local_access_info.dev_id);
-                }
-
-                GUI::wxGetApp().CallAfter([detectData, local_access_info]() {
-                    if (GUI::wxGetApp().is_closing()) return;
-                    if (DeviceManager* dev = GUI::wxGetApp().getDeviceManager()) {
-                        if (dev->get_local_machine(local_access_info.dev_id)) return;
-
-                        auto obj = dev->insert_local_device(detectData.dev_name, detectData.dev_id, local_access_info.dev_ip,
-                                                            detectData.connect_type, detectData.bind_state, detectData.version,
-                                                            local_access_info.access_code, detectData.model_id);
-                        if (obj) {
-                            obj->set_user_access_code(local_access_info.access_code);
-                        }
+                        detectData              = detectResult();
+                        detectData.dev_id       = local_access_info.dev_id;
+                        detectData.dev_name     = local_access_info.dev_id;
+                        detectData.connect_type = "lan";
+                        detectData.bind_state   = "free";
+                        detectData.model_id     = DevPrinterConfigUtil::get_model_id_by_dev_id(local_access_info.dev_id);
                     }
-                });
-            }
-        }).detach();
+
+                    if (m_shutting_down.load(std::memory_order_acquire) || GUI::wxGetApp().is_closing()) return;
+
+                    GUI::wxGetApp().CallAfter([detectData, local_access_info]() {
+                        if (GUI::wxGetApp().is_closing()) return;
+                        if (DeviceManager* dev = GUI::wxGetApp().getDeviceManager()) {
+                            if (dev->get_local_machine(local_access_info.dev_id)) return;
+
+                            auto obj = dev->insert_local_device(detectData.dev_name, detectData.dev_id, local_access_info.dev_ip,
+                                                                detectData.connect_type, detectData.bind_state, detectData.version,
+                                                                local_access_info.access_code, detectData.model_id);
+                            if (obj) {
+                                obj->set_user_access_code(local_access_info.access_code);
+                            }
+                        }
+                    });
+                }
+            });
+        } catch (const std::exception& ex) {
+            m_restore_local_running.store(false, std::memory_order_release);
+            BOOST_LOG_TRIVIAL(error) << "restore_local_machines thread start failed: " << ex.what();
+        }
     }
 
     int DeviceManager::query_bind_status(std::string& msg)

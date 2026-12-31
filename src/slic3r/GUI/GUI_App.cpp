@@ -3063,6 +3063,8 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+    set_closing(true);
+
 #ifdef __APPLE__
     UnRegisterMacPowerCallBack();
 #endif
@@ -3070,6 +3072,12 @@ int GUI_App::OnExit()
     Slic3r::HelioQuery::shutdown_background_requests();
 
     stop_sync_user_preset();
+
+    // Join LAN reconnect / restore threads before m_device_manager and m_agent are deleted below.
+    m_load_last_machine.stop();
+    if (m_device_manager) {
+        m_device_manager->stop_restore_local_machines();
+    }
 
     // The check_cert worker also runs the startup device-region query; join it
     // before m_agent is deleted below (the region call is bounded by the
@@ -6248,7 +6256,9 @@ void GUI_App::on_user_login_handle(wxCommandEvent &evt)
 
     boost::thread update_thread = boost::thread([this, dev] {
         dev->update_user_machine_list_info();
+        if (is_closing()) return;
         CallAfter([this, dev]() {
+            if (is_closing() || !m_agent || m_device_manager != dev) return;
             m_load_last_machine.TryLoadFromHttpCB(m_agent, dev);
             dev->restore_local_machines_from_user_access_config();
         });
@@ -9522,16 +9532,21 @@ bool is_support_filament(int extruder_id, bool strict_check)
     return support_option->get_at(0);
 };
 
-static void sLocalBindFunc(std::string str_ip,
+static void sLocalBindFunc(NetworkAgent* agent,
+                           std::string str_ip,
                            std::string str_access_code,
                            std::string sn)
 {
+    if (!agent || wxGetApp().is_closing()) return;
+
     // bind_detect is a hint, not a gate. It used to erase the remembered IP whenever the probe was
     // not conclusive, so a sleeping printer or a transient network hiccup made the device silently
     // disappear from the list. Keep its data when it answers, otherwise log and connect with the
     // persisted local info.
     detectResult detectData;
-    const int    result        = wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData);
+    const int    result        = agent->bind_detect(str_ip, "secure", detectData);
+    if (wxGetApp().is_closing()) return;
+
     const char*  reject_reason = nullptr;
     if (result < 0) {
         reject_reason = "bind_detect failed";
@@ -9555,7 +9570,10 @@ static void sLocalBindFunc(std::string str_ip,
         detectData.model_id     = DevPrinterConfigUtil::get_model_id_by_dev_id(sn);
     }
 
+    if (wxGetApp().is_closing()) return;
+
     wxGetApp().CallAfter([detectData, str_ip, str_access_code]() {
+        if (wxGetApp().is_closing()) return;
         if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
             auto obj = dev->insert_local_device(detectData.dev_name, detectData.dev_id, str_ip,
                                                 detectData.connect_type, detectData.bind_state, detectData.version,
@@ -9568,19 +9586,25 @@ static void sLocalBindFunc(std::string str_ip,
     });
 };
 
-TryLoadLastMachine::~TryLoadLastMachine()
+void TryLoadLastMachine::stop()
 {
     try {
-        if (local_bind_thread.joinable()) {
+        if (local_bind_thread.joinable() && local_bind_thread.get_id() != boost::this_thread::get_id()) {
             local_bind_thread.join();
         }
     } catch (const std::exception& ex) {
-        BOOST_LOG_TRIVIAL(error) << "Local bind thread join failed in destructor: " << ex.what();
+        BOOST_LOG_TRIVIAL(error) << "Local bind thread join failed: " << ex.what();
     }
+}
+
+TryLoadLastMachine::~TryLoadLastMachine()
+{
+    stop();
 }
 
 void TryLoadLastMachine::InnerLoad(NetworkAgent* agent, DeviceManager* dev)
 {
+    if (wxGetApp().is_closing()) return;
     if (!agent || !dev) {
         BOOST_LOG_TRIVIAL(error) << "invalid agent or device manager";
         return;
@@ -9618,7 +9642,7 @@ void TryLoadLastMachine::InnerLoad(NetworkAgent* agent, DeviceManager* dev)
                     return;
                 }
 
-                auto bind = boost::bind(&sLocalBindFunc, dev_ip_str, user_access_code_str, last_select_machine);
+                auto bind = boost::bind(&sLocalBindFunc, agent, dev_ip_str, user_access_code_str, last_select_machine);
                 local_bind_thread = boost::thread(bind);
             } catch (const std::exception& ex) {
                 BOOST_LOG_TRIVIAL(error) << "thread exception: " << ex.what();
