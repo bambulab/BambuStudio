@@ -26,6 +26,7 @@
 #include <math.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <vector>
 
@@ -38,6 +39,9 @@
 #include "stl.h"
 
 struct HashEdge {
+	// Index of a grid cell spaced by tolerance.
+	typedef Eigen::Matrix<int32_t, 3, 1, Eigen::DontAlign> Vec3i;
+
 	// Key of a hash edge: sorted vertices of the edge.
 	uint32_t       key[6];
 	// Compare two keys.
@@ -87,8 +91,6 @@ struct HashEdge {
 
 	bool load_nearby(const stl_file *stl, const stl_vertex &a, const stl_vertex &b, float tolerance)
 	{
-		// Index of a grid cell spaced by tolerance.
-		typedef Eigen::Matrix<int32_t,  3, 1, Eigen::DontAlign> Vec3i;
 		Vec3i vertex1, vertex2;
 		static_assert(sizeof(Vec3i) == 12, "size of Vec3i incorrect");
 		if (! grid_cell(a, stl->stats.min, tolerance, vertex1) || ! grid_cell(b, stl->stats.min, tolerance, vertex2))
@@ -120,7 +122,7 @@ private:
 	// A vertex's grid cell, or false when it has none: a broken file can hold coordinates so far
 	// from the others (1e30) that the cell index does not fit an int32, or a NaN. Casting those is
 	// undefined, and in practice lands distant vertices in the same cell.
-	static bool grid_cell(const stl_vertex &v, const stl_vertex &min, float tolerance, Eigen::Matrix<int32_t, 3, 1, Eigen::DontAlign> &cell)
+	static bool grid_cell(const stl_vertex &v, const stl_vertex &min, float tolerance, Vec3i &cell)
 	{
 		const stl_vertex c = (v - min) / tolerance;
 		for (int i = 0; i < 3; ++ i) {
@@ -185,7 +187,7 @@ private:
 		// https://planetmath.org/goodhashtableprimes
 		static std::vector<uint32_t> primes{ 98317, 196613, 393241, 786433, 1572869, 3145739, 6291469, 12582917, 25165843, 50331653, 100663319, 201326611, 402653189, 805306457, 1610612741 };
 		// Find a prime number for 50% filling of the shared triangle edges in the mesh.
-		auto it = std::upper_bound(primes.begin(), primes.end(), nr_faces * 3 * 2 - 1);
+		auto it = std::lower_bound(primes.begin(), primes.end(), nr_faces * 3 * 2);
 		return (it == primes.end()) ? primes.back() : *it;
 	}
 
@@ -504,6 +506,11 @@ void stl_check_facets_nearby(stl_file *stl, float tolerance)
 
   	if (stl->stats.connected_facets_3_edge == stl->stats.number_of_facets)
     	// No need to check any further.  All facets are connected.
+    	return;
+
+  	if (! (tolerance > 0.f) || ! std::isfinite(tolerance))
+    	// No grid to snap to: the shortest edge is 0 when the file's first facet is degenerate, and
+    	// the bounding diameter overflows to infinity for huge coordinates.
     	return;
 
   	HashTableEdges hash_table(stl->stats.number_of_facets);

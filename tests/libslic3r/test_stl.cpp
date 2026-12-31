@@ -60,14 +60,40 @@ SCENARIO("Reading an STL file", "[stl]") {
 // undefined behavior, which the sanitizer builds turn into a crash.
 TEST_CASE("Broken STL files load without crashing", "[stl]")
 {
+	auto check_repaired_to_nothing = [](const char *file) {
+		const std::string path = stl_path(file);
+		// Without repair the facet is there, so the file was found and read.
+		TriangleMesh raw;
+		REQUIRE(raw.ReadSTLFile(path.c_str(), false));
+		REQUIRE(raw.facets_count() == 1);
+		TriangleMesh repaired;
+		REQUIRE(repaired.ReadSTLFile(path.c_str(), true));
+		REQUIRE(repaired.empty());
+		// A model is not given an empty object.
+		Slic3r::Model model;
+		REQUIRE_FALSE(Slic3r::load_stl(path.c_str(), &model));
+		REQUIRE(model.objects.empty());
+	};
+	auto check_two_facets_left = [](const char *file) {
+		Slic3r::Model model;
+		REQUIRE(Slic3r::load_stl(stl_path(file).c_str(), &model));
+		REQUIRE(model.objects.front()->volumes.front()->mesh().facets_count() == 2);
+	};
+
 	SECTION("repair removes every facet") {
 		// Volume was computed from facet 0 of an empty mesh.
-		Slic3r::Model model;
-		Slic3r::load_stl(stl_path("broken/all-facets-removed.stl").c_str(), &model);
+		check_repaired_to_nothing("broken/all-facets-removed.stl");
+	}
+	SECTION("every facet is degenerate") {
+		// The edge hash table for 0 facets was sized for the largest mesh, about 13 GB.
+		check_repaired_to_nothing("broken/all-facets-degenerate.stl");
+	}
+	SECTION("the first facet is degenerate") {
+		// It leaves a shortest edge of 0, which was used as the grid spacing for joining nearby edges.
+		check_two_facets_left("broken/first-facet-degenerate.stl");
 	}
 	SECTION("a vertex far from the rest") {
 		// Its cell in the grid for joining nearby edges did not fit an int.
-		Slic3r::Model model;
-		REQUIRE(Slic3r::load_stl(stl_path("broken/far-vertex.stl").c_str(), &model));
+		check_two_facets_left("broken/far-vertex.stl");
 	}
 }

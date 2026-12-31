@@ -208,16 +208,13 @@ bool its_write_obj(const indexed_triangle_set &its, const char *file)
 }
 
 
-// Check validity of the mesh, assert on error.
+// Check validity of the mesh, assert on error. A mesh with no facets is valid: repair can remove them all.
 bool stl_validate(const stl_file *stl, const indexed_triangle_set &its)
 {
-	assert(! stl->facet_start.empty());
 	assert(stl->facet_start.size() == stl->stats.number_of_facets);
 	assert(stl->neighbors_start.size() == stl->stats.number_of_facets);
 	assert(stl->facet_start.size() == stl->neighbors_start.size());
-	assert(! stl->neighbors_start.empty());
 	assert((its.indices.empty()) == (its.vertices.empty()));
-	assert(stl->stats.number_of_facets > 0);
 	assert(its.vertices.empty() || its.indices.size() == stl->stats.number_of_facets);
 
 #ifdef _DEBUG
