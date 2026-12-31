@@ -2718,7 +2718,7 @@ void PrintObject::discover_vertical_shells()
                                                                 &object_volume](const ExPolygon &p) {
                                                                    return (p.area() < min_perimeter_infill_spacing * scaled(1.5) ||
                                                                            (p.area() < min_perimeter_infill_spacing * scaled(8.0) &&
-                                                                            diff(to_polygons(p), object_volume).empty())) &&
+                                                                            diff_clipped(to_polygons(p), object_volume).empty())) &&
                                                                           diff(internal_volume,
                                                                                expand(to_polygons(p), min_perimeter_infill_spacing))
                                                                                   .size() >= internal_volume.size();

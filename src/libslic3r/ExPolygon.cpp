@@ -170,7 +170,16 @@ bool ExPolygon::overlaps(const ExPolygon &other) const
     svg.draw_outline(other, "blue");
     #endif
 
-    Polylines pl_out = intersection_pl(to_polylines(other), *this);
+    // Only the parts of the two expolygons inside each other's bounding box can overlap. Clipping each of them with the bounding box
+    // of the other keeps those parts as they are, so the result is the same (except where the two boundaries touch within ClipperLib's
+    // rounding), while sparing ClipperLib the rest of a large expolygon (for example the whole layer below) when testing many small
+    // expolygons against it.
+    const BoundingBox bbox       = get_extents(*this).inflated(SCALED_EPSILON);
+    const BoundingBox bbox_other = get_extents(other).inflated(SCALED_EPSILON);
+    if (! bbox.overlap(bbox_other))
+        return false;
+    Polylines pl_out = intersection_pl(to_polylines(ClipperUtils::clip_clipper_polygons_with_subject_bbox(other, bbox)),
+                                       ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this, bbox_other));
 
     #if 0
     svg.draw(pl_out, "red");

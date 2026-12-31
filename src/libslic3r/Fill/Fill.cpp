@@ -859,9 +859,21 @@ void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive:
 		if (surface_fill.params.pattern == ipGrid || surface_fill.params.pattern == ipFloatingConcentric)
 			params.can_reverse = false;
 		LayerRegion* layerm = this->m_regions[surface_fill.region_id];
+		// Only the no_overlap_expolygons touching the bounding box of expoly (grown by the safety offset) can be in the intersection.
+		// Passing just those to ClipperLib, unchanged, gives the same area (a loop may start at another of its points), while sparing it
+		// the whole layer for each of the expolygons.
+		std::vector<BoundingBox> no_overlap_bboxes;
+		no_overlap_bboxes.reserve(surface_fill.no_overlap_expolygons.size());
+		for (const ExPolygon &no_overlap : surface_fill.no_overlap_expolygons)
+			no_overlap_bboxes.emplace_back(get_extents(no_overlap));
 		for (ExPolygon& expoly : surface_fill.expolygons) {
 
-      f->no_overlap_expolygons = intersection_ex(surface_fill.no_overlap_expolygons, ExPolygons() = {expoly}, ApplySafetyOffset::Yes);
+      const BoundingBox bbox = get_extents(expoly).inflated(ClipperSafetyOffset * DefaultMiterLimit + SCALED_EPSILON);
+      ExPolygons        no_overlap_around;
+      for (size_t i = 0; i < no_overlap_bboxes.size(); ++ i)
+          if (no_overlap_bboxes[i].overlap(bbox))
+              no_overlap_around.emplace_back(surface_fill.no_overlap_expolygons[i]);
+      f->no_overlap_expolygons = intersection_ex(no_overlap_around, ExPolygons() = {expoly}, ApplySafetyOffset::Yes);
             if (params.symmetric_infill_y_axis) {
                 params.symmetric_y_axis = f->extended_object_bounding_box().center().x();
                 expoly.symmetric_y(params.symmetric_y_axis);
