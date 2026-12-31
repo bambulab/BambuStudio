@@ -1,6 +1,8 @@
 #ifndef MESHSPLITIMPL_HPP
 #define MESHSPLITIMPL_HPP
 
+#include <algorithm>
+
 #include "TriangleMesh.hpp"
 #include "libnest2d/tools/benchmark.h"
 #include "Execution/ExecutionTBB.hpp"
@@ -303,43 +305,47 @@ std::vector<Vec3i> create_face_neighbors_index(ExPolicy &&ex, const indexed_tria
     std::vector<Vec3i> neighbors(indices.size(),
                                  Vec3i(no_value, no_value, no_value));
 
-    // Sequential whatever the policy: a face fills in the row of the higher face it pairs with
-    // (neighbors[other_face] below), while the task for that face reads and writes the same row.
-    // In parallel that is a data race, and where three or more faces share an edge the pairing
-    // depends on thread timing. In order, each edge pairs with the lowest-numbered free partner.
-    (void) ex;
-    for (size_t face_idx = 0; face_idx < indices.size(); ++face_idx)
+    // One task per vertex, handling the edges whose lower vertex it is. A pairing writes to the rows
+    // of both faces, but only to the slots of their shared edge, and all slots of an edge belong to
+    // one task. Faces are visited in ascending order, so the result is the same for any policy.
+    execution::for_each(ex, size_t(0), its.vertices.size(),
+        [&neighbors, &indices, &vertex_triangles] (size_t vertex_idx)
         {
-            Vec3i& neighbor = neighbors[face_idx];
-            const stl_triangle_vertex_indices & triangle_indices = indices[face_idx];
-            for (int edge_index = 0; edge_index < 3; ++edge_index) {
-                // check if done
-                int& neighbor_edge = neighbor[edge_index];
-                if (neighbor_edge != no_value)
-                    // This edge already has a neighbor assigned.
-                    continue;
-                Vec2i edge_indices = its_triangle_edge(triangle_indices, edge_index);
-                // IMPROVE: use same vector for 2 sides of triangle
-                for (const size_t other_face : vertex_triangles[edge_indices[0]]) {
-                    if (other_face <= face_idx) continue;
-                    const stl_triangle_vertex_indices &face_indices = indices[other_face];
-                    int vertex_index = its_triangle_vertex_index(face_indices, edge_indices[1]);
-                    // NOT Contain second vertex?
-                    if (vertex_index < 0) continue;
-                    // Has NOT oposite direction?
-                    if (edge_indices[0] != face_indices[(vertex_index + 1) % 3]) continue;
-                    //BBS: if this neighbor has already marked before, skip it
-                    if (neighbors[other_face][vertex_index] != no_value)
+            for (const size_t face_idx : vertex_triangles[vertex_idx]) {
+                Vec3i& neighbor = neighbors[face_idx];
+                const stl_triangle_vertex_indices & triangle_indices = indices[face_idx];
+                for (int edge_index = 0; edge_index < 3; ++edge_index) {
+                    Vec2i edge_indices = its_triangle_edge(triangle_indices, edge_index);
+                    if (size_t(std::min(edge_indices[0], edge_indices[1])) != vertex_idx)
+                        // Another vertex's task handles this edge.
                         continue;
-                    //BBS: the same triangle with opposite direction, also treat it as open edges
-                    //if (its_triangle_vertex_the_same(face_indices, triangle_indices))
-                    //    continue;
-                    neighbor_edge = other_face;
-                    neighbors[other_face][vertex_index] = face_idx;
-                    break;
+                    // check if done
+                    int& neighbor_edge = neighbor[edge_index];
+                    if (neighbor_edge != no_value)
+                        // This edge already has a neighbor assigned.
+                        continue;
+                    // IMPROVE: use same vector for 2 sides of triangle
+                    for (const size_t other_face : vertex_triangles[edge_indices[0]]) {
+                        if (other_face <= face_idx) continue;
+                        const stl_triangle_vertex_indices &face_indices = indices[other_face];
+                        int vertex_index = its_triangle_vertex_index(face_indices, edge_indices[1]);
+                        // NOT Contain second vertex?
+                        if (vertex_index < 0) continue;
+                        // Has NOT oposite direction?
+                        if (edge_indices[0] != face_indices[(vertex_index + 1) % 3]) continue;
+                        //BBS: if this neighbor has already marked before, skip it
+                        if (neighbors[other_face][vertex_index] != no_value)
+                            continue;
+                        //BBS: the same triangle with opposite direction, also treat it as open edges
+                        //if (its_triangle_vertex_the_same(face_indices, triangle_indices))
+                        //    continue;
+                        neighbor_edge = other_face;
+                        neighbors[other_face][vertex_index] = face_idx;
+                        break;
+                    }
                 }
             }
-        }
+        }, execution::max_concurrency(ex));
 
     return neighbors;
 }

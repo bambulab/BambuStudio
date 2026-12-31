@@ -327,3 +327,29 @@ TEST_CASE("Face neighbors of an edge shared by three faces", "[its]")
     CHECK(seq[1] == Vec3i(0, -1, -1));
     CHECK(seq[2] == Vec3i(-1, -1, -1));
 }
+
+TEST_CASE("Face neighbors of an edge shared by four faces", "[its]")
+{
+    // Faces 0 and 3 run the shared edge 0 -> 1, faces 1 and 2 run it 1 -> 0. The first pair is
+    // (0, 1), which leaves face 2 for face 3.
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.5f, 1.f, 0.f}, {0.5f, -1.f, 0.f}, {0.5f, 0.f, 1.f}, {0.5f, 0.f, -1.f}};
+    its.indices  = {{0, 1, 2}, {1, 0, 3}, {1, 0, 4}, {0, 1, 5}};
+
+    const std::vector<Vec3i> expected = {{1, -1, -1}, {0, -1, -1}, {3, -1, -1}, {2, -1, -1}};
+    CHECK(its_face_neighbors(its) == expected);
+    CHECK(its_face_neighbors_par(its) == expected);
+}
+
+TEST_CASE("Face neighbors of a face that repeats a vertex", "[its]")
+{
+    // Face 0 runs the edge (0, 1) both ways, so it pairs with face 1 and with face 2, and both
+    // point back at it.
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.5f, 1.f, 0.f}, {0.5f, -1.f, 0.f}};
+    its.indices  = {{0, 0, 1}, {1, 0, 2}, {0, 1, 3}};
+
+    const std::vector<Vec3i> expected = {{-1, 1, 2}, {0, -1, -1}, {0, -1, -1}};
+    CHECK(its_face_neighbors(its) == expected);
+    CHECK(its_face_neighbors_par(its) == expected);
+}
