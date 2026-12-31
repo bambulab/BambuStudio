@@ -82,7 +82,7 @@
     "filament_retraction_length": [
         "0.4",
         "0.4",
-        "0.4"
+        "1"
     ],
     "first_x_layer_fan_speed": [
         "0"
@@ -107,9 +107,6 @@
         "20",
         "20",
         "20"
-    ],
-    "temperature_vitrification": [
-        "40"
     ],
     "compatible_printers": [
         "Bambu Lab H2C 0.6 nozzle"

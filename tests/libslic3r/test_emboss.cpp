@@ -199,3 +199,51 @@ TEST_CASE("Line gap changes distance between text lines", "[Emboss]")
     double      dist_gap = (g0.min.y() - g2.min.y()) * scale;
     CHECK(dist_gap - dist == Approx(expected_delta).epsilon(0.01));
 }
+
+TEST_CASE("Char rotation turns each letter in place", "[Emboss]")
+{
+    std::string font_path = get_font_filepath();
+    if (font_path.empty()) {
+        WARN("No font file found on this machine, test skipped");
+        return;
+    }
+    std::unique_ptr<FontFile> font_file = create_font_file(font_path.c_str());
+    REQUIRE(font_file != nullptr);
+    FontFileWithCache font(std::move(font_file));
+
+    FontProp fp(10.f);
+    double   scale = get_text_shape_scale(fp, *font.font_file);
+    EmbossShape shape;
+    text2vshapes(shape, font, L"IH I", fp, scale);
+
+    FontProp fp_rot(10.f);
+    fp_rot.char_rotation = 90.f;
+    EmbossShape shape_rot;
+    text2vshapes(shape_rot, font, L"IH I", fp_rot, scale);
+
+    auto bb = [](const EmbossShape &s, size_t i) { return get_extents(s.shapes_with_ids[i].expoly); };
+    const BoundingBox i0 = bb(shape, 0), h1 = bb(shape, 1), i3 = bb(shape, 3);
+    const BoundingBox r0 = bb(shape_rot, 0), r1 = bb(shape_rot, 1), r3 = bb(shape_rot, 3);
+
+    // a quarter turn swaps width and height of each letter
+    CHECK(r0.size().x() == Approx(i0.size().y()).epsilon(0.01));
+    CHECK(r0.size().y() == Approx(i0.size().x()).epsilon(0.01));
+    CHECK(r1.size().x() == Approx(h1.size().y()).epsilon(0.01));
+    CHECK(r1.size().y() == Approx(h1.size().x()).epsilon(0.01));
+
+    // letters stay on one line: rotated around a common height, not their own
+    CHECK((r0.min.y() + r0.max.y()) / 2 == Approx((r1.min.y() + r1.max.y()) / 2).margin(2));
+
+    // the gap between letters is kept, letters do not overlap
+    CHECK(r1.min.x() - r0.max.x() == Approx(h1.min.x() - i0.max.x()).margin(2));
+    // a space keeps its unrotated width
+    CHECK(r3.min.x() - r1.max.x() == Approx(i3.min.x() - h1.max.x()).margin(2));
+
+    // zero rotation changes nothing
+    FontProp fp_zero(10.f);
+    fp_zero.char_rotation = 0.f;
+    EmbossShape shape_zero;
+    text2vshapes(shape_zero, font, L"IH I", fp_zero, scale);
+    for (size_t i = 0; i < shape.shapes_with_ids.size(); ++i)
+        CHECK(shape_zero.shapes_with_ids[i].expoly == shape.shapes_with_ids[i].expoly);
+}

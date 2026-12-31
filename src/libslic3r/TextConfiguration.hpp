@@ -35,6 +35,11 @@ struct FontProp
     // When not set value is zero and is not stored
     std::optional<float> skew; // [ration x:y]
 
+    // rotation of each character around its own center, the text line keeps its direction
+    // positive value mean CCW rotation
+    // When not set value is zero and is not stored
+    std::optional<float> char_rotation; // [in degrees]
+
     // Parameter for True Type Font collections
     // Select index of font in collection
     std::optional<unsigned int> collection_number;
@@ -79,9 +84,10 @@ struct FontProp
         auto case1 = is_approx(skew.value_or(0), other.skew.value_or(0));
         auto case2 = line_gap.value_or(0) == other.line_gap.value_or(0);
         auto case3 = char_gap.value_or(0) == other.char_gap.value_or(0);
+        auto case4 = is_approx(char_rotation.value_or(0), other.char_rotation.value_or(0));
         return            per_glyph == other.per_glyph &&
             align == other.align && is_approx(size_in_mm, other.size_in_mm)
-            && case0 && case1 && case2  &&case3;
+            && case0 && case1 && case2  &&case3 && case4;
     }
 
     // undo / redo stack recovery
@@ -93,6 +99,7 @@ struct FontProp
         cereal::save(ar, boldness);
         cereal::save(ar, skew);
         cereal::save(ar, collection_number);
+        cereal::save(ar, char_rotation);
     }
     template<class Archive> void load(Archive &ar)
     {
@@ -102,6 +109,7 @@ struct FontProp
         cereal::load(ar, boldness);
         cereal::load(ar, skew);
         cereal::load(ar, collection_number);
+        cereal::load(ar, char_rotation);
     }
 };
 

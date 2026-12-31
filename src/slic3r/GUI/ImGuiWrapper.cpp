@@ -6,7 +6,6 @@
 #include <stdexcept>
 
 #include <boost/format.hpp>
-#include <boost/log/trivial.hpp>
 #include <boost/filesystem.hpp>
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
 #include <boost/algorithm/string/predicate.hpp>
@@ -45,6 +44,7 @@
 #include "nanosvg/nanosvgrast.h"
 #include "OpenGLManager.hpp"
 #include "GUI_App.hpp"
+#include "libslic3r/Log.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -137,6 +137,8 @@ static const std::map<const wchar_t, std::string> font_icons_large = {
     //{ImGui::DocumentationDarkButton     , "notification_documentation_dark"      },
     //{ImGui::DocumentationHoverDarkButton, "notification_documentation_hover_dark"},
     {ImGui::BlockNotifErrorIcon,          "block_notification_error"             },
+    {ImGui::CloseNotifCardButton,         "notification_card_close"              },
+    {ImGui::CollapseNotifCardButton,      "notification_card_collapse"           },
     {ImGui::PrevArrowBtnIcon,             "notification_arrow_left"              },
     {ImGui::NextArrowBtnIcon,             "notification_arrow_right"             },
     {ImGui::CompleteIcon,                 "notification_slicing_complete"        },
@@ -481,15 +483,27 @@ bool ImGuiWrapper::update_mouse_data(wxMouseEvent& evt)
     io.MouseDown[0] = evt.LeftIsDown();
     io.MouseDown[1] = evt.RightIsDown();
     io.MouseDown[2] = evt.MiddleIsDown();
+    // Sync modifier keys before new_frame() so ImGui::UpdateMouseWheel() sees Shift+Wheel on the same event.
+    io.KeyShift = evt.ShiftDown();
+    io.KeyCtrl  = evt.ControlDown();
+    io.KeyAlt   = evt.AltDown();
+    io.KeySuper = evt.MetaDown();
+    io.KeyMods  = ImGui::GetMergedKeyModFlags();
     int wheel_delta = evt.GetWheelDelta();
     if (wheel_delta != 0) {
         int wheel_rotation = evt.GetWheelRotation();
-        if (wheel_rotation > 0)
-            io.MouseWheel = 1.f;
-        else if (wheel_rotation < 0)
-            io.MouseWheel = -1.f;
-        else
-            io.MouseWheel = 0.0f;
+        const float wheel = wheel_rotation > 0 ? 1.f : (wheel_rotation < 0 ? -1.f : 0.f);
+        if (evt.GetWheelAxis() == wxMOUSE_WHEEL_HORIZONTAL) {
+            // wxWidgets horizontal wheel is positive toward the right; ImGui's horizontal wheel is negative toward the right.
+            // When Shift is also held (e.g. macOS converts Shift+Wheel to a horizontal event), feed MouseWheel because
+            // ConfigMacOSXBehaviors is false and ImGui::UpdateMouseWheel swaps MouseWheel -> wheel_x under Shift.
+            if (io.KeyShift)
+                io.MouseWheel = -wheel;
+            else
+                io.MouseWheelH = -wheel;
+        } else {
+            io.MouseWheel = wheel;
+        }
     }
     unsigned buttons = (evt.LeftIsDown() ? 1 : 0) | (evt.RightIsDown() ? 2 : 0) | (evt.MiddleIsDown() ? 4 : 0);
     m_mouse_buttons = buttons;
@@ -673,7 +687,7 @@ void ImGuiWrapper::set_next_window_size(float x, float y, ImGuiCond cond)
 }
 
 /* BBL style widgets */
-bool ImGuiWrapper::bbl_combo_with_filter(const char* label, const std::string& preview_value, const std::vector<std::string>& all_items, std::vector<int>* filtered_items_idx, bool* is_filtered, float item_height)
+bool ImGuiWrapper::bbl_combo_with_filter(const char* label, const std::string& preview_value, const std::vector<std::string>& all_items, std::vector<int>* filtered_items_idx, bool* is_filtered, float item_height, float popup_width)
 {
     ImGuiContext& g = *GImGui;
     const ImGuiStyle& style = g.Style;
@@ -715,8 +729,10 @@ bool ImGuiWrapper::bbl_combo_with_filter(const char* label, const std::string& p
 
     float item_rect_width = ImGui::GetItemRectSize().x;
     float item_rect_height = item_height ? item_height : ImGui::GetItemRectSize().y;
+    // Optional wider popup keeps a side preview inside the list. The closed combo stays item_rect_width.
+    const float popup_w = popup_width > item_rect_width ? popup_width : item_rect_width;
     ImGui::SetNextWindowPos({ CursorPos.x, ImGui::GetItemRectMax().y + 4 * m_style_scaling });
-    ImGui::SetNextWindowSize({ item_rect_width, 0 });
+    ImGui::SetNextWindowSize({ popup_w, 0 });
     if (ImGui::BeginPopup(label))
     {
         ImGuiWindow* popup_window = ImGui::GetCurrentWindow();
@@ -726,7 +742,8 @@ bool ImGuiWrapper::bbl_combo_with_filter(const char* label, const std::string& p
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * m_style_scaling, item_rect_height - g.FontSize) * 0.5f);
         wchar_t ICON_SEARCH = *pattern_buffer != '\0' ? ImGui::TextSearchCloseIcon : ImGui::TextSearchIcon;
         const ImVec2 label_size = ImGui::CalcTextSize(into_u8(ICON_SEARCH).c_str(), nullptr, true);
-        const ImVec2 search_icon_pos(ImGui::GetItemRectMax().x - label_size.x, popup_window->DC.CursorPos.y + style.FramePadding.y);
+        const float search_right = popup_w > item_rect_width + 0.5f ? popup_window->Pos.x + popup_w : ImGui::GetItemRectMax().x;
+        const ImVec2 search_icon_pos(search_right - label_size.x, popup_window->DC.CursorPos.y + style.FramePadding.y);
         ImGui::RenderText(search_icon_pos, into_u8(ICON_SEARCH).c_str());
 
         auto temp = popup_window->DC.CursorPos;
@@ -745,7 +762,7 @@ bool ImGuiWrapper::bbl_combo_with_filter(const char* label, const std::string& p
         popup_window->DC.CursorPos = temp;
 
 
-        ImGui::PushItemWidth(item_rect_width);
+        ImGui::PushItemWidth(popup_w);
         if (is_new_open)
             ImGui::SetKeyboardFocusHere();
         ImGui::InputText("##bbl_combo_with_filter_inputText", pattern_buffer, sizeof(pattern_buffer));
@@ -773,7 +790,7 @@ bool ImGuiWrapper::bbl_combo_with_filter(const char* label, const std::string& p
 
         popup_window->DC.CursorPos.y -= 1 * m_style_scaling;
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1.0f, 1.0f) * m_style_scaling);
-        if (ImGui::BeginListBox("##bbl_combo_with_filter_listBox", { item_rect_width, item_rect_height * 7.75f})) {
+        if (ImGui::BeginListBox("##bbl_combo_with_filter_listBox", { popup_w, item_rect_height * 7.75f})) {
             ImGui::PopStyleVar(2);
             return true;
         }
@@ -1572,13 +1589,14 @@ static bool selectable(const char* label, bool selected, ImGuiSelectableFlags fl
         ImGui::TablePopBackgroundChannel();
 
     // mark a label with a ColorMarkerHovered, if item is hovered
+    // Bound the copy: a menu label at or above 512 bytes must not write past this fixed buffer.
     char marked_label[512]; //255 symbols is not enough for translated string (e.t. to Russian)
     if (hovered || selected) {
-        sprintf(marked_label, "%c%s", ImGui::ColorMarkerHovered, label);
+        snprintf(marked_label, sizeof(marked_label), "%c%s", ImGui::ColorMarkerHovered, label);
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
     }
     else
-        strcpy(marked_label, label);
+        snprintf(marked_label, sizeof(marked_label), "%s", label);
 
     if (flags & ImGuiSelectableFlags_Disabled) ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
     ImGui::RenderTextClipped(text_min, text_max, marked_label, NULL, &label_size, style.SelectableTextAlign, &bb);

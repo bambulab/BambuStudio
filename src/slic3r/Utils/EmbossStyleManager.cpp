@@ -491,7 +491,8 @@ ImFont *StyleManager::create_imgui_font(const std::string &text, double scale, b
                                 ImFontAtlasFlags_NoPowerOfTwoHeight;
 
     const FontProp &font_prop = m_style_cache.style.prop;
-    float font_size = 36;//use fix font size get_imgui_font_size(font_prop, font_file, scale);
+    // A step above the panel labels, and below the previous fixed 36px preview size.
+    float font_size = ImGui::GetFontSize() * 1.4f;
     if (font_size < min_imgui_font_size)
         font_size = min_imgui_font_size;
     if (font_size > max_imgui_font_size)
@@ -620,6 +621,7 @@ const std::string APP_CONFIG_VERTICAL_ALIGN   = "vertical_align";
 const std::string APP_CONFIG_HORIZONTAL_ALIGN = "horizontal_align";
 const std::string APP_CONFIG_FONT_BOLDNESS    = "boldness";
 const std::string APP_CONFIG_FONT_SKEW        = "skew";
+const std::string APP_CONFIG_FONT_CHAR_ROTATION = "char_rotation";
 const std::string APP_CONFIG_FONT_DISTANCE    = "distance";
 const std::string APP_CONFIG_FONT_ANGLE       = "angle";
 const std::string APP_CONFIG_FONT_COLLECTION  = "collection";
@@ -768,6 +770,7 @@ std::optional<StyleManager::Style> load_style(const Section &app_cfg_section)
     read(app_cfg_section, APP_CONFIG_VERTICAL_ALIGN, fp.align.second);
     read(app_cfg_section, APP_CONFIG_FONT_BOLDNESS, fp.boldness);
     read(app_cfg_section, APP_CONFIG_FONT_SKEW, fp.skew);
+    read(app_cfg_section, APP_CONFIG_FONT_CHAR_ROTATION, fp.char_rotation);
     read(app_cfg_section, APP_CONFIG_FONT_DISTANCE, s.distance);
     read(app_cfg_section, APP_CONFIG_FONT_ANGLE, s.angle);
     read(app_cfg_section, APP_CONFIG_FONT_COLLECTION, fp.collection_number);
@@ -797,6 +800,8 @@ void store_style(AppConfig &cfg, const StyleManager::Style &s, unsigned index)
         data[APP_CONFIG_FONT_BOLDNESS] = std::to_string(*fp.boldness);
     if (fp.skew.has_value())
         data[APP_CONFIG_FONT_SKEW] = std::to_string(*fp.skew);
+    if (fp.char_rotation.has_value())
+        data[APP_CONFIG_FONT_CHAR_ROTATION] = std::to_string(*fp.char_rotation);
     if (s.distance.has_value())
         data[APP_CONFIG_FONT_DISTANCE] = std::to_string(*s.distance);
     if (s.angle.has_value())

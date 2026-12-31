@@ -191,10 +191,7 @@ then
     then
         rm -fr build
     fi
-    # Preserve BUILD_ARGS from environment if set
-    if [[ -z "${BUILD_ARGS}" ]]; then
-        BUILD_ARGS=""
-    fi
+    BUILD_ARGS="${STUDIO_BUILD_ARGS}" # extra cmake arguments from the environment
     if [[ -n "${FOUND_GTK3_DEV}" ]]
     then
         BUILD_ARGS="${BUILD_ARGS} -DSLIC3R_GTK=3"

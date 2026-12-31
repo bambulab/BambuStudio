@@ -57,6 +57,18 @@ SideButton::SideButton(wxWindow* parent, wxString text, wxString icon, long stly
     wxWindow::SetLabel(text);
 
     messureSize();
+
+    // wx has already rescaled the font and the min size for the new monitor; adopt that min size
+    // and re-measure, otherwise the cached text size stays at the old scale.
+    Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent &event) {
+        event.Skip();
+        const wxSize scaled = GetMinSize();
+        if (minSize.GetWidth() > 0)
+            minSize.SetWidth(scaled.GetWidth());
+        if (minSize.GetHeight() > 0)
+            minSize.SetHeight(scaled.GetHeight());
+        Rescale();
+    });
 }
 
 void SideButton::SetCornerRadius(double radius)
@@ -327,6 +339,11 @@ void SideButton::messureSize()
 
 void SideButton::mouseDown(wxMouseEvent& event)
 {
+    // This control hand-binds mouse events, and on macOS they still reach a
+    // disabled window, so a greyed-out button would otherwise fire. Swallow the
+    // click when disabled to match Windows.
+    if (!IsThisEnabled())
+        return;
     event.Skip();
     pressedDown = true;
     SetFocus();
@@ -335,6 +352,14 @@ void SideButton::mouseDown(wxMouseEvent& event)
 
 void SideButton::mouseReleased(wxMouseEvent& event)
 {
+    if (!IsThisEnabled()) {
+        // Still drop any capture a prior (enabled) press may have taken, so the
+        // mouse can never get stuck captured if the button was disabled mid-press.
+        if (HasCapture())
+            ReleaseMouse();
+        pressedDown = false;
+        return;
+    }
     event.Skip();
 
     if (HasCapture())

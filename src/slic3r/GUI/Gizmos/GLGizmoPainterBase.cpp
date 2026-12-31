@@ -3,8 +3,6 @@
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosCommon.hpp"
 
-#include <boost/log/trivial.hpp>
-
 #include <GL/glew.h>
 
 #include "slic3r/GUI/GUI_App.hpp"
@@ -19,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <imgui/imgui_internal.h>
+#include "libslic3r/Log.hpp"
 
 namespace Slic3r::GUI {
 
@@ -184,7 +183,7 @@ void GLGizmoPainterBase::render_cursor() const
         if (m_cursor_type == TriangleSelector::SPHERE)
             render_cursor_sphere(trafo_matrices[m_rr.mesh_id]);
         else if (m_cursor_type == TriangleSelector::CIRCLE)
-            render_cursor_circle();
+            render_cursor_circle(trafo_matrices[m_rr.mesh_id]);
         else if (m_cursor_type == TriangleSelector::HEIGHT_RANGE)
             render_cursor_height_range(trafo_matrices[m_rr.mesh_id]);
     }
@@ -192,7 +191,7 @@ void GLGizmoPainterBase::render_cursor() const
 
 
 
-void GLGizmoPainterBase::render_cursor_circle() const
+void GLGizmoPainterBase::render_cursor_circle(const Transform3d& trafo) const
 {
     const auto& p_flat_shader = wxGetApp().get_shader("flat");
     if (!p_flat_shader) {
@@ -233,11 +232,24 @@ void GLGizmoPainterBase::render_cursor_circle() const
     const auto view_matrix = camera.get_view_matrix_for_billboard();
     const auto& proj_matrix = camera.get_projection_matrix();
 
+    // The billboard circle is sized for the orbit target and drawn at near+0.10.
+    // The paint disk sits on the hit, perpendicular to the view. In perspective,
+    // match that disk's on-screen radius: scale by (near + 0.10) / (gui_scale * hit_depth).
+    float cursor_radius = m_cursor_radius;
+    if (camera.get_type() == Camera::EType::Perspective) {
+        const Vec3d  world_hit = trafo * m_rr.hit.cast<double>();
+        const double hit_depth = -(camera.get_view_matrix() * world_hit).z();
+        const double gui_scale = camera.get_gui_scale();
+        const double near_z    = camera.get_near_z();
+        if (hit_depth > 1e-4 && gui_scale > 1e-8 && near_z > 1e-8)
+            cursor_radius = float(m_cursor_radius * (near_z + 0.10) / (gui_scale * hit_depth));
+    }
+
     Transform3d model_matrix{ Transform3d::Identity() };
     model_matrix.data()[3 * 4 + 0] = center.x();
     model_matrix.data()[3 * 4 + 1] = center.y();
-    model_matrix.data()[0 * 4 + 0] = m_cursor_radius;
-    model_matrix.data()[1 * 4 + 1] = m_cursor_radius;
+    model_matrix.data()[0 * 4 + 0] = cursor_radius;
+    model_matrix.data()[1 * 4 + 1] = cursor_radius;
 
     wxGetApp().bind_shader(p_flat_shader);
 
@@ -1512,10 +1524,22 @@ void TriangleSelectorPatch::update_triangles_per_type()
 {
     //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", enter");
     m_triangle_patches.resize((int)EnforcerBlockerType::ExtruderMax + 1);
+    // Reserve per state from an exact count: a flat per-patch guess multiplied by every possible
+    // filament state wastes memory on large meshes.
+    std::vector<size_t> triangles_per_state(m_triangle_patches.size(), 0);
+    for (const auto& triangle : m_triangles) {
+        if (!triangle.valid() || triangle.is_split())
+            continue;
+        int state = (int)triangle.get_state();
+        if (state < 0 || state >= int(m_triangle_patches.size()))
+            state = 0;
+        ++triangles_per_state[state];
+    }
     for (int i = 0; i < m_triangle_patches.size(); i++) {
         auto& patch = m_triangle_patches[i];
         patch.type = (EnforcerBlockerType)i;
-        patch.triangle_indices.reserve(m_triangles.size() / 3);
+        patch.triangle_indices.reserve(triangles_per_state[i] * 3);
+        patch.patch_vertices.reserve(triangles_per_state[i] * 3 * 6);
     }
 
     for (auto& triangle : m_triangles) {
@@ -1798,7 +1822,7 @@ void TriangleSelectorPatch::release_geometry()
     }
     this->clear();
 
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: released geometry")%__LINE__;
+    BOOST_LOG_TRIVIAL(info) << boost::format("released geometry");
 }
 
 void TriangleSelectorPatch::finalize_vertices()

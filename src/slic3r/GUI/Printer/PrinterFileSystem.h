@@ -15,6 +15,7 @@ using nlohmann::json;
 
 #include <functional>
 #include <deque>
+#include "libslic3r/Log.hpp"
 
 wxDECLARE_EVENT(EVT_STATUS_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MODE_CHANGED, wxCommandEvent);
@@ -146,6 +147,7 @@ public:
         boost::uint64_t size = 0;
         int         flags = 0;
         wxBitmap    thumbnail;
+        std::shared_ptr<wxImage> thumbnail_image;
         std::shared_ptr<Download> download;
         std::string local_path;
         std::map<std::string, std::string> metadata;
@@ -302,6 +304,7 @@ private:
                     result = n == 0 ? result : n;
                 }
                 catch (...) {
+                    BOOST_LOG_TRIVIAL(warning) << Slic3r::current_exception_message();
                     result = ERROR_JSON;
                 }
             }
@@ -325,6 +328,7 @@ private:
                     result = n == 0 ? result : n;
                 }
                 catch (...) {
+                    BOOST_LOG_TRIVIAL(warning) << Slic3r::current_exception_message();
                     result = ERROR_JSON;
                 }
             }
