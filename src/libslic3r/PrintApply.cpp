@@ -1342,7 +1342,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             for (ModelVolume *mv : mo->volumes) {
                std::vector<int> volume_extruders = mv->get_extruders(global_features);
                for (int filament_id : volume_extruders) {
-                   if( scarf_seam_type[filament_id - 1] != 0 ) {
+                   // A volume can name a filament past the configured count (as the custom G-code
+                   // check below allows for); treat it as having no scarf seam.
+                   if (filament_id > 0 && size_t(filament_id) <= scarf_seam_type.size() && scarf_seam_type[filament_id - 1] != 0) {
                        return true;
                    }
 
@@ -1352,7 +1354,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             // check layer range
             for (auto layer_range : mo->layer_config_ranges) {
                 if(layer_range.second.has("extruder"))
-                    if (int id = layer_range.second.option("extruder")->getInt(); id > 0 && scarf_seam_type[id - 1] != 0)
+                    if (int id = layer_range.second.option("extruder")->getInt(); id > 0 && size_t(id) <= scarf_seam_type.size() && scarf_seam_type[id - 1] != 0)
                         return true;
             }
 
@@ -1368,7 +1370,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 const CustomGCode::Info &gcode_info = it->second;
                 auto item = gcode_info.gcodes.begin();
                 while (item != gcode_info.gcodes.end()) {
-                    if (item->type == CustomGCode::Type::ToolChange && item->extruder <= scarf_seam_type.size() && scarf_seam_type[item->extruder - 1] != 0)
+                    if (item->type == CustomGCode::Type::ToolChange && item->extruder > 0 && size_t(item->extruder) <= scarf_seam_type.size() && scarf_seam_type[item->extruder - 1] != 0)
                         return true;
                     item++;
                 }
