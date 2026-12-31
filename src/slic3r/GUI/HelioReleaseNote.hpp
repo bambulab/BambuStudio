@@ -181,6 +181,7 @@ private:
     wxString m_lastValidValue = wxEmptyString;
 
     std::string m_material_id;
+    bool m_is_multi_material;
     std::vector<HelioQuery::PrintPriorityOption> m_print_priority_options;
     std::vector<HelioQuery::PrintPriorityOption> m_available_print_priority_options;
     bool m_print_priority_loading{false};
@@ -202,6 +203,7 @@ private:
     Button* buy_now_button{nullptr};
     LinkLabel* helio_wiki_link{nullptr};
 
+    unsigned int m_sliced_layer_count{0};
     int current_action{-1}; //0-simulation 1-optimization
     int support_optimization{0}; //-1-no 0-yes
     int remaining_optimization_times{0};
@@ -223,7 +225,8 @@ private:
     
     int m_original_tooltip_delay{500};
 public:
-    HelioInputDialog(wxWindow *parent = nullptr, const std::string& material_id = "");
+    HelioInputDialog(wxWindow *parent = nullptr, const std::string& material_id = "",
+                     bool is_multi_material = false);
     ~HelioInputDialog();
 
 public:
@@ -343,6 +346,11 @@ private:
     void toggle_learn_more();
     void create_fix_suggestions_section(wxBoxSizer* parent_sizer, const HelioInputDialogTheme& theme);
 };
+
+// True when another modal dialog is running. The automatic Helio results dialog must not
+// be opened then: it would start a nested modal loop that can sit behind the open dialog
+// and leave the app unclickable (#196). Pushes a hint to use "View Summary" instead.
+bool skip_helio_results_for_open_modal();
 
 }} // namespace Slic3r::GUI
 

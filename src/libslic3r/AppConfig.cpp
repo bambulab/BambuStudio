@@ -429,6 +429,11 @@ void AppConfig::set_defaults()
         set("mouse_wheel", "0"); }
 
     // helio options
+    // Residual stress analysis is on by default. The older key
+    // helio_warping_analysis_enabled is no longer read.
+    if (get("helio_residual_stress_enabled").empty())
+        set_bool("helio_residual_stress_enabled", true);
+
     if (get("helio_enable").empty()) {
         set_bool("helio_enable", false);
     }

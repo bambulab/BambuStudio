@@ -5,6 +5,8 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/Layer.hpp"
+#include "libslic3r/Print.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "GUI_Preview.hpp"
@@ -643,7 +645,7 @@ void HelioStatementDialog::create_pat_page()
             wxString tutorial_msg = _L("Add an object to the build plate, select a material and printer that Helio supports, then slice.");
             tutorial_msg += "\n\n";
             wxString hypertext = _L("Supported printers and materials");
-            std::string url = "https://wiki.helioadditive.com/en/supportedprinters";
+            std::string url = HelioQuery::wiki_url("supportedprinters");
             wxGetApp().plater()->get_notification_manager()->push_notification(
                 NotificationType::CustomNotification,
                 NotificationManager::NotificationLevel::HintNotificationLevel,
@@ -837,45 +839,40 @@ void HelioStatementDialog::create_pat_page()
     content_sizer->Add(button_row, 0, wxALIGN_CENTER, 0);
     content_sizer->Add(0, 0, 0, wxTOP, FromDIP(24));
 
-    // Multi-material feature toggle
+    // Warping-analysis feature toggle
     {
-        wxBoxSizer* mm_row = new wxBoxSizer(wxHORIZONTAL);
-        auto* mm_checkbox = new ::CheckBox(page_pat_panel);
+        wxBoxSizer* warping_row = new wxBoxSizer(wxHORIZONTAL);
+        auto* warping_checkbox = new ::CheckBox(page_pat_panel);
 
-        // Read current setting (default: disabled)
-        bool mm_enabled = (wxGetApp().app_config->get("helio_multimaterial_enabled") == "true");
-        mm_checkbox->SetValue(mm_enabled);
+        warping_checkbox->SetValue(wxGetApp().app_config->get_bool("helio_residual_stress_enabled"));
 
-        auto* mm_label = new Label(page_pat_panel, Label::Body_13,
-            _L("Experimental: Enable multi-material support"));
-        mm_label->SetForegroundColour(HELIO_MUTED);
-        mm_label->SetToolTip(_L("When enabled, Helio uses the V3 API with per-slot material mapping for true multi-material prints.\n"
-                                "When disabled, the original V2 single-material API is used."));
+        auto* warping_label = new Label(page_pat_panel, Label::Body_13,
+            _L("Experimental: Enable Residual stress analysis"));
+        warping_label->SetForegroundColour(HELIO_MUTED);
+        warping_label->SetToolTip(_L("When enabled, Helio performs residual stress analysis during simulations."));
 
-        mm_checkbox->Bind(wxEVT_TOGGLEBUTTON, [mm_checkbox](wxCommandEvent& e) {
-            bool enabled = mm_checkbox->GetValue();
-            wxGetApp().app_config->set("helio_multimaterial_enabled", enabled ? "true" : "false");
+        auto save_warping_setting = [warping_checkbox]() {
+            const bool enabled = warping_checkbox->GetValue();
+            wxGetApp().app_config->set_bool("helio_residual_stress_enabled", enabled);
             wxGetApp().app_config->save();
-            BOOST_LOG_TRIVIAL(info) << "helio_multimaterial_enabled set to " << (enabled ? "true" : "false");
-            mm_checkbox->Refresh(false);
-            mm_checkbox->Update();
+            BOOST_LOG_TRIVIAL(info) << "helio_residual_stress_enabled set to " << (enabled ? "true" : "false");
+            warping_checkbox->Refresh(false);
+            warping_checkbox->Update();
+        };
+
+        warping_checkbox->Bind(wxEVT_TOGGLEBUTTON, [save_warping_setting](wxCommandEvent& e) {
+            save_warping_setting();
             e.Skip();
         });
 
-        // Make label clickable too
-        mm_label->Bind(wxEVT_LEFT_DOWN, [mm_checkbox](wxMouseEvent& e) {
-            bool new_value = !mm_checkbox->GetValue();
-            mm_checkbox->SetValue(new_value);
-            wxGetApp().app_config->set("helio_multimaterial_enabled", new_value ? "true" : "false");
-            wxGetApp().app_config->save();
-            BOOST_LOG_TRIVIAL(info) << "helio_multimaterial_enabled set to " << (new_value ? "true" : "false");
-            mm_checkbox->Refresh(false);
-            mm_checkbox->Update();
+        warping_label->Bind(wxEVT_LEFT_DOWN, [warping_checkbox, save_warping_setting](wxMouseEvent&) {
+            warping_checkbox->SetValue(!warping_checkbox->GetValue());
+            save_warping_setting();
         });
 
-        mm_row->Add(mm_checkbox, 0, wxALIGN_CENTER_VERTICAL, 0);
-        mm_row->Add(mm_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
-        content_sizer->Add(mm_row, 0, wxALIGN_CENTER, 0);
+        warping_row->Add(warping_checkbox, 0, wxALIGN_CENTER_VERTICAL, 0);
+        warping_row->Add(warping_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        content_sizer->Add(warping_row, 0, wxALIGN_CENTER, 0);
     }
 
     content_sizer->Add(0, 0, 0, wxTOP, FromDIP(24));
@@ -1426,9 +1423,10 @@ void HelioInputDialog::update_mode_card_styling(int selected_action)
     // Check badges removed - using colored/greyscale icons instead
 }
 
- HelioInputDialog::HelioInputDialog(wxWindow *parent /*= nullptr*/, const std::string& material_id /*= ""*/)
+ HelioInputDialog::HelioInputDialog(wxWindow *parent /*= nullptr*/, const std::string& material_id /*= ""*/,
+                                     bool is_multi_material)
     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, wxString("Helio Additive"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX),
-      m_material_id(material_id)
+      m_material_id(material_id), m_is_multi_material(is_multi_material)
 {
     shared_ptr = std::make_shared<int>(0);
     auto theme = get_theme();
@@ -1882,7 +1880,7 @@ void HelioInputDialog::update_mode_card_styling(int selected_action)
     buy_now_button->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_ARROW); });
     buy_now_button->Hide();
 
-    buy_now_link = new LinkLabel(card_account_status, _L("Manage Account"), "https://wiki.helioadditive.com/");
+    buy_now_link = new LinkLabel(card_account_status, _L("Manage Account"), HelioQuery::wiki_url("home"));
     buy_now_link->SeLinkLabelFColour(wxColour(175, 124, 255));
 #ifdef __WXMSW__
     buy_now_link->SeLinkLabelBColour(card_account_status->GetBackgroundColour());
@@ -1966,7 +1964,8 @@ void HelioInputDialog::update_mode_card_styling(int selected_action)
     auto outerwall = create_print_priority_combo(card_optimization_settings);
 
     auto plater = Slic3r::GUI::wxGetApp().plater();
-    int layer_count = plater ? plater->get_gcode_layers_count() : 0;
+    m_sliced_layer_count = plater ? plater->get_sliced_layers_count() : 0;
+    int layer_count = static_cast<int>(m_sliced_layer_count);
     wxBoxSizer* layers_to_optimize_item = create_input_optimize_layers(card_optimization_settings, layer_count);
 
     std::map<int, wxString> config_limits;
@@ -2106,7 +2105,7 @@ void HelioInputDialog::update_mode_card_styling(int selected_action)
     last_tid_panel->Fit();
 
     /*helio wiki - placed inside simulation card for simulation mode*/
-    helio_wiki_link = new LinkLabel(card_simulation, _L("Click for more details"), wxGetApp().app_config->get("language") =="zh_CN"? "https://wiki.helioadditive.com/zh/home" : "https://wiki.helioadditive.com/en/home");
+    helio_wiki_link = new LinkLabel(card_simulation, _L("Click for more details"), HelioQuery::wiki_url("home"));
     helio_wiki_link->SeLinkLabelFColour(theme.purple);
 #ifdef __WXMSW__
     helio_wiki_link->SeLinkLabelBColour(card_simulation->GetBackgroundColour());
@@ -2243,7 +2242,7 @@ void HelioInputDialog::update_action(int action)
         panel_pay_optimization->Hide();
         panel_optimization->Hide();
         m_button_confirm->Enable();
-        helio_wiki_link->setLinkUrl(wxGetApp().app_config->get("language") == "zh_CN" ? "https://wiki.helioadditive.com/zh/home" : "https://wiki.helioadditive.com/en/home");
+        helio_wiki_link->setLinkUrl(HelioQuery::wiki_url("home"));
 
         BOOST_LOG_TRIVIAL(info) << "last simulation trace id:" << Slic3r::HelioQuery::last_simulation_trace_id;
 
@@ -2380,7 +2379,7 @@ void HelioInputDialog::update_action(int action)
         panel_simulation->Hide();
         buy_now_link->Show();
         buy_now_button->Show();
-        helio_wiki_link->setLinkUrl(wxGetApp().app_config->get("language") == "zh_CN" ? "https://wiki.helioadditive.com/zh/optimization/quick-start" : "https://wiki.helioadditive.com/en/optimization/quick-start");
+        helio_wiki_link->setLinkUrl(HelioQuery::wiki_url("bambu-studio"));
 
         if (support_optimization == 0) {
             panel_pay_optimization->Hide();
@@ -2411,10 +2410,27 @@ void HelioInputDialog::update_action(int action)
                 Fit();
             }
 
-            /*force use Slicer default when preset has layer height < 0.2*/
-            auto edited_preset = wxGetApp().preset_bundle->prints.get_edited_preset().config;
-            auto layer_height = edited_preset.option<ConfigOptionFloat>("layer_height")->value;
-            if (layer_height < 0.2) {
+            /*force use Slicer default when the current plate uses a layer height < 0.2*/
+            // Use the layers the current plate was really sliced with, so object overrides,
+            // height range modifiers and variable layer height count. The first layer
+            // (initial_layer_print_height) is skipped. With precise_z_height the last 5 layers
+            // are skipped too, because the slicer shrinks them to fit the object height.
+            // Fall back to the global preset when the plate has no sliced objects.
+            double layer_height = std::numeric_limits<double>::max();
+            for (const PrintObject* object : wxGetApp().plater()->get_partplate_list().get_current_fff_print().objects()) {
+                if (!object->is_step_done(posSlice))
+                    continue;
+                const size_t layer_count = object->layers().size();
+                const size_t last = object->config().precise_z_height.value ? (layer_count > 5 ? layer_count - 5 : 0) : layer_count;
+                for (size_t i = 1; i < last; ++i)
+                    layer_height = std::min(layer_height, object->layers()[i]->height);
+            }
+            if (layer_height == std::numeric_limits<double>::max()) {
+                auto edited_preset = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+                layer_height = edited_preset.option<ConfigOptionFloat>("layer_height")->value;
+            }
+            // Layer heights are differences of accumulated Z values, so a 0.2 layer can be 0.19999...
+            if (layer_height < 0.2 - EPSILON) {
                 only_advanced_settings = true;
                 use_advanced_settings = true;
                 m_combo_items["limits"]->SetSelection(LIMITS_SLICER_DEFAULT);
@@ -2456,7 +2472,7 @@ void HelioInputDialog::show_advanced_mode()
 
 void HelioInputDialog::on_unlimited_click(wxMouseEvent& e)
 {
-    wxString url = "https://wiki.helioadditive.com/en/policies/fair";
+    wxString url = HelioQuery::wiki_url("fair-use-policy");
     wxLaunchDefaultBrowser(url);
     e.Skip();
 }
@@ -2592,7 +2608,7 @@ wxBoxSizer* HelioInputDialog::create_input_optimize_layers(wxWindow* parent, int
     wxColour input_bg_color = theme.card2;
     wxColour disabled_bg = wxColour(30, 35, 45);
     StateColor input_bg(std::pair<wxColour, int>(disabled_bg, StateColor::Disabled), std::pair<wxColour, int>(input_bg_color, StateColor::Enabled));
-    auto layer_range_checker = TextInputValChecker::CreateIntRangeChecker(0, layer_count);
+    auto layer_range_checker = TextInputValChecker::CreateIntRangeChecker(layer_count > 0 ? 1 : 0, layer_count);
     wxColour error_bg = wxColour(80, 40, 50);
 
     // Equal-sized layer inputs
@@ -2611,7 +2627,7 @@ wxBoxSizer* HelioInputDialog::create_input_optimize_layers(wxWindow* parent, int
     });
     m_layer_min_item->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
     m_layer_min_item->GetTextCtrl()->SetMaxLength(10);
-    m_layer_min_item->GetTextCtrl()->SetLabel("2");
+    m_layer_min_item->GetTextCtrl()->SetLabel(layer_count > 1 ? "2" : (layer_count == 1 ? "1" : "0"));
     m_layer_min_item->SetValCheckers({layer_range_checker});
     m_layer_min_item->SetToolTip(layers_tooltip);
     m_layer_min_item->GetTextCtrl()->SetToolTip(layers_tooltip);
@@ -2800,7 +2816,7 @@ void HelioInputDialog::fetch_print_priority_options()
     }
 
     // Check cache first
-    auto cached_options = HelioQuery::get_cached_print_priority_options(m_material_id);
+    auto cached_options = HelioQuery::get_cached_print_priority_options(m_material_id, m_is_multi_material);
     if (!cached_options.empty()) {
         m_print_priority_options = cached_options;
         update_print_priority_dropdown();
@@ -2857,7 +2873,8 @@ void HelioInputDialog::fetch_print_priority_options()
                     }
                 });
             }
-        }
+        },
+        m_is_multi_material
     );
 }
 
@@ -2995,6 +3012,20 @@ Slic3r::HelioQuery::OptimizationInput HelioInputDialog::get_optimization_input(b
         data.layers_to_optimize[1] = temp;
     }
 
+    auto* plater = wxGetApp().plater();
+    const unsigned int current_count = plater ? plater->get_sliced_layers_count() : 0;
+    if (m_sliced_layer_count == 0 || current_count != m_sliced_layer_count) {
+        wxMessageBox(_L("Please slice the current plate again and reopen Helio to obtain its optimization layer range."),
+                     _L("Helio"), wxOK | wxICON_WARNING, this);
+        return data;
+    }
+    if (data.layers_to_optimize[0] < 1 ||
+        data.layers_to_optimize[1] > static_cast<int>(current_count)) {
+        wxMessageBox(_L("The optimization layer range must be within the current plate's sliced layers."),
+                     _L("Helio"), wxOK | wxICON_WARNING, this);
+        return data;
+    }
+
     // Check Limits selection - only read velocity/volumetric speed when "Slicer default" is selected
     int limits_selection = m_combo_items["limits"]->GetSelection();
     if (limits_selection == LIMITS_SLICER_DEFAULT) {
@@ -3065,7 +3096,7 @@ HelioPatNotEnoughDialog::HelioPatNotEnoughDialog(wxWindow* parent /*= nullptr*/)
     text->SetMaxSize(wxSize(FromDIP(450), -1));
     text->Wrap(FromDIP(450));
 
-    auto helio_wiki_link = new LinkLabel(this, _L("Click for more details"), wxGetApp().app_config->get("language") =="zh_CN"? "https://wiki.helioadditive.com/zh/home" : "https://wiki.helioadditive.com/en/home");
+    auto helio_wiki_link = new LinkLabel(this, _L("Click for more details"), HelioQuery::wiki_url("home"));
     helio_wiki_link->SeLinkLabelFColour(wxColour(0, 174, 66));
 #ifdef __WXMSW__
     helio_wiki_link->SeLinkLabelBColour(GetBackgroundColour());
@@ -3270,7 +3301,7 @@ HelioRatingDialog::HelioRatingDialog(wxWindow *parent, int original, int optimiz
 
     /*helio wiki*/
     auto helio_wiki_link = new LinkLabel(this, _L("Click for more details"),
-                                    wxGetApp().app_config->get("language") == "zh_CN" ? "https://wiki.helioadditive.com/zh/home" : "https://wiki.helioadditive.com/en/home");
+                                    HelioQuery::wiki_url("home"));
     helio_wiki_link->SeLinkLabelFColour(wxColour(175, 124, 255));
 #ifdef __WXMSW__
     helio_wiki_link->SeLinkLabelBColour(GetBackgroundColour());
@@ -4183,7 +4214,7 @@ void HelioSimulationResultsDialog::create_fix_suggestions_section(wxBoxSizer* pa
         auto link1 = new Label(m_learn_more_content, Label::Body_13, _L("Helio Flowchart"));
         link1->SetForegroundColour(theme.purple);
         link1->Bind(wxEVT_LEFT_DOWN, [](wxMouseEvent& e) {
-            wxLaunchDefaultBrowser("https://wiki.helioadditive.com/en/flowchart");
+            wxLaunchDefaultBrowser(HelioQuery::wiki_url("print-debugging-flow-chart"));
         });
         link1->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_HAND); });
         link1->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_ARROW); });
@@ -4194,7 +4225,7 @@ void HelioSimulationResultsDialog::create_fix_suggestions_section(wxBoxSizer* pa
             auto link2 = new Label(m_learn_more_content, Label::Body_13, _L("Fixing cold prints"));
             link2->SetForegroundColour(theme.purple);
             link2->Bind(wxEVT_LEFT_DOWN, [](wxMouseEvent& e) {
-                wxLaunchDefaultBrowser("https://wiki.helioadditive.com/en/simulation/how-tos/fixing-cold-prints");
+                wxLaunchDefaultBrowser(HelioQuery::wiki_url("fixing-cold-prints"));
             });
             link2->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_HAND); });
             link2->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_ARROW); });
@@ -4240,6 +4271,30 @@ void HelioSimulationResultsDialog::on_view_details(wxMouseEvent& event)
 
 void HelioSimulationResultsDialog::on_dpi_changed(const wxRect &suggested_rect)
 {
+}
+
+bool skip_helio_results_for_open_modal()
+{
+    bool modal_open = false;
+    for (wxWindowList::compatibility_iterator node = wxTopLevelWindows.GetFirst(); node; node = node->GetNext()) {
+        auto* dialog = dynamic_cast<wxDialog*>(node->GetData());
+        if (dialog && dialog->IsModal() && dialog->IsShown()) {
+            modal_open = true;
+            break;
+        }
+    }
+    if (!modal_open)
+        return false;
+
+    BOOST_LOG_TRIVIAL(info) << "Helio results dialog not opened: another modal dialog is open";
+    // The result is already on the plate; the Thermal Index legend's "View Summary" opens it.
+    if (wxGetApp().plater() && wxGetApp().plater()->get_notification_manager()) {
+        wxGetApp().plater()->get_notification_manager()->push_notification(
+            NotificationType::CustomNotification,
+            NotificationManager::NotificationLevel::HintNotificationLevel,
+            into_u8(_L("Helio results are ready. Click \"View Summary\" in the Thermal Index legend to see them.")));
+    }
+    return true;
 }
 
 }} // namespace Slic3r::GUI

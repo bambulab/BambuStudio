@@ -7278,6 +7278,14 @@ bool Tab::select_preset(
                 %technology_changed  % canceled;
     }
 
+    // Helio: cancel before the printer preset is replaced. Plater::on_config_change() also cancels, but it
+    // runs only after the switch and not on every path that selects a printer preset. Once Helio is stopped
+    // here that later check no longer sees it, so drop the slices of the old printer here as it does.
+    if (!canceled && printer_tab && (delete_current || m_presets->get_edited_preset().name != preset_name)) {
+        if (auto* plater = wxGetApp().plater(); plater != nullptr && plater->stop_helio_process())
+            plater->get_partplate_list().invalid_all_slice_result();
+    }
+
     BOOST_LOG_TRIVIAL(info) << boost::format("before delete action, canceled %1%, delete_current %2%") %canceled %delete_current;
     bool        delete_third_printer = false;
     std::deque<Preset> filament_presets;

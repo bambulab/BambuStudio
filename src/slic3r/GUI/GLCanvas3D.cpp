@@ -6343,10 +6343,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         else if (evt.LeftUp() && !m_mouse.rotating && !m_mouse.panning && m_picking_enabled && !m_hover_plate_idxs.empty() && (m_canvas_type == CanvasView3D) && !is_layers_editing_enabled())
         {
                 int hover_idx = m_hover_plate_idxs.front();
-                wxGetApp().plater()->select_plate_by_hover_id(hover_idx);
+                const int result = wxGetApp().plater()->select_plate_by_hover_id(hover_idx);
                 //wxGetApp().plater()->get_partplate_list().select_plate_view();
                 //deselect all the objects
-                if (m_gizmos.get_current_type() != GLGizmosManager::MeshBoolean && m_hover_volume_idxs.empty()) {
+                if (result == 0 && m_gizmos.get_current_type() != GLGizmosManager::MeshBoolean && m_hover_volume_idxs.empty()) {
                     bool ignore = false;
 
                     auto mo                 = get_selected_model_object(*this);
@@ -6388,12 +6388,18 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             }
 
             //BBS change plate selection
+            bool plate_switch_rejected = false;
             if (!m_hover_plate_idxs.empty() && (m_canvas_type == CanvasView3D) && !m_mouse.dragging) {
                 int hover_idx = m_hover_plate_idxs.front();
-                wxGetApp().plater()->select_plate_by_hover_id(hover_idx, true);
-                if (m_hover_volume_idxs.empty())
-                    deselect_all();
-                render();
+                auto* plater = wxGetApp().plater();
+                // Preflight the plate itself so a refused switch never opens the plate menu.
+                plate_switch_rejected = !plater->can_select_plate(hover_idx / PartPlate::GRABBER_COUNT);
+                if (!plate_switch_rejected) {
+                    plater->select_plate_by_hover_id(hover_idx, true);
+                    if (m_hover_volume_idxs.empty())
+                        deselect_all();
+                    render();
+                }
             }
 
             Vec2d logical_pos = pos.cast<double>();
@@ -6402,7 +6408,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             logical_pos = logical_pos.cwiseQuotient(Vec2d(factor, factor));
 #endif // ENABLE_RETINA_GL
 
-            if (!m_mouse.ignore_right_up && m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined) {
+            if (!plate_switch_rejected && !m_mouse.ignore_right_up && m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined) {
                 //BBS post right click event
                 if (!m_hover_plate_idxs.empty()) {
                     post_event(RBtnPlateEvent(EVT_GLCANVAS_PLATE_RIGHT_CLICK, { logical_pos, m_hover_plate_idxs.front() }));

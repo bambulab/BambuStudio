@@ -2201,6 +2201,8 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
             _(L("When the infill pattern is 3D Honeycomb, Honeycomb, or Gyroid, the printer produces significant vibration and noise when printing at high acceleration. It is recommended to reduce the infill acceleration.")),
             PrintStateBase::SlicingInfillHighAccelNoise);
+    // sliced_layer_count comes from the processor's actual emitted layers.
+    // m_layer_count is an estimate used by placeholders and may include skipped layers.
     print->set_done(psGCodeExport);
     //BBS: set enable_label_object
     result->label_object_enabled = m_enable_label_object;

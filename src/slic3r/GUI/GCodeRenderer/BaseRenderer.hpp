@@ -44,11 +44,20 @@ namespace Slic3r {
                 ThermalIndexMin,
                 ThermalIndexMax,
                 ThermalIndexMean,
+                WarpageRisk,
+                WarpageHullShrinkage,
                 // end helio
                 // Preserve existing shader view IDs.
                 Objects,
                 Count
             };
+
+            inline bool is_warpage_view(EViewType type) {
+                return type == EViewType::WarpageRisk || type == EViewType::WarpageHullShrinkage;
+            }
+            inline size_t warpage_index(EViewType type) {
+                return size_t(type) - size_t(EViewType::WarpageRisk);
+            }
 
             struct ExtruderFilament
             {
@@ -174,6 +183,7 @@ namespace Slic3r {
                 // helio
                 static const std::vector<ColorRGBA> Default_Range_Colors;
                 static const std::vector<ColorRGBA> Thermal_Index_Range_Colors;
+                static const std::vector<ColorRGBA> Warpage_Range_Colors;
                 // end helio
                 static const Color              Wipe_Color;
                 static const Color              Neutral_Color;
@@ -468,6 +478,8 @@ namespace Slic3r {
                 Range thermal_index_max{ -100.0f, 100.0f, BaseRenderer::Thermal_Index_Range_Colors };
                 // Color mapping by thermal index mean
                 Range thermal_index_mean{ -100.0f, 100.0f, BaseRenderer::Thermal_Index_Range_Colors };
+                // Color mapping by residual stress index and hull shrinkage index
+                Range warpage{ 0.0f, 1.0f, BaseRenderer::Warpage_Range_Colors };
                 // end helio
 
                 void reset() {
@@ -483,6 +495,7 @@ namespace Slic3r {
                     thermal_index_min.reset();
                     thermal_index_max.reset();
                     thermal_index_mean.reset();
+                    warpage.reset();
                     // end helio
                 }
             };

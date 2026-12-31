@@ -103,6 +103,8 @@ public:
     using Logger       = std::function<void(const SupportDataLoadAttempt&)>;
 
     static constexpr int MAX_ATTEMPTS_PER_PAGE = 4;
+    // Full restarts of the page walk when the total page count changes mid-load.
+    static constexpr int MAX_PAGINATION_RESTARTS = 2;
 
     explicit SupportDataCatalogStore(SupportDataCatalogKind kind);
 
@@ -166,22 +168,28 @@ public:
     using RetrySleeper = SupportDataCatalogStore::RetrySleeper;
     using Logger       = SupportDataCatalogStore::Logger;
 
+    // A forced refresh for the source that is already loading returns false but is
+    // not dropped: run() starts it when the load in flight ends.
     bool try_begin(const std::string& api_url, const std::string& api_key, bool force_refresh = false,
                    std::uint64_t* generation = nullptr);
     bool run(std::uint64_t generation, const PageFetcher& fetcher,
              const RetrySleeper& sleeper = RetrySleeper(), const Logger& logger = Logger());
+    // Drops both catalogs at once and revokes a load in flight (token or region change).
+    void invalidate();
     SupportDataCatalogPairView view() const;
     std::uint64_t active_generation() const;
 
 private:
     bool is_active_locked(std::uint64_t generation) const noexcept;
-    void fail_active(std::uint64_t generation, std::string error);
+    // Returns true when a queued forced refresh replaces the failure: run() must load again.
+    bool fail_active(std::uint64_t generation, std::string error);
 
     mutable std::mutex         m_mutex;
     std::string                m_api_url;
     std::string                m_api_key;
     std::uint64_t              m_generation{0};
     bool                       m_loading{false};
+    bool                       m_pending_refresh{false};
     SupportDataCatalogPairView m_view;
 };
 

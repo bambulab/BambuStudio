@@ -219,13 +219,30 @@ void BackgroundSlicingProcess::process_fff()
 		evt.SetInt((int)(m_fff_print->step_state_with_timestamp(PrintStep::psSlicingFinished).timestamp));
 		wxQueueEvent(GUI::wxGetApp().mainframe->m_plater, evt.Clone());
 
-		m_temp_output_path = this->get_current_plate()->get_tmp_gcode_path();
+		// A completed Helio optimization keeps its printable artifact separate from
+		// the annotated preview and the original temporary G-code. Resolve the
+		// plate's canonical printable file before exporting or uploading it.
+		m_temp_output_path = this->get_current_plate()->get_gcode_filename();
 		if (! m_export_path.empty()) {
 			BOOST_LOG_TRIVIAL(info) << boost::format("export gcode from %1% directly to %2%")%m_temp_output_path %m_export_path;
 		}
 		else {
-			m_fff_print->export_gcode_from_previous_file(m_temp_output_path, m_gcode_result, [this](const ThumbnailsParams& params) { return this->render_thumbnails(params); });
-			BOOST_LOG_TRIVIAL(info) << boost::format("export_gcode_from_previous_file from %1% finished")% m_temp_output_path;
+			// Parse the annotated artifact for display; exports still use m_temp_output_path.
+            const std::string preview_path = this->get_current_plate()->get_gcode_result()->filename;
+            auto thumbnail_cb = [this](const ThumbnailsParams& params) { return this->render_thumbnails(params); };
+            bool preview_loaded = false;
+            if (preview_path != m_temp_output_path) {
+                try {
+                    m_fff_print->export_gcode_from_previous_file(preview_path, m_gcode_result, thumbnail_cb);
+                    preview_loaded = m_gcode_result->moves.size() > 1; // The first move is a placeholder.
+                } catch (const Slic3r::RuntimeError& e) {
+                    BOOST_LOG_TRIVIAL(warning) << e.what();
+                }
+            }
+            // A corrupt preview must not block the plate: load the printable file instead.
+            if (!preview_loaded)
+                m_fff_print->export_gcode_from_previous_file(m_temp_output_path, m_gcode_result, thumbnail_cb);
+			BOOST_LOG_TRIVIAL(info) << boost::format("export_gcode_from_previous_file from %1% finished")% preview_path;
 		}
 	}
 	else {
@@ -893,6 +910,7 @@ void BackgroundSlicingProcess::finalize_gcode()
         GCodeProcessorResult&& reparsed = processor.extract_result();
         m_gcode_result->moves      = std::move(reparsed.moves);
         m_gcode_result->lines_ends = std::move(reparsed.lines_ends);
+        m_gcode_result->sliced_layer_count = reparsed.sliced_layer_count;
     }
 
     m_print->set_status(100, _utf8(L("Successfully executed post-processing script")));

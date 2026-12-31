@@ -60,6 +60,10 @@ namespace
             return _u8L("Thermal Index (max)");
         else if (view_type == Slic3r::GUI::gcode::EViewType::ThermalIndexMean)
             return _u8L("Thermal Index (mean)");
+        else if (view_type == Slic3r::GUI::gcode::EViewType::WarpageRisk)
+            return _u8L("Residual Stress Index");
+        else if (view_type == Slic3r::GUI::gcode::EViewType::WarpageHullShrinkage)
+            return _u8L("Hull Shrinkage Index");
         // end helio
         return "";
     }
@@ -175,6 +179,15 @@ namespace Slic3r
                 decode_color_to_float_array("#ADFF04"),
                 decode_color_to_float_array("#76FF01"),
                 decode_color_to_float_array("#00FF00")    // reddish
+            } };
+
+            // Residual stress index and hull shrinkage index: green (low) to red (high)
+            const std::vector<ColorRGBA> BaseRenderer::Warpage_Range_Colors{ {
+                { 30 / 255.f, 180 / 255.f, 60 / 255.f, 1.f },
+                { 140 / 255.f, 190 / 255.f, 40 / 255.f, 1.f },
+                { 220 / 255.f, 180 / 255.f, 30 / 255.f, 1.f },
+                { 230 / 255.f, 100 / 255.f, 20 / 255.f, 1.f },
+                { 200 / 255.f, 20 / 255.f, 20 / 255.f, 1.f }
             } };
 
             const std::vector<ColorRGBA> BaseRenderer::Thermal_Index_Range_Colors{ {
@@ -1264,7 +1277,7 @@ namespace Slic3r
             {
                 if (m_view_type == EViewType::ThermalIndexMin ||
                     m_view_type == EViewType::ThermalIndexMax ||
-                    m_view_type == EViewType::ThermalIndexMean)
+                    m_view_type == EViewType::ThermalIndexMean || is_warpage_view(m_view_type))
                     return true;
                 return false;
             }
@@ -1918,10 +1931,10 @@ namespace Slic3r
                         for (int i = 0; i < view_type_items.size(); i++) {
                             if (view_type_items[i] == EViewType::ThermalIndexMean) {
                                 m_view_type_sel = i;
+                                set_view_type(EViewType::ThermalIndexMean);
                                 break;
                             }
                         }
-                        set_view_type(EViewType::ThermalIndexMean);
                         wxGetApp().plater()->get_notification_manager()->close_notification_of_type(NotificationType::HelioSlicingError);
                         m_helio_slice_map_oks[curr_plate_index] = true;
                     }
@@ -2382,6 +2395,9 @@ namespace Slic3r
                     break;
                 }
                 // helio
+                case EViewType::WarpageRisk:
+                case EViewType::WarpageHullShrinkage:
+                    imgui.title(get_view_type_string(m_view_type)); break;
                 case EViewType::ThermalIndexMin: { imgui.title(_u8L("Thermal Index (min)")); break; }
                 case EViewType::ThermalIndexMax: { imgui.title(_u8L("Thermal Index (max)")); break; }
                 case EViewType::ThermalIndexMean: { imgui.title(_u8L("Thermal Index (mean)")); break; }
@@ -2765,6 +2781,9 @@ namespace Slic3r
                     break;
                 }
                 // helio
+                case EViewType::WarpageRisk:
+                case EViewType::WarpageHullShrinkage:
+                    append_range(m_p_extrusions->ranges.warpage, 4); break;
                 case EViewType::ThermalIndexMin:
                 case EViewType::ThermalIndexMax:
                 case EViewType::ThermalIndexMean: {
@@ -3808,6 +3827,12 @@ namespace Slic3r
                     _max = m_p_extrusions->ranges.temperature.max;
                     return true;
                 }
+                case EViewType::WarpageRisk:
+                case EViewType::WarpageHullShrinkage:
+                {
+                    const auto& range = m_p_extrusions->ranges.warpage;
+                    _min = range.min; _max = range.max; return true;
+                }
                 case EViewType::ThermalIndexMin: {
                     _min = m_p_extrusions->ranges.thermal_index_min.min;
                     _max = m_p_extrusions->ranges.thermal_index_min.max;
@@ -3916,34 +3941,41 @@ namespace Slic3r
                 options_items.push_back(EMoveType::Seam);
             }
 
-            void BaseRenderer::update_thermal_options(bool add) {
-
-                if (add) {
-                    for (int i = view_type_items.size() - 1; i >= 0; i--) {
-                        if (view_type_items[i] == EViewType::ThermalIndexMean) {
-                            return;
-                        }
-                    }
-                    view_type_items.pop_back();//delete EViewType::FilamentId
-                    auto index = view_type_items.size();
-
-                    view_type_items.push_back(EViewType::ThermalIndexMin);
-                    view_type_items.push_back(EViewType::ThermalIndexMax);
-                    view_type_items.push_back(EViewType::ThermalIndexMean);
-                    for (int i = index; i < view_type_items.size(); i++) {
-                        ImageName temp = { get_view_type_string(view_type_items[i]), m_helio_icon_texture, m_helio_icon_dark_texture };
-                        view_type_image_names.push_back(temp);
-                    }
-                    view_type_items.push_back(EViewType::FilamentId);
-                }
-                else {
-                    for (int i = view_type_items.size() - 1; i >= 0; i--) {
-                        if (view_type_items[i] == EViewType::ThermalIndexMean || view_type_items[i] == EViewType::ThermalIndexMin || view_type_items[i] == EViewType::ThermalIndexMax) {
-                            view_type_items.erase(view_type_items.begin() + i);
-                            view_type_image_names.erase(view_type_image_names.begin() + i);
-                        }
+            void BaseRenderer::update_thermal_options(bool add)
+            {
+                for (int i = int(view_type_items.size()) - 1; i >= 0; --i) {
+                    const auto type = view_type_items[i];
+                    if ((type >= EViewType::ThermalIndexMin && type <= EViewType::ThermalIndexMean) ||
+                        is_warpage_view(type)) {
+                        view_type_items.erase(view_type_items.begin() + i);
+                        view_type_image_names.erase(view_type_image_names.begin() + i);
                     }
                 }
+                auto append = [this](EViewType type) {
+                    // FilamentId is an internal option and stays last, without an image entry.
+                    auto it = std::find(view_type_items.begin(), view_type_items.end(), EViewType::FilamentId);
+                    const auto index = std::distance(view_type_items.begin(), it);
+                    view_type_items.insert(it, type);
+                    view_type_image_names.insert(view_type_image_names.begin() + index,
+                        {get_view_type_string(type), m_helio_icon_texture, m_helio_icon_dark_texture});
+                };
+                // List the Thermal Index views only when the G-code has thermal data.
+                if (add && m_gcode_result && m_gcode_result->has_thermal_index) {
+                    append(EViewType::ThermalIndexMin);
+                    append(EViewType::ThermalIndexMax);
+                    append(EViewType::ThermalIndexMean);
+                }
+                if (m_gcode_result) {
+                    for (const auto type : { EViewType::WarpageRisk, EViewType::WarpageHullShrinkage })
+                        if (m_gcode_result->has_warpage[warpage_index(type)])
+                            append(type);
+                }
+                if (is_helio_option() &&
+                    std::find(view_type_items.begin(), view_type_items.end(), m_view_type) == view_type_items.end())
+                    update_default_view_type();
+                const auto selected = std::find(view_type_items.begin(), view_type_items.end(), m_view_type);
+                if (selected != view_type_items.end())
+                    m_view_type_sel = std::distance(view_type_items.begin(), selected);
             }
 
             GCodeWindow::GCodeWindow()
@@ -4588,6 +4620,16 @@ namespace Slic3r
                         break;
                     }
                     // helio
+                    case EViewType::WarpageRisk:
+                    case EViewType::WarpageHullShrinkage:
+                    {
+                        const float value = m_curr_move.warpage_values()[warpage_index(view_type)];
+                        const std::string label = ImGui::ColorMarkerStart + get_view_type_string(view_type) + ": " + ImGui::ColorMarkerEnd;
+                        if (std::isfinite(value)) sprintf(buf, "%s%.4f", label.c_str(), value);
+                        else sprintf(buf, "%s%s", label.c_str(), _u8L("N/A").c_str());
+                        draw_field(buf);
+                        break;
+                    }
                     case EViewType::ThermalIndexMin:
                     case EViewType::ThermalIndexMax:
                     case EViewType::ThermalIndexMean:
@@ -4684,6 +4726,7 @@ namespace Slic3r
 
             ColorRGBA Range::get_color_at(float value, EType type) const
             {
+                if (!std::isfinite(value)) return ColorRGBA::GRAY();
                 float       global_t = 0.0f;
                 const float step = step_size(type);
                 float       _min = min;
