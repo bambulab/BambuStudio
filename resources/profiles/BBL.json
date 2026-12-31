@@ -7288,6 +7288,10 @@
             "sub_path": "filament/Bambu Support W @BBL X2D 0.4 nozzle.json"
         },
         {
+            "name": "Fillamentum NonOilen @BBL H2C 0.4 nozzle",
+            "sub_path": "filament/Fillamentum NonOilen @BBL H2C 0.4 nozzle.json"
+        },
+        {
             "name": "Generic PLA @base",
             "sub_path": "filament/Generic PLA @base.json"
         },
@@ -10426,6 +10430,10 @@
         {
             "name": "0.20mm High Quality @BBL X2D",
             "sub_path": "process/0.20mm High Quality @BBL X2D.json"
+        },
+        {
+            "name": "0.20mm NonOilen @BBL H2C",
+            "sub_path": "process/0.20mm NonOilen @BBL H2C.json"
         },
         {
             "name": "0.20mm Standard @BBL H2C",

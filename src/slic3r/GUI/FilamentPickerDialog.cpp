@@ -373,7 +373,7 @@ void FilamentPickerDialog::SetupLabelsContent(const FilamentColor &fila_color, c
         // Try to get additional color code information
         if (m_cur_color_codes) {
             FilamentColorCode *color_code = m_cur_color_codes->GetColorCode(fila_color);
-            if (color_code) {
+            if (color_code && !color_code->GetFilaColorCode().IsEmpty()) {
                 m_label_preview_idx->SetLabel(wxString::Format("(%s)", color_code->GetFilaColorCode()));
             }
         }
@@ -542,7 +542,8 @@ void FilamentPickerDialog::UpdatePreview(const FilamentColorCode& color_code)
 
     // Update preview labels
     m_label_preview_color->SetLabel(color_code.GetFilaColorName());
-    m_label_preview_idx->SetLabel(wxString::Format("(%s)", color_code.GetFilaColorCode()));
+    m_label_preview_idx->SetLabel(color_code.GetFilaColorCode().IsEmpty() ? wxString() :
+                                  wxString::Format("(%s)", color_code.GetFilaColorCode()));
     Layout();
 }
 
