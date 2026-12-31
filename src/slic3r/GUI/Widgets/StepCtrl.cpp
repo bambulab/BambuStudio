@@ -263,7 +263,7 @@ StepIndicator::StepIndicator(wxWindow *parent, wxWindowID id, const wxPoint &pos
             std::make_pair(0xACACAC, (int) StateColor::Disabled),
             std::make_pair(0x323A3D, (int) StateColor::Checked),
             std::make_pair(0x6B6B6B, 0));
-    clr_tip = *wxWHITE;
+    clr_tip = ThemeColor::WhiteFixed;
     StaticBox::border_width = 0;
     radius    = bmp_ok.GetBmpHeight() / 2;
     bar_width = bmp_ok.GetBmpHeight() / 20;
@@ -332,7 +332,7 @@ void StepIndicator::doRender(wxDC &dc)
             auto tip = tips[i];
             if (tip.IsEmpty()) tip.append(1, wchar_t(L'0' + i + 1));
             wxSize sz = dc.GetTextExtent(tip);
-            dc.DrawText(tip, circleX - sz.x / 2, circleY - sz.y / 2 + 1);
+            dc.DrawText(tip, circleX - sz.x / 2, circleY - sz.y / 2);
         }
         // Draw step text
         dc.SetTextForeground(clr_text.colorForStates(states
