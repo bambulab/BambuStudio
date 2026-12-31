@@ -1184,6 +1184,14 @@ void ObjectList::update_filament_colors()
     Refresh();
 }
 
+#ifdef __WXOSX__
+void ObjectList::DoThaw()
+{
+    wxDataViewCtrl::DoThaw();
+    Refresh();
+}
+#endif
+
 void ObjectList::update_name_column_width() const
 {
 #ifndef __APPLE__
