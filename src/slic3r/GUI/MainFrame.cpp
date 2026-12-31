@@ -255,7 +255,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         BOOST_LOG_TRIVIAL(warning) << KV(log_key::ret, ::GetLastError()) << "session notification register failed";
 
     // Starting point for the DPI changes logged later.
-    BOOST_LOG_TRIVIAL(info) << "display at start window_dpi=" << GetDPI().y << " system_dpi=" << ::GetDpiForSystem()
+    // The screen DC gives the system DPI; GetDpiForSystem does not exist before Windows 10 and stops the exe loading.
+    HDC       screen_dc  = ::GetDC(nullptr);
+    const int system_dpi = ::GetDeviceCaps(screen_dc, LOGPIXELSY);
+    ::ReleaseDC(nullptr, screen_dc);
+    BOOST_LOG_TRIVIAL(info) << "display at start window_dpi=" << GetDPI().y << " system_dpi=" << system_dpi
                             << " scale=" << scale_factor() << " em=" << em_unit() << " monitors=" << ::GetSystemMetrics(SM_CMONITORS);
 #endif
 
@@ -2139,12 +2143,14 @@ bool MainFrame::can_clone() const {
 
 bool MainFrame::can_select() const
 {
-    return (m_plater != nullptr) && (m_tabpanel->GetSelection() == TabPosition::tp3DEditor) && !m_plater->model().objects.empty();
+    return (m_plater != nullptr) && (m_tabpanel->GetSelection() == TabPosition::tp3DEditor) &&
+           (!m_plater->model().objects.empty() || m_plater->get_partplate_list().get_plate_count() > 1);
 }
 
 bool MainFrame::can_deselect() const
 {
-    return (m_plater != nullptr) && (m_tabpanel->GetSelection() == TabPosition::tp3DEditor) && !m_plater->is_selection_empty();
+    return (m_plater != nullptr) && (m_tabpanel->GetSelection() == TabPosition::tp3DEditor) &&
+           (!m_plater->is_selection_empty() || m_plater->get_view3D_canvas3D()->get_selection().is_explicit_select_all());
 }
 
 bool MainFrame::can_delete() const
@@ -3389,7 +3395,7 @@ void MainFrame::init_menubar_as_editor()
         // BBS Cut TODO
         append_menu_item(editMenu, wxID_ANY, _L("Cut") + "\t" + ctrl + "X",
             _L("Cut selection to clipboard"), [this](wxCommandEvent&) {m_plater->cut_selection_to_clipboard(); },
-            "menu_cut", nullptr, [this]() {return m_plater->can_copy_to_clipboard(); }, this);
+            "menu_cut", nullptr, [this]() {return m_plater->can_cut_to_clipboard() && m_plater->can_copy_to_clipboard(); }, this);
         // BBS Copy
         append_menu_item(editMenu, wxID_ANY, _L("Copy") + "\t" + ctrl + "C",
             _L("Copy selection to clipboard"), [this](wxCommandEvent&) { m_plater->copy_selection_to_clipboard(); },
@@ -3451,7 +3457,7 @@ void MainFrame::init_menubar_as_editor()
                     return;
                 }
                 m_plater->cut_selection_to_clipboard(); },
-            "", nullptr, [this]() {return m_plater->can_copy_to_clipboard(); }, this);
+            "", nullptr, [this]() {return m_plater->can_cut_to_clipboard() && m_plater->can_copy_to_clipboard(); }, this);
         // BBS Copy
         append_menu_item(editMenu, wxID_ANY, _L("Copy") + "\t" + ctrl + "C",
             _L("Copy selection to clipboard"), [this, handle_key_event](wxCommandEvent&) {

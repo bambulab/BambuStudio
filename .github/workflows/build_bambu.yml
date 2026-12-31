@@ -74,17 +74,15 @@ jobs:
         shell: pwsh
 
   #   Mac
+      - name: Set up CMake for macOS
+        if: runner.os == 'macOS'
+        run: bash .github/workflows/build_macos_cmake.sh
+
       - name: Build slicer mac
         if: inputs.os == 'macos-15-intel'
         working-directory: ${{ github.workspace }}
         run: |
           brew install automake texinfo
-          brew unlink cmake || true
-          brew tap-new $USER/old-cmake
-          brew extract --version=3.31.0 cmake $USER/old-cmake
-          brew install $USER/old-cmake/cmake@3.31.0
-          brew link --overwrite cmake@3.31.0
-          brew pin cmake@3.31.0
           ./BuildMac.sh -s -x -a x86_64 -t 10.15 -1
 
       - name: Build slicer mac
@@ -92,12 +90,6 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           brew install automake texinfo
-          brew unlink cmake || true
-          brew tap-new $USER/old-cmake
-          brew extract --version=3.31.0 cmake $USER/old-cmake
-          brew install $USER/old-cmake/cmake@3.31.0
-          brew link --overwrite cmake@3.31.0
-          brew pin cmake@3.31.0
           ./BuildMac.sh -s -x -a universal -t 10.15 -1
 
       - name: pack mac app
@@ -133,11 +125,7 @@ jobs:
           cmake .. -G "Visual Studio 18 2026" -A X64 -DBBL_RELEASE_TO_PUBLIC=1 -DBBL_INTERNAL_TESTING=0 -DCMAKE_PREFIX_PATH="${{ github.workspace }}\deps\build\BambuStudio_dep\usr\local" -DCMAKE_INSTALL_PREFIX="../install-dir" -DCMAKE_BUILD_TYPE=Release -DWIN10SDK_PATH="C:/Program Files (x86)/Windows Kits/10/Include/10.0.22000.0"
           cmake --build . --target install --config Release -- -m
 
-      # Windows on ARM64/ARM64EC: VS 2022 generator (the arm runner has no VS
-      # 2026), and the newest installed 10.* SDK is resolved at runtime rather
-      # than pinned, since the arm image may not ship the exact SDK the x64 job
-      # hard-codes. arm64ec produces the variant that can load the x64-only
-      # Bambu network plugin in-process at native speed.
+      # Select the installed Windows SDK and the matrix target ABI.
       - name: Build slicer Win ARM64/ARM64EC
         if: inputs.os == 'windows-11-arm'
         working-directory: ${{ github.workspace }}
@@ -149,7 +137,7 @@ jobs:
           $platform = "${{ inputs.arch }}" -eq "arm64ec" ? "ARM64EC" : "ARM64"
           mkdir build
           cd build
-          cmake .. -G "Visual Studio 17 2022" -A $platform -DBBL_RELEASE_TO_PUBLIC=1 -DBBL_INTERNAL_TESTING=0 -DCMAKE_PREFIX_PATH="${{ github.workspace }}\deps\build\BambuStudio_dep\usr\local" -DCMAKE_INSTALL_PREFIX="../install-dir" -DCMAKE_BUILD_TYPE=Release -DWIN10SDK_PATH="$sdk"
+          cmake .. -A $platform -DBBL_RELEASE_TO_PUBLIC=1 -DBBL_INTERNAL_TESTING=0 -DCMAKE_PREFIX_PATH="${{ github.workspace }}\deps\build\BambuStudio_dep\usr\local" -DCMAKE_INSTALL_PREFIX="../install-dir" -DCMAKE_BUILD_TYPE=Release -DWIN10SDK_PATH="$sdk"
           cmake --build . --target install --config Release -- -m
 
       # - name: Create installer Win
@@ -208,6 +196,14 @@ jobs:
         run: |
           ./BuildLinux.sh -isfr
           mv -n ./build/BambuStudio_ubu64.AppImage ./build/Bambu_Studio_${{inputs.os}}_${{ env.ver }}.AppImage
+
+      - name: Run object clipboard tests
+        if: inputs.os == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          cmake -S . -B build -DSLIC3R_BUILD_TESTS=ON
+          cmake --build build --target object_clipboard_tests
+          ctest --test-dir build --verbose --no-tests=error -R '^object_clipboard_tests$'
 
       # - name: Build orca_custom_preset_tests
       #   if: github.ref == 'refs/heads/main' && inputs.os == 'ubuntu-22.04'

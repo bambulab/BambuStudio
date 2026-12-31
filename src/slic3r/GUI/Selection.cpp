@@ -8,13 +8,26 @@
 #include "GUI_ObjectList.hpp"
 #include "Gizmos/GLGizmoBase.hpp"
 #include "Camera.hpp"
+#include "I18N.hpp"
 #include "Plater.hpp"
 #include "OpenGLManager.hpp"
+#include "PlatePrintConfig.hpp"
+#include "WipeTowerPlacement.hpp"
+#include "StudioObjectClipboard.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/FilamentMixer.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/GCode/WipeTower.hpp"
+#include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/Tesselate.hpp"
+#include "libslic3r/Utils.hpp"
 #if ENABLE_ENHANCED_PRINT_VOLUME_FIT
 #include "libslic3r/BuildVolume.hpp"
 #endif // ENABLE_ENHANCED_PRINT_VOLUME_FIT
@@ -22,6 +35,7 @@
 #include <GL/glew.h>
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <stdexcept>
 #include "libslic3r/Log.hpp"
 
 #include <CGAL/Simple_cartesian.h>
@@ -66,7 +80,232 @@ void normalize_pasted_object_filament_config(ModelObject &object, size_t filamen
         normalize_pasted_filament_overrides(layer_range.second);
 }
 
+size_t destination_filament_count(const PresetBundle& bundle)
+{
+    const auto* filament_colors = bundle.project_config.option<ConfigOptionStrings>("filament_colour");
+    return filament_colors == nullptr ? 1 : std::max<size_t>(1, filament_colors->size());
+}
+
+ModelObject* add_pasted_object(Model& model, const ModelObject& source, size_t filament_count)
+{
+    ModelObject* object = model.add_object(source);
+    // Prepare and assembly sync use part GUIDs as their identities.
+    for (ModelVolume* volume : object->volumes)
+        if (volume->is_model_part())
+            volume->ensure_part_guid(true);
+    normalize_pasted_object_filament_config(*object, filament_count);
+    return object;
+}
+
+bool object_model_is_sla_compliant(const Model& model)
+{
+    for (const ModelObject* object : model.objects) {
+        if (object->is_multiparts())
+            return false;
+        for (const ModelVolume* volume : object->volumes)
+            if (volume->is_modifier())
+                return false;
+    }
+    return true;
+}
+
+bool has_cut_relationships(const ModelObject& object)
+{
+    return object.is_cut() || !object.cut_connectors.empty() ||
+        std::any_of(object.volumes.begin(), object.volumes.end(), [](const ModelVolume* volume) { return volume->cut_info.is_connector; });
+}
+
+bool paste_spiral_config_compatible(const DynamicPrintConfig& config)
+{
+    return config.opt_int("wall_loops") == 1 && config.opt_int("top_shell_layers") == 0 &&
+           config.option<ConfigOptionPercent>("sparse_infill_density")->value == 0 &&
+           !config.opt_bool("enable_support") && config.opt_int("enforce_support_layers") == 0 &&
+           !config.opt_bool("detect_thin_wall") && !config.opt_bool("alternate_extra_wall") &&
+           !config.opt_bool("periodic_modifier");
+}
+
+bool paste_instance_is_printable(const ModelObject& object, const ModelInstance& instance)
+{
+    return object.printable && instance.printable;
+}
+
+struct PasteFootprint
+{
+    Polygon hull;
+    double max_z;
+};
+
+struct PasteSupportFilaments
+{
+    std::set<int> explicit_filaments;
+    bool uses_current_filament = false;
+};
+
+PasteSupportFilaments paste_support_filaments(const ModelObject& object, const DynamicPrintConfig& print_config, size_t filament_count)
+{
+    const auto effective_option = [&](const char* key) {
+        if (const ConfigOption* local = object.config.option(key))
+            return local;
+        if (const ConfigOption* process = print_config.option(key))
+            return process;
+        return PrintObjectConfig::defaults().option(key);
+    };
+    PasteSupportFilaments support;
+    if (effective_option("enable_support")->getBool() || effective_option("enforce_support_layers")->getInt() > 0 ||
+        effective_option("raft_layers")->getInt() > 0)
+        for (const char* key : {"support_filament", "support_interface_filament"}) {
+            if (const int filament = effective_option(key)->getInt(); filament > 0)
+                support.explicit_filaments.insert(size_t(filament) <= filament_count ? filament : 1);
+            else
+                support.uses_current_filament = true;
+        }
+    return support;
+}
+
+std::set<int> paste_additional_filaments(const ModelObject& object, const GlobalFeatureFilaments& global_features)
+{
+    std::set<int> filaments;
+    for (const auto& range : object.layer_config_ranges)
+        for (const char* key : {"extruder", "wall_filament", "sparse_infill_filament", "solid_infill_filament"})
+            if (const auto* option = range.second.option(key); option && option->getInt() > 0)
+                filaments.insert(option->getInt());
+    for (const ModelVolume* volume : object.volumes)
+        if (volume->is_modifier()) {
+            const auto used = volume->get_extruders(global_features);
+            filaments.insert(used.begin(), used.end());
+        }
+    return filaments;
+}
+
+void add_paste_print_object(Model& model, const ModelObject& source, const std::vector<const ModelInstance*>& instances, const Vec2d& shift)
+{
+    ModelObject* copy = model.add_object(source);
+    copy->config.assign_config(source.config);
+    copy->clear_instances();
+    for (const ModelInstance* instance : instances) {
+        ModelInstance* new_instance = copy->add_instance(*instance);
+        new_instance->set_offset(instance->get_offset() + to_3d(shift, 0.));
+        new_instance->print_volume_state = ModelInstancePVS_Inside;
+    }
+    copy->invalidate_bounding_box();
+}
+
+Polygon paste_rectangle(const BoundingBox& box)
+{
+    return {box[0], box[1], box[2], box[3]};
+}
+
+// The sweep is the set of translations at which the footprint meets the stationary points.
+Polygon paste_footprint_sweep(const Polygon& footprint, const Points& stationary)
+{
+    Points points;
+    points.reserve(footprint.size() * stationary.size());
+    for (const Point& anchor : stationary)
+        for (const Point& vertex : footprint.points)
+            points.emplace_back(anchor - vertex);
+    Polygon sweep = Geometry::convex_hull(std::move(points));
+    sweep.make_counter_clockwise();
+    return sweep;
+}
+
+ExPolygons paste_fit_region(const Polygon& footprint, Polygon area)
+{
+    if (!area.is_valid())
+        return {};
+    area.make_counter_clockwise();
+    // Leave room for integer rounding and for fits which have only one legal translation.
+    constexpr coord_t tolerance = 4;
+    const BoundingBox area_bounds = area.bounding_box();
+    const BoundingBox footprint_bounds = footprint.bounding_box();
+    const Point margin(tolerance, tolerance);
+    const BoundingBox shifts(area_bounds.min - footprint_bounds.min - margin,
+                             area_bounds.max - footprint_bounds.max + margin);
+    if (!shifts.defined)
+        return {};
+    if (std::abs(area.area() - area_bounds.area()) < 1.0)
+        return {ExPolygon(paste_rectangle(shifts))};
+
+    // Offsets within one component cannot move the hull across the bed boundary.
+    ExPolygons fits;
+    for (const Polygon& expanded : offset(area, tolerance)) {
+        Polygons boundary;
+        for (const Line& edge : expanded.lines())
+            boundary.emplace_back(paste_footprint_sweep(footprint, {edge.a, edge.b}));
+        const Point interior = footprint.centroid();
+        for (ExPolygon& region : diff_ex(Polygons{paste_rectangle(shifts)}, boundary))
+            if (expanded.contains(region.contour.points.front() + interior))
+                fits.emplace_back(std::move(region));
+    }
+    return fits;
+}
+
+std::optional<Vec2d> nearest_paste_shift(const ExPolygons& room, const Vec2d& preferred)
+{
+    const Point reference = Point::new_scale(preferred);
+    std::optional<Vec2d> best;
+    double best_distance = std::numeric_limits<double>::infinity();
+    const auto consider_boundary = [&](const Polygon& polygon) {
+        for (const Line& edge : polygon.lines()) {
+            const Vec2d candidate = unscaled(reference.projection_onto(edge));
+            const double distance = (candidate - preferred).squaredNorm();
+            if (distance < best_distance) {
+                best = candidate;
+                best_distance = distance;
+            }
+        }
+    };
+    for (const ExPolygon& region : room) {
+        if (region.contains(reference))
+            return preferred;
+        consider_boundary(region.contour);
+        for (const Polygon& hole : region.holes)
+            consider_boundary(hole);
+    }
+    return best;
+}
+
 } // namespace
+
+// Sample each connected component close to the source, near its edges, and in its
+// interior. Capping the number of complete Print validations keeps Paste interactive.
+std::vector<Vec2d> StudioObjectClipboard::alternate_paste_shifts(const ExPolygons& room, const Vec2d& preferred)
+{
+    constexpr size_t limit = 64;
+    std::vector<Vec2d> candidates;
+    std::set<std::pair<coord_t, coord_t>> seen;
+    const auto add = [&](const Point& p) {
+        if (candidates.size() < limit && seen.emplace(p.x(), p.y()).second)
+            candidates.push_back(unscaled(p));
+    };
+    for (const ExPolygon& region : room) {
+        if (auto closest = nearest_paste_shift({region}, preferred))
+            add(Point::new_scale(*closest));
+        if (candidates.size() == limit)
+            break;
+    }
+    // Distribute samples across components before visiting a second corner or edge.
+    for (int i = 0; i < 16 && candidates.size() < limit; ++i)
+        for (const ExPolygon& region : room) {
+            const auto& contour = region.contour;
+            const size_t index = (size_t(i * 7 % 16) * contour.size()) / 16;
+            const Point& vertex = contour.points[index];
+            add(vertex);
+            const Point& next = contour.points[(index + 1) % contour.size()];
+            add(Point(vertex + (next - vertex) / 2));
+            const BoundingBox box = contour.bounding_box();
+            const Vec2d fraction((i % 4 + 0.5) / 4, (i / 4 + 0.5) / 4);
+            const Vec2d sample = unscaled(box.min) + fraction.cwiseProduct(unscaled(box.size()));
+            const Point inner = Point::new_scale(sample);
+            if (region.contains(inner))
+                add(inner);
+            if (candidates.size() == limit)
+                break;
+        }
+    std::stable_sort(candidates.begin(), candidates.end(), [&](const Vec2d& a, const Vec2d& b) {
+        return (a - preferred).squaredNorm() < (b - preferred).squaredNorm();
+    });
+    return candidates;
+}
 
 Selection::VolumeCache::TransformCache::TransformCache()
     : position(Vec3d::Zero())
@@ -100,20 +339,7 @@ Selection::VolumeCache::VolumeCache(const Geometry::Transformation& volume_trans
 
 bool Selection::Clipboard::is_sla_compliant() const
 {
-    if (m_mode == Selection::Volume)
-        return false;
-
-    for (const ModelObject* o : m_model->objects) {
-        if (o->is_multiparts())
-            return false;
-
-        for (const ModelVolume* v : o->volumes) {
-            if (v->is_modifier())
-                return false;
-        }
-    }
-
-    return true;
+    return m_mode != Selection::Volume && object_model_is_sla_compliant(*m_model);
 }
 
 Selection::Clipboard::Clipboard()
@@ -126,6 +352,8 @@ void Selection::Clipboard::reset()
 {
     m_model->clear_objects();
     m_copy_volume_step = 0;
+    m_has_only_whole_instances = false;
+    m_has_cut_objects = false;
 }
 
 bool Selection::Clipboard::is_empty() const
@@ -138,7 +366,7 @@ ModelObject* Selection::Clipboard::add_object()
     return m_model->add_object();
 }
 
-ModelObject* Selection::Clipboard::get_object(unsigned int id)
+const ModelObject* Selection::Clipboard::get_object(unsigned int id) const
 {
     return (id < (unsigned int)m_model->objects.size()) ? m_model->objects[id] : nullptr;
 }
@@ -607,10 +835,11 @@ void Selection::clone(int numbers)
         return;
 
     wxGetApp().plater()->take_snapshot(std::string("Selection-clone"));
-    copy_to_clipboard();
+    Clipboard clipboard;
+    copy_to_clipboard(clipboard);
     for (int i = 0; i < numbers; i++) {
-        m_clipboard.copy_volume_step_up();
-        paste_from_clipboard();
+        clipboard.copy_volume_step_up();
+        paste_from_clipboard(clipboard);
     }
 }
 
@@ -700,8 +929,10 @@ void Selection::add_all()
             ++count;
     }
 
-    if ((unsigned int)m_list.size() == count)
+    if (m_mode == Instance && !is_wipe_tower() && m_list.size() == count) {
+        m_explicit_select_all = true;
         return;
+    }
 
     wxGetApp().plater()->take_snapshot(std::string("Selection-Add All!"), UndoRedo::SnapshotType::Selection);
 
@@ -714,11 +945,13 @@ void Selection::add_all()
     }
 
     update_type();
+    m_explicit_select_all = true;
     this->set_bounding_boxes_dirty();
 }
 
 void Selection::remove_all()
 {
+    m_explicit_select_all = false;
     if (!m_valid)
         return;
 
@@ -752,6 +985,7 @@ void Selection::set_deserialized(EMode mode, const std::vector<std::pair<size_t,
 
 void Selection::clear()
 {
+    m_explicit_select_all = false;
     if (!m_valid)
         return;
 
@@ -2334,10 +2568,31 @@ void Selection::cut_to_clipboard()
 
 void Selection::copy_to_clipboard()
 {
+    copy_to_clipboard(m_clipboard);
+}
+
+void Selection::copy_to_clipboard(Clipboard& clipboard)
+{
     if (!m_valid)
         return;
 
-    m_clipboard.reset();
+    clipboard.reset();
+
+    if (std::any_of(m_list.begin(), m_list.end(), [this](unsigned int index) {
+            return index >= m_volumes->size() || (*m_volumes)[index]->is_wipe_tower;
+        }))
+        return;
+
+    // A mixed selection can still consist of complete instances of several objects.
+    std::map<std::pair<int, int>, std::set<int>> selected_volumes;
+    for (unsigned int index : m_list) {
+        const GLVolume* volume = (*m_volumes)[index];
+        if (volume->object_idx() >= 0 && size_t(volume->object_idx()) < m_model->objects.size() &&
+            volume->volume_idx() >= 0 && size_t(volume->volume_idx()) < m_model->objects[volume->object_idx()]->volumes.size())
+            selected_volumes[{volume->object_idx(), volume->instance_idx()}].insert(volume->volume_idx());
+    }
+    bool has_only_whole_instances = m_mode == Instance && !m_cache.content.empty();
+    bool has_cut_objects = false;
 
     // sort as the object list order
     std::vector<unsigned int> selected_list;
@@ -2349,8 +2604,10 @@ void Selection::copy_to_clipboard()
     for (const ObjectIdxsToInstanceIdxsMap::value_type& object : m_cache.content)
     {
         ModelObject* src_object = m_model->objects[object.first];
-        ModelObject* dst_object = m_clipboard.add_object();
+        has_cut_objects = has_cut_objects || has_cut_relationships(*src_object);
+        ModelObject* dst_object = clipboard.add_object();
         dst_object->name                 = src_object->name;
+        dst_object->module_name          = src_object->module_name;
         dst_object->input_file           = src_object->input_file;
 		dst_object->config.assign_config(src_object->config);
         dst_object->sla_support_points   = src_object->sla_support_points;
@@ -2360,10 +2617,14 @@ void Selection::copy_to_clipboard()
         dst_object->layer_config_ranges  = src_object->layer_config_ranges;     // #ys_FIXME_experiment
         dst_object->layer_height_profile.assign(src_object->layer_height_profile);
         dst_object->origin_translation   = src_object->origin_translation;
+        dst_object->printable            = src_object->printable;
 
         for (int i : object.second)
         {
             dst_object->add_instance(*src_object->instances[i]);
+            const auto found = selected_volumes.find({object.first, i});
+            has_only_whole_instances = has_only_whole_instances && found != selected_volumes.end() &&
+                                       found->second.size() == src_object->volumes.size();
         }
 
         for (unsigned int i : selected_list)
@@ -2381,34 +2642,908 @@ void Selection::copy_to_clipboard()
                     // New identity for prepare<->assembly sync; shared part_guid would make
                     // sync_assemble_model_on_enter treat the paste as already mapped.
                     dst_volume->ensure_part_guid(true);
-                } else {
+                } else if (volume_idx >= 0) {
                     assert(false);
                 }
             }
         }
     }
 
-    m_clipboard.set_mode(m_mode);
+    clipboard.set_mode(m_mode);
+    clipboard.set_has_only_whole_instances(has_only_whole_instances);
+    clipboard.set_has_cut_objects(has_cut_objects);
+}
+
+const Model* Selection::copied_object_model(std::string& error) const
+{
+    error.clear();
+    const Model* model = m_clipboard.whole_instance_model();
+    if (model && m_clipboard.has_cut_objects()) {
+        error = _u8L("Objects with cut relationships can only be copied within this window.");
+        return nullptr;
+    }
+    return model;
+}
+
+std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(const Model& model, std::string& error, PresetBundle* staged_bundle,
+                                                         const Model* staged_existing_model) const
+{
+    error.clear();
+    if (!m_valid || &model == m_model || model.objects.empty())
+        return std::nullopt;
+    PresetBundle& bundle = staged_bundle ? *staged_bundle : *wxGetApp().preset_bundle;
+    const Model& existing_model = staged_existing_model ? *staged_existing_model : *m_model;
+    if (bundle.printers.get_edited_preset().printer_technology() == ptSLA && !object_model_is_sla_compliant(model)) {
+        error = _u8L("These objects are incompatible with the SLA printer. Paste into an FFF project or copy a single-part object without modifiers.");
+        return std::nullopt;
+    }
+
+    PasteObjects objects;
+    objects.reserve(model.objects.size());
+    for (const ModelObject* object : model.objects)
+        objects.emplace_back(object, std::vector<const ModelInstance*>(object->instances.begin(), object->instances.end()));
+    return object_model_paste_shift(objects, wxGetApp().plater()->get_partplate_list().get_curr_plate(), false, error, bundle, existing_model);
+}
+
+std::optional<Selection::PastePlacement> Selection::object_model_paste_shift(const PasteObjects& objects, PartPlate* plate, bool new_plate, std::string& error,
+                                                         PresetBundle& bundle, const Model& existing_model, bool source_position_only)
+{
+    if (plate == nullptr)
+        return std::nullopt;
+
+    const bool is_fff = bundle.printers.get_edited_preset().printer_technology() == ptFFF;
+    const BoundingBoxf3 build_volume = plate->get_build_volume();
+    const Polygon bed = Polygon::new_scale(plate->get_shape());
+    if (!bed.is_valid())
+        return std::nullopt;
+    const BoundingBox bed_bounds = bed.bounding_box();
+    const Vec3d plate_origin = plate->get_origin();
+    const DynamicPrintConfig& process_config = bundle.prints.get_edited_preset().config;
+    DynamicPrintConfig print_config = process_config;
+    print_config.apply(*plate->config(), true);
+    const size_t filament_count = destination_filament_count(bundle);
+    const GlobalFeatureFilaments global_features = GlobalFeatureFilaments::from_config(print_config, filament_count);
+    const std::vector<Pointfs>& nozzle_areas = plate->get_extruder_areas();
+    const bool check_nozzle_reach = is_fff && !nozzle_areas.empty();
+    const DynamicPrintConfig& spiral_config = plate->has_spiral_mode_config() ? *plate->config() : process_config;
+    const bool spiral_vase = is_fff && spiral_config.has("spiral_mode") && spiral_config.opt_bool("spiral_mode");
+    const PrintSequence plate_sequence = plate->get_print_seq();
+    const bool by_object = is_fff && (plate_sequence == PrintSequence::ByObject ||
+        (plate_sequence == PrintSequence::ByDefault && process_config.has("print_sequence") &&
+         process_config.opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject));
+    const auto reject_spiral_vase = [&error]() -> std::optional<PastePlacement> {
+        error = _u8L("The copied objects are incompatible with spiral vase mode. Disable spiral vase mode on the active plate or select another plate.");
+        return std::nullopt;
+    };
+    DynamicPrintConfig spiral_process;
+    if (spiral_vase) {
+        spiral_process = print_config;
+        // Slicing normalizes inherited process settings before applying model overrides.
+        spiral_process.normalize_fdm_1();
+        if (spiral_process.opt_enum<TimelapseType>("timelapse_type") != tlTraditional ||
+            spiral_process.opt_bool("z_direction_outwall_speed_continuous") || spiral_process.opt_bool("enable_wrapping_detection"))
+            return reject_spiral_vase();
+    }
+
+    size_t printable_instances = spiral_vase ? plate->printable_instance_size() : 0;
+    std::vector<PasteFootprint> footprints;
+    using FilamentFootprints = std::map<int, std::vector<size_t>>;
+    FilamentFootprints filament_footprints;
+    bool refine_support = false;
+    bool refine_roles = false;
+    std::vector<Polygon> instance_hulls;
+    std::vector<size_t> sequential_hulls;
+    const auto* mixed_slots = bundle.project_config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto* mixed_components = bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components");
+    const auto expanded_filaments = [&](const std::set<int>& used) {
+        std::vector<int> expanded(used.begin(), used.end());
+        if (mixed_slots && mixed_components) {
+            std::vector<unsigned int> zero_based;
+            for (const int filament : used)
+                zero_based.push_back(filament - 1);
+            expanded.clear();
+            for (const unsigned int filament : expand_mixed_filaments(zero_based, mixed_slots->values, mixed_components->values))
+                expanded.push_back(filament + 1);
+        }
+        return expanded;
+    };
+    const auto footprint_filaments = [&](const ModelVolume& volume, std::set<int> model_filaments, const PasteSupportFilaments& support) {
+        const auto used = volume.get_extruders(global_features);
+        model_filaments.insert(used.begin(), used.end());
+        if (model_filaments.empty())
+            model_filaments.insert(1);
+        auto support_filaments = support.explicit_filaments;
+        if (support.uses_current_filament)
+            support_filaments.insert(model_filaments.begin(), model_filaments.end());
+        model_filaments.insert(support_filaments.begin(), support_filaments.end());
+        return expanded_filaments(model_filaments);
+    };
+    for (const auto& [object, instances] : objects) {
+        if (has_cut_relationships(*object)) {
+            error = _u8L("The copied objects contain cut relationships. Copy objects without cut relationships and try again.");
+            return std::nullopt;
+        }
+        if (instances.empty())
+            return std::nullopt;
+
+        const size_t printable_count = std::count_if(instances.begin(), instances.end(), [object](const ModelInstance* instance) {
+            return paste_instance_is_printable(*object, *instance);
+        });
+        std::set<int> additional_filaments;
+        PasteSupportFilaments support;
+        if (check_nozzle_reach && printable_count > 0) {
+            additional_filaments = paste_additional_filaments(*object, global_features);
+            support = paste_support_filaments(*object, print_config, filament_count);
+            refine_support |= !support.explicit_filaments.empty() || support.uses_current_filament;
+            refine_roles |= !additional_filaments.empty() || object->is_mm_painted();
+        }
+        if (spiral_vase && printable_count > 0) {
+            DynamicPrintConfig effective = spiral_process;
+            effective.apply(object->config.get());
+            if (!paste_spiral_config_compatible(effective))
+                return reject_spiral_vase();
+            for (const ModelVolume* volume : object->volumes) {
+                if (!volume->is_model_part() && !volume->is_modifier())
+                    continue;
+                DynamicPrintConfig volume_config = effective;
+                volume_config.apply(volume->config.get());
+                if (!paste_spiral_config_compatible(volume_config))
+                    return reject_spiral_vase();
+            }
+            for (const auto& range : object->layer_config_ranges) {
+                DynamicPrintConfig range_config = effective;
+                range_config.apply(range.second.get());
+                if (!paste_spiral_config_compatible(range_config))
+                    return reject_spiral_vase();
+            }
+            printable_instances += printable_count;
+            if (printable_instances > 1 && !by_object) {
+                error = _u8L("Select By object print sequence to paste multiple objects on a spiral vase plate.");
+                return std::nullopt;
+            }
+        }
+
+        for (const ModelInstance* instance : instances) {
+            const bool printable = paste_instance_is_printable(*object, *instance);
+            const size_t first_footprint = footprints.size();
+            double instance_max_z = -std::numeric_limits<double>::infinity();
+            for (const ModelVolume* volume : object->volumes) {
+                if (!volume->is_model_part())
+                    continue;
+                const Transform3d transform = instance->get_matrix() * volume->get_matrix();
+                const TriangleMesh& mesh = volume->get_convex_hull();
+                const BoundingBoxf3 box = mesh.transformed_bounding_box(transform);
+                if (!box.defined || !box.min.allFinite() || !box.max.allFinite() || box.max.z() > build_volume.max.z())
+                    return std::nullopt;
+                constexpr double coordinate_limit = unscale_(std::numeric_limits<coord_t>::max()) / 4.0;
+                if (to_2d(box.min).cwiseAbs().maxCoeff() > coordinate_limit || to_2d(box.max).cwiseAbs().maxCoeff() > coordinate_limit)
+                    return std::nullopt;
+                Points points;
+                points.reserve(mesh.its.vertices.size());
+                for (const Vec3f& vertex : mesh.its.vertices) {
+                    const Vec3d world = transform * vertex.cast<double>();
+                    points.emplace_back(Point::new_scale(world.x(), world.y()));
+                }
+                Polygon hull = Geometry::convex_hull(std::move(points));
+                if (!hull.is_valid())
+                    continue;
+                instance_max_z = std::max(instance_max_z, box.max.z());
+                if (check_nozzle_reach && printable) {
+                    const auto filaments = footprint_filaments(*volume, additional_filaments, support);
+                    refine_roles |= filaments.size() > 1;
+                    for (const int filament : filaments)
+                        filament_footprints[filament].push_back(footprints.size());
+                }
+                footprints.push_back({std::move(hull), box.max.z() - plate_origin.z()});
+            }
+            if (first_footprint == footprints.size() || instance_max_z < plate_origin.z())
+                return std::nullopt;
+            Points points;
+            for (size_t index = first_footprint; index < footprints.size(); ++index)
+                append(points, footprints[index].hull.points);
+            if (by_object && printable)
+                sequential_hulls.push_back(instance_hulls.size());
+            instance_hulls.push_back(Geometry::convex_hull(std::move(points)));
+        }
+    }
+
+    ExPolygons room;
+    for (size_t index = 0; index < footprints.size(); ++index) {
+        const ExPolygons fits = paste_fit_region(footprints[index].hull, bed);
+        room = index == 0 ? fits : intersection_ex(room, fits);
+        if (room.empty())
+            return std::nullopt;
+    }
+
+    // Match arrange's 1 mm exclusion gap around neighboring objects, towers and excluded areas.
+    constexpr double clearance_mm = 1.0;
+    Polygons occupied, fixed_part_hulls;
+    std::vector<BoundingBox> excluded;
+    Polygons sequential_occupied;
+    const ModelObjectPtrs empty_plate;
+    const ModelObjectPtrs& existing_objects = new_plate ? empty_plate : existing_model.objects;
+    const bool check_tower = is_fff && print_config.opt_bool("enable_prime_tower") &&
+        (filament_count > 1 || print_config.opt_enum<TimelapseType>("timelapse_type") == tlSmooth || print_config.opt_bool("enable_wrapping_detection"));
+    DynamicPrintConfig slicing_config = (check_nozzle_reach || by_object || spiral_vase || check_tower)
+        ? plate_print_config(bundle, *plate) : DynamicPrintConfig();
+    const auto apply_paste_print = [&](Print& print, const Model& model) {
+        print.set_plate_origin(plate_origin);
+        print.set_plate_index(plate->get_index());
+        print.set_status_silent();
+        print.apply(model, slicing_config);
+    };
+    const auto obstacle_box = [&](const BoundingBoxf3& box, double clearance) -> std::optional<BoundingBox> {
+        if (!box.defined || !box.min.allFinite() || !box.max.allFinite())
+            return std::nullopt;
+        BoundingBox footprint(Point::new_scale(to_2d(box.min)), Point::new_scale(to_2d(box.max)));
+        footprint.offset(scaled(clearance) + 2);
+        if (footprint.overlap(bed_bounds))
+            return footprint;
+        return std::nullopt;
+    };
+    std::unique_ptr<Model> preview;
+    size_t fixed_count = 0;
+    Vec2d preview_shift = Vec2d::Zero();
+    const auto staged_plate = [&](const Vec2d& shift) -> Model& {
+        if (!preview) {
+            preview = std::make_unique<Model>();
+            preview->curr_plate_index = plate->get_index();
+            if (!new_plate) {
+                const auto gcode = existing_model.plates_custom_gcodes.find(preview->curr_plate_index);
+                if (gcode != existing_model.plates_custom_gcodes.end())
+                    preview->plates_custom_gcodes.emplace(gcode->first, gcode->second);
+            }
+            for (const ModelObject* object : existing_objects) {
+                std::vector<const ModelInstance*> instances;
+                for (const ModelInstance* instance : object->instances)
+                    if (paste_instance_is_printable(*object, *instance) && plate->contains(object->instance_convex_hull_bounding_box(instance)))
+                        instances.push_back(instance);
+                if (!instances.empty())
+                    add_paste_print_object(*preview, *object, instances, Vec2d::Zero());
+            }
+            fixed_count = preview->objects.size();
+            for (const auto& [object, instances] : objects) {
+                std::vector<const ModelInstance*> printable;
+                for (const auto* instance : instances)
+                    if (paste_instance_is_printable(*object, *instance))
+                        printable.push_back(instance);
+                if (!printable.empty())
+                    add_paste_print_object(*preview, *object, printable, Vec2d::Zero());
+            }
+        }
+        if (shift != preview_shift) {
+            for (size_t i = fixed_count; i < preview->objects.size(); ++i)
+                preview->objects[i]->translate_instances(to_3d(shift - preview_shift, 0.));
+            preview_shift = shift;
+        }
+        return *preview;
+    };
+    float sequential_offset = 0.f;
+    Polygons expanded_incoming;
+    if (!sequential_hulls.empty()) {
+        Print print;
+        apply_paste_print(print, staged_plate(to_2d(plate_origin)));
+        sequential_offset = print.sequential_clearance_offset();
+        for (const size_t index : sequential_hulls) {
+            const Polygons expanded = offset(instance_hulls[index], sequential_offset, ClipperLib::jtRound, scaled(0.1));
+            if (!intersection(expanded, expanded_incoming).empty()) {
+                error = _u8L("The copied objects are too close together for By object print sequence on the active plate.");
+                return std::nullopt;
+            }
+            append(expanded_incoming, expanded);
+        }
+    }
+    for (const BoundingBoxf3& box : plate->get_exclude_areas())
+        if (const auto obstacle = obstacle_box(box, clearance_mm))
+            excluded.push_back(*obstacle);
+    for (const ModelObject* object : existing_objects)
+        for (const ModelInstance* instance : object->instances) {
+            const BoundingBoxf3 box = object->instance_convex_hull_bounding_box(instance);
+            if (obstacle_box(box, clearance_mm)) {
+                const Transform3d transform = instance->get_matrix();
+                for (const ModelVolume* volume : object->volumes) {
+                    if (!volume->is_model_part())
+                        continue;
+                    const Polygon& hull = volume->get_convex_hull_2d(transform);
+                    if (!hull.is_valid())
+                        continue;
+                    BoundingBox bounds = hull.bounding_box();
+                    bounds.offset(scaled(clearance_mm) + 2);
+                    if (bounds.overlap(bed_bounds)) {
+                        append(occupied, offset(hull, float(scaled(clearance_mm) + 2), ClipperLib::jtRound, scaled(0.1)));
+                        if (check_tower)
+                            fixed_part_hulls.push_back(hull);
+                    }
+                }
+            }
+            if (paste_instance_is_printable(*object, *instance) && !sequential_hulls.empty() && plate->contains(box)) {
+                const Polygon hull = object->convex_hull_2d(instance->get_matrix());
+                if (hull.is_valid())
+                    append(sequential_occupied, offset(hull, sequential_offset, ClipperLib::jtRound, scaled(0.1)));
+            }
+        }
+    // Calculate tower presence, dimensions and brim from the plate after Paste. A
+    // first-time tower may follow the objects, so its final pose depends on the candidate.
+    std::unique_ptr<PartPlate> tower_preview;
+    Polygon tower_outline, tower_footprint;
+    Vec3d tower_size = Vec3d::Zero(), avoided_position = Vec3d::Zero();
+    Vec2d tower_position = Vec2d::Zero();
+    bool moving_tower = false;
+    if (check_tower) {
+        Model& model = staged_plate(to_2d(plate_origin));
+        tower_preview = plate->make_tower_preview(model);
+        const auto filaments = tower_preview->get_extruders_under_cli(true, slicing_config);
+        if (!filaments.empty() && (!by_object || tower_preview->printable_instance_size() == 1) &&
+            (filaments.size() > 1 || print_config.opt_enum<TimelapseType>("timelapse_type") == tlSmooth ||
+             print_config.opt_bool("enable_wrapping_detection"))) {
+            const int position_index = new_plate ? -1 : plate->get_index();
+            const auto tower = tower_preview->estimate_wipe_tower_polygon(slicing_config, position_index, avoided_position, tower_size,
+                bundle.get_printer_extruder_count(), int(filaments.size()), false, false, &filaments);
+            if (tower_size.x() > EPSILON && tower_size.y() > EPSILON) {
+                tower_outline = tower.poly.contour;
+                if (!tower_outline.is_valid()) {
+                    error = _u8L("The resulting prime tower does not fit the destination plate.");
+                    return std::nullopt;
+                }
+                tower_outline.translate(-Point::new_scale(to_2d(avoided_position)));
+                tower_outline.rotate(Geometry::deg2rad(slicing_config.opt_float("wipe_tower_rotation_angle")));
+                tower_footprint = tower_outline;
+                PrintConfig machine;
+                machine.apply(slicing_config, true);
+                const auto padded = offset(tower_outline, float(scaled(clearance_mm + prime_tower_side_scrape_margin(machine)) + 2),
+                                           ClipperLib::jtRound, scaled(0.1));
+                if (!padded.empty())
+                    tower_outline = padded.front();
+                if (new_plate || !plate->is_wipe_tower_placed()) {
+                    moving_tower = wipe_tower_optimal_pos_enabled();
+                    if (!moving_tower)
+                        tower_position = tower_preview->initial_wipe_tower_position(slicing_config, tower_size, to_2d(avoided_position));
+                } else {
+                    tower_position = Vec2d(slicing_config.opt_float("wipe_tower_x", position_index),
+                                           slicing_config.opt_float("wipe_tower_y", position_index));
+                    const auto& baseline = plate->get_wipe_tower_baseline();
+                    if (!baseline.est_size.isZero() && ((baseline.est_size - tower_size).head<2>().norm() > 1e-3 ||
+                        baseline.wrapping != slicing_config.opt_bool("enable_wrapping_detection")))
+                        tower_position = plate->pull_back_wipe_tower_position(slicing_config, tower_size, tower_position);
+                }
+            }
+        }
+    }
+    const auto placed_tower = [&](const Vec2d& shift) {
+        if (moving_tower) {
+            staged_plate(shift);
+            tower_position = tower_preview->initial_wipe_tower_position(slicing_config, tower_size, to_2d(avoided_position));
+        }
+        Polygon outline = tower_outline;
+        const Vec2d position = tower_position + to_2d(plate_origin);
+        outline.translate(Point::new_scale(position));
+        return outline;
+    };
+    if (tower_outline.is_valid() && !moving_tower) {
+        const Polygon tower = placed_tower(to_2d(plate_origin));
+        if (!intersection(fixed_part_hulls, tower).empty()) {
+            error = _u8L("The resulting prime tower overlaps an object already on the destination plate.");
+            return std::nullopt;
+        }
+        occupied.push_back(tower);
+    }
+
+    Polygons blocked;
+    for (const PasteFootprint& footprint : footprints)
+        for (const Polygon& obstacle : occupied)
+            blocked.emplace_back(paste_footprint_sweep(footprint.hull, obstacle.points));
+    for (const Polygon& hull : instance_hulls)
+        for (const BoundingBox& obstacle : excluded)
+            blocked.emplace_back(paste_footprint_sweep(hull, paste_rectangle(obstacle).points));
+    if (is_fff && print_config.opt_bool("enable_wrapping_detection")) {
+        const auto* points = bundle.printers.get_edited_preset().config.option<ConfigOptionPoints>("wrapping_exclude_area");
+        if (points && points->values.size() >= 3) {
+            Points world_points;
+            world_points.reserve(points->values.size());
+            for (const Vec2d& point : points->values) {
+                const Vec2d world = point + to_2d(plate_origin);
+                world_points.emplace_back(Point::new_scale(world));
+            }
+            // Test each convex component of the exclusion polygon against each solid part.
+            Polygon wrapping_area(std::move(world_points));
+            wrapping_area.make_counter_clockwise();
+            const auto triangles = triangulate_expolygon_2d(ExPolygon(std::move(wrapping_area)));
+            for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
+                const Points component = {Point::new_scale(triangles[i]), Point::new_scale(triangles[i + 1]),
+                                          Point::new_scale(triangles[i + 2])};
+                for (const PasteFootprint& footprint : footprints)
+                    blocked.emplace_back(paste_footprint_sweep(footprint.hull, component));
+            }
+        }
+    }
+    for (const Polygon& hull : expanded_incoming)
+        for (const Polygon& obstacle : sequential_occupied)
+            blocked.emplace_back(paste_footprint_sweep(hull, obstacle.points));
+    room = diff_ex(room, blocked);
+    if (room.empty())
+        return std::nullopt;
+
+    if (check_nozzle_reach && !filament_footprints.empty()) {
+        const FilamentMapMode mapping_mode = plate->get_real_filament_map_mode(bundle.project_config);
+        const bool automatic = is_auto_filament_map_mode(mapping_mode);
+        const auto& heights = plate->get_extruder_heights();
+        const std::vector<int> filament_map = plate->get_real_filament_maps(bundle.project_config);
+        PrintConfig machine;
+        machine.apply(slicing_config, true);
+        const auto& max_nozzle_counts = machine.extruder_max_nozzle_count.values;
+        const bool multiple_nozzles = std::any_of(max_nozzle_counts.begin(), max_nozzle_counts.end(), [](int count) { return count > 1; });
+        const bool manual_extruder = mapping_mode == fmmManual && !multiple_nozzles;
+        const bool multi_diameter = multi_nozzle_diameter_mode_enabled(slicing_config);
+        const auto extruder_count = machine.nozzle_diameter.size();
+        auto nozzles = manual_extruder ? std::vector<MultiNozzleUtils::NozzleInfo>()
+                                       : MultiNozzleUtils::build_nozzle_list_from_extruder_nozzles(machine);
+        if (nozzles.empty() && machine.nozzle_volume_type.size() >= extruder_count) {
+            if (!manual_extruder && max_nozzle_counts.size() >= extruder_count)
+                nozzles = MultiNozzleUtils::build_nozzle_list(GroupReorder::build_nozzle_groups(machine, extruder_count));
+            if (nozzles.empty())
+                nozzles = GroupReorder::build_default_nozzle_list(machine, extruder_count);
+        }
+        const double diameter = primary_nozzle_diameter(slicing_config);
+        const std::string active_diameter = diameter > EPSILON ? format_diameter_to_str(diameter) : std::string();
+        const auto* filament_variant = slicing_config.option<ConfigOptionStrings>("filament_extruder_variant");
+        const auto* filament_variant_owner = slicing_config.option<ConfigOptionInts>("filament_self_index");
+        std::map<int, std::vector<bool>> eligible_extruders;
+        const auto nozzle_eligibility = [&](int filament) -> const std::vector<bool>& {
+            auto [it, inserted] = eligible_extruders.try_emplace(filament, nozzle_areas.size(), false);
+            auto& eligible = it->second;
+            if (!inserted || filament < 1 || size_t(filament) > filament_count)
+                return eligible;
+
+            const auto slot = size_t(filament - 1);
+            const unsigned int mask = machine.filament_printable.values.empty() ? std::numeric_limits<unsigned int>::max()
+                : static_cast<unsigned int>(machine.filament_printable.get_at(slot));
+            const std::string selected_diameter = multi_diameter && slot < machine.filament_diameter_map.size()
+                ? machine.filament_diameter_map.values[slot] : std::string();
+            const auto selected_flow = ((multiple_nozzles && mapping_mode == fmmManual) || multi_diameter) &&
+                                       slot < machine.filament_volume_map.size()
+                ? static_cast<NozzleVolumeType>(machine.filament_volume_map.values[slot]) : nvtHybrid;
+            const auto& nozzle_map = machine.filament_nozzle_map.values;
+            const bool explicit_nozzle = mapping_mode == fmmNozzleManual && multiple_nozzles &&
+                                         !(multi_diameter && is_single_ext_multi_nozzle(machine));
+            std::vector<std::string> variants;
+            if (filament_variant && filament_variant_owner)
+                for (size_t index = 0; index < std::min(filament_variant->size(), filament_variant_owner->size()); ++index)
+                    if (filament_variant_owner->values[index] == filament)
+                        variants.push_back(filament_variant->values[index]);
+            const Preset* preset = slot < bundle.filament_presets.size()
+                ? bundle.filaments.find_preset(bundle.filament_presets[slot], false) : nullptr;
+            const bool complete_variants = preset && bundle.filaments.is_bbl_brand_filament(*preset);
+
+            for (const auto& nozzle : nozzles) {
+                const auto extruder = size_t(nozzle.extruder_id);
+                if (!nozzle.installed || extruder >= eligible.size() || extruder >= std::numeric_limits<unsigned int>::digits ||
+                    !(mask & (1u << extruder)))
+                    continue;
+                if ((!manual_extruder && !multi_diameter && !active_diameter.empty() && nozzle.diameter != active_diameter) ||
+                    (!selected_diameter.empty() && nozzle.diameter != selected_diameter) ||
+                    (selected_flow != nvtHybrid && nozzle.volume_type != selected_flow) ||
+                    (explicit_nozzle && (slot >= nozzle_map.size() || nozzle.group_id != nozzle_map[slot])))
+                    continue;
+                if (nozzle.volume_type != nvtHybrid && !is_nozzle_printable_for_filament(nozzle.volume_type, variants, complete_variants))
+                    continue;
+                eligible[extruder] = true;
+            }
+            return eligible;
+        };
+        using FilamentRegions = std::map<int, std::vector<const PasteFootprint*>>;
+        std::vector<Polygon> areas;
+        for (const Pointfs& points : nozzle_areas) {
+            areas.push_back(Polygon::new_scale(points));
+            areas.back().make_counter_clockwise();
+        }
+        const auto height_fits = [&](const PasteFootprint& footprint, size_t nozzle) {
+            return nozzle >= heights.size() || heights[nozzle] <= 0 || footprint.max_z <= heights[nozzle] + EPSILON;
+        };
+        const auto fit_nozzles = [&](const FilamentRegions& by_filament, const FilamentRegions& already_on_plate) {
+            ExPolygons fits_all = room;
+            for (const auto& [filament, regions] : by_filament) {
+                const auto& eligible = nozzle_eligibility(filament);
+                const int mapped_nozzle = size_t(filament) <= filament_map.size() ? filament_map[filament - 1] : 0;
+                const auto fixed = already_on_plate.find(filament);
+                ExPolygons reachable;
+                for (size_t nozzle = 0; nozzle < areas.size(); ++nozzle) {
+                    if (!eligible[nozzle] || (!automatic && mapped_nozzle > 0 && mapped_nozzle != int(nozzle + 1)))
+                        continue;
+                    const Polygon& area = areas[nozzle];
+                    if (!area.is_valid())
+                        continue;
+                    if (fixed != already_on_plate.end() &&
+                        std::any_of(fixed->second.begin(), fixed->second.end(), [&](const PasteFootprint* footprint) {
+                            return !height_fits(*footprint, nozzle) || !diff(Polygons{footprint->hull}, Polygons{area}).empty();
+                        }))
+                        continue;
+                    ExPolygons fits = fits_all;
+                    for (const PasteFootprint* footprint : regions) {
+                        if (!height_fits(*footprint, nozzle)) {
+                            fits.clear();
+                            break;
+                        }
+                        fits = intersection_ex(fits, paste_fit_region(footprint->hull, area));
+                        if (fits.empty())
+                            break;
+                    }
+                    reachable = union_ex(reachable, fits);
+                }
+                fits_all = std::move(reachable);
+                if (fits_all.empty())
+                    break;
+            }
+            return fits_all;
+        };
+        std::vector<PasteFootprint> fixed_footprints;
+        FilamentFootprints fixed_by_filament;
+
+        for (const ModelObject* object : existing_objects) {
+            std::vector<const ModelInstance*> on_plate;
+            for (const ModelInstance* instance : object->instances)
+                if (paste_instance_is_printable(*object, *instance) && plate->contains(object->instance_convex_hull_bounding_box(instance)))
+                    on_plate.push_back(instance);
+            if (on_plate.empty())
+                continue;
+            const auto additional = paste_additional_filaments(*object, global_features);
+            const auto support = paste_support_filaments(*object, print_config, filament_count);
+            refine_support |= !support.explicit_filaments.empty() || support.uses_current_filament;
+            refine_roles |= !additional.empty() || object->is_mm_painted();
+            for (const ModelInstance* instance : on_plate)
+                for (const ModelVolume* volume : object->volumes) {
+                    if (!volume->is_model_part())
+                        continue;
+                    const auto filaments = footprint_filaments(*volume, additional, support);
+                    refine_roles |= filaments.size() > 1;
+                    const auto box = volume->get_convex_hull().transformed_bounding_box(instance->get_matrix() * volume->get_matrix());
+                    const Polygon& hull = volume->get_convex_hull_2d(instance->get_matrix());
+                    if (!box.defined || !hull.is_valid())
+                        continue;
+                    for (const int filament : filaments)
+                        if (filament_footprints.count(filament) > 0)
+                            fixed_by_filament[filament].push_back(fixed_footprints.size());
+                    fixed_footprints.push_back({hull, box.max.z() - plate_origin.z()});
+                }
+        }
+        FilamentRegions by_filament, fixed;
+        for (const auto& [filament, indices] : filament_footprints)
+            for (size_t index : indices)
+                by_filament[filament].push_back(&footprints[index]);
+        for (const auto& [filament, indices] : fixed_by_filament)
+            for (size_t index : indices)
+                fixed[filament].push_back(&fixed_footprints[index]);
+        ExPolygons reachable = fit_nozzles(by_filament, fixed);
+        const Vec2d preferred = to_2d(plate_origin);
+        // Rafts and support can extend outside the model even when its coarse hull fits.
+        // For role splits, slice only if coarse reach would cut into the geometric fit.
+        if (refine_support || (refine_roles && !diff_ex(room, reachable).empty())) {
+            Model& model = staged_plate(preferred);
+            Print print;
+            apply_paste_print(print, model);
+            auto sliced = print.filament_footprints();
+            std::set<ObjectID> incoming;
+            for (size_t i = fixed_count; i < model.objects.size(); ++i)
+                incoming.insert(model.objects[i]->id());
+            by_filament.clear();
+            fixed.clear();
+            std::vector<PasteFootprint> actual;
+            actual.reserve(sliced.size());
+            for (auto& feature : sliced) {
+                const bool moving = incoming.count(feature.object_id) != 0;
+                if (moving)
+                    feature.hull.translate(-Point::new_scale(preferred));
+                actual.push_back({std::move(feature.hull), feature.max_z});
+                for (int filament : expanded_filaments({int(feature.filament)}))
+                    (moving ? by_filament : fixed)[filament].push_back(&actual.back());
+            }
+            reachable = fit_nozzles(by_filament, fixed);
+        }
+        room = std::move(reachable);
+        if (room.empty()) {
+            error = _u8L("The destination nozzles cannot reach the copied objects with the selected filament mapping.");
+            return std::nullopt;
+        }
+    }
+
+    const Vec2d preferred = to_2d(plate_origin);
+    const auto first = nearest_paste_shift(room, preferred);
+    if (!first || (source_position_only && *first != preferred))
+        return std::nullopt;
+    bool retry = false;
+    const auto fits = [&](const Vec2d& shift) {
+        if (moving_tower) {
+            const Polygon tower = placed_tower(shift);
+            const bool overlaps_part = std::any_of(footprints.begin(), footprints.end(), [&](const PasteFootprint& part) {
+                Polygon placed = part.hull;
+                placed.translate(Point::new_scale(shift));
+                return !intersection(placed, tower).empty();
+            });
+            if (overlaps_part || !intersection(fixed_part_hulls, tower).empty()) {
+                error = _u8L("The resulting prime tower overlaps an object on the destination plate.");
+                retry = true;
+                return false;
+            }
+        }
+        if (by_object || spiral_vase || tower_outline.is_valid()) {
+            if (tower_outline.is_valid()) {
+                const ConfigOptionFloat x(tower_position.x()), y(tower_position.y());
+                slicing_config.option<ConfigOptionFloats>("wipe_tower_x")->set_at(&x, plate->get_index(), 0);
+                slicing_config.option<ConfigOptionFloats>("wipe_tower_y")->set_at(&y, plate->get_index(), 0);
+            }
+            Print print;
+            apply_paste_print(print, staged_plate(shift));
+            if (tower_outline.is_valid()) {
+                Polygon footprint = tower_footprint;
+                const Vec2d position = tower_position + to_2d(plate_origin);
+                footprint.translate(Point::new_scale(position));
+                auto collision = print.validate_projected_wipe_tower(&footprint);
+                if (!collision.string.empty()) {
+                    // A fixed tower's exclusion collision remains at every paste shift.
+                    retry = moving_tower || collision.type != STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
+                    error = std::move(collision.string);
+                    return false;
+                }
+            }
+            auto result = by_object ? print.validate() : print.validate_spiral_vase_mode();
+            if (!result.string.empty()) {
+                error = std::move(result.string);
+                retry = result.type == STRING_EXCEPT_OBJECT_COLLISION_IN_SEQ_PRINT;
+                return false;
+            }
+        }
+        error.clear();
+        return true;
+    };
+    const auto placement = [&](const Vec2d& shift) {
+        return PastePlacement{shift, tower_outline.is_valid() ? std::optional<Vec2d>(tower_position) : std::nullopt};
+    };
+    if (fits(*first))
+        return placement(*first);
+    if (retry && !source_position_only)
+        for (const Vec2d& candidate : StudioObjectClipboard::alternate_paste_shifts(room, preferred)) {
+            if (candidate != *first && fits(candidate))
+                return placement(candidate);
+            if (!retry)
+                break;
+        }
+    return std::nullopt;
+}
+
+std::optional<std::vector<Selection::PastePlate>> Selection::object_model_paste_plates(const Model& model, const StudioObjectClipboard::PlateLayout& layout,
+                                                                     std::string& error, PresetBundle* staged_bundle,
+                                                                     const Model* staged_existing_model) const
+{
+    error.clear();
+    if (!m_valid || &model == m_model || layout.plates.empty() || layout.instance_plates.size() != model.objects.size())
+        return std::nullopt;
+    PresetBundle& bundle = staged_bundle ? *staged_bundle : *wxGetApp().preset_bundle;
+    const Model& existing_model = staged_existing_model ? *staged_existing_model : *m_model;
+    if (bundle.printers.get_edited_preset().printer_technology() == ptSLA && !object_model_is_sla_compliant(model)) {
+        error = _u8L("These objects are incompatible with the SLA printer. Paste into an FFF project or copy a single-part object without modifiers.");
+        return std::nullopt;
+    }
+    if (layout.plates.size() > PartPlateList::MAX_PLATES_COUNT) {
+        error = _u8L("There is not enough room for the copied plates in this project.");
+        return std::nullopt;
+    }
+    for (const auto& plate : layout.plates)
+        if (Plater::has_illegal_filename_characters(plate.name)) {
+            error = _u8L("A copied plate name contains characters that Studio does not allow.");
+            return std::nullopt;
+        }
+
+    std::vector<PasteObjects> groups(layout.plates.size());
+    for (size_t object_idx = 0; object_idx < model.objects.size(); ++object_idx) {
+        const ModelObject* object = model.objects[object_idx];
+        const auto& membership = layout.instance_plates[object_idx];
+        if (membership.size() != object->instances.size() || membership.empty())
+            return std::nullopt;
+        for (size_t instance_idx = 0; instance_idx < membership.size(); ++instance_idx) {
+            if (membership[instance_idx] >= groups.size())
+                return std::nullopt;
+            PasteObjects& group = groups[membership[instance_idx]];
+            if (group.empty() || group.back().first != object)
+                group.emplace_back(object, std::vector<const ModelInstance*>());
+            group.back().second.push_back(object->instances[instance_idx]);
+        }
+    }
+
+    PartPlateList& plates = wxGetApp().plater()->get_partplate_list();
+    PartPlate* active = plates.get_curr_plate();
+    const auto fits_at_source_position = [&](const PasteObjects& group, PartPlate* plate, bool new_plate) -> std::optional<PastePlacement> {
+        if (group.empty())
+            return PastePlacement{to_2d(plate->get_origin()), std::nullopt};
+        auto placement = object_model_paste_shift(group, plate, new_plate, error, bundle, existing_model, true);
+        if (!placement || placement->shift != to_2d(plate->get_origin()))
+            return std::nullopt;
+        return placement;
+    };
+    std::vector<PastePlate> destination;
+    destination.reserve(groups.size());
+    if (active && active->empty() && !active->is_locked() && !active->is_slice_result_valid() &&
+        active->get_plate_name().empty() && active->has_default_settings_for_paste()) {
+        const auto custom_gcode = existing_model.plates_custom_gcodes.find(active->get_index());
+        if (custom_gcode == existing_model.plates_custom_gcodes.end() || custom_gcode->second.gcodes.empty())
+            if (const auto placement = fits_at_source_position(groups.front(), active, false))
+                destination.push_back({active->get_index(), placement->new_wipe_tower_position});
+        error.clear();
+    }
+
+    const size_t original_count = plates.get_plate_count();
+    if (original_count + groups.size() - destination.size() > PartPlateList::MAX_PLATES_COUNT) {
+        error = _u8L("There is not enough room for the copied plates in this project.");
+        return std::nullopt;
+    }
+    if (destination.size() < groups.size()) {
+        const auto empty = plates.make_empty_plate_for_paste();
+        int next_plate = original_count;
+        for (size_t source_plate = destination.size(); source_plate < groups.size(); ++source_plate) {
+            const auto placement = fits_at_source_position(groups[source_plate], empty.get(), true);
+            if (!placement) {
+                if (error.empty())
+                    error = _u8L("The copied objects do not fit the destination printer at their original plate positions.");
+                return std::nullopt;
+            }
+            destination.push_back({next_plate++, placement->new_wipe_tower_position});
+        }
+    }
+    return destination;
+}
+
+void Selection::paste_object_model(const Model& model, const PastePlacement& placement)
+{
+    paste_object_model(model, placement, nullptr, {});
+}
+
+void Selection::paste_object_model(const Model& model, const StudioObjectClipboard::PlateLayout& layout,
+                                   const std::vector<PastePlate>& destination_plates)
+{
+    paste_object_model(model, PastePlacement{Vec2d::Zero(), std::nullopt}, &layout, destination_plates);
+}
+
+void Selection::paste_object_model(const Model& model, const PastePlacement& placement, const StudioObjectClipboard::PlateLayout* layout,
+                                   const std::vector<PastePlate>& destination_plates)
+{
+    assert(m_valid && &model != m_model && (layout || !model.objects.empty()));
+    assert(!layout || (!layout->plates.empty() && layout->plates.size() == destination_plates.size()));
+    Plater* plater = wxGetApp().plater();
+    PartPlateList& plates = plater->get_partplate_list();
+    ObjectList* object_list = wxGetApp().obj_list();
+    const size_t filament_count = std::max<size_t>(1, wxGetApp().preset_bundle->filament_presets.size());
+    std::vector<size_t> object_idxs;
+    object_idxs.reserve(model.objects.size());
+    const size_t original_count = m_model->objects.size();
+    const int original_plate_count = plates.get_plate_count();
+    PartPlate* reused_plate = layout && destination_plates.front().index < original_plate_count
+        ? plates.get_plate(destination_plates.front().index) : nullptr;
+    auto& config = wxGetApp().preset_bundle->project_config;
+    auto* tower_x = config.option<ConfigOptionFloats>("wipe_tower_x");
+    auto* tower_y = config.option<ConfigOptionFloats>("wipe_tower_y");
+    const std::vector<double> old_tower_x = tower_x ? tower_x->values : std::vector<double>();
+    const std::vector<double> old_tower_y = tower_y ? tower_y->values : std::vector<double>();
+    const auto old_model_positions = m_model->wipe_tower.positions;
+    std::vector<std::pair<PartPlate*, bool>> seated_existing_towers;
+    const auto seat_tower = [&](int plate_idx, const std::optional<Vec2d>& position) {
+        if (!position || !tower_x || !tower_y)
+            return;
+        PartPlate* plate = plates.get_plate(plate_idx);
+        if (plate_idx < original_plate_count)
+            seated_existing_towers.emplace_back(plate, plate->is_wipe_tower_placed());
+        const ConfigOptionFloat x(position->x()), y(position->y());
+        tower_x->set_at(&x, plate_idx, 0);
+        tower_y->set_at(&y, plate_idx, 0);
+        if (size_t(plate_idx) < m_model->wipe_tower.positions.size())
+            m_model->wipe_tower.positions[plate_idx] = *position;
+        plate->set_wipe_tower_placed(true);
+    };
+    bool rebuilding_object_list = false;
+    ScopeGuard rollback([&] {
+        for (int plate_idx = 0; plate_idx < plates.get_plate_count(); ++plate_idx) {
+            PartPlate* plate = plates.get_plate(plate_idx);
+            for (const size_t object_idx : object_idxs)
+                for (size_t instance_idx = 0; instance_idx < m_model->objects[object_idx]->instances.size(); ++instance_idx)
+                    if (plate->contain_instance(object_idx, instance_idx))
+                        plate->remove_instance(object_idx, instance_idx);
+        }
+        if (layout) {
+            if (reused_plate)
+                reused_plate->set_plate_name("");
+            while (plates.get_plate_count() > original_plate_count) {
+                const int last = plates.get_plate_count() - 1;
+                plates.delete_plate(last);
+                object_list->on_plate_deleted(last);
+            }
+        }
+        for (const auto& [plate, was_placed] : seated_existing_towers)
+            plate->set_wipe_tower_placed(was_placed);
+        m_model->wipe_tower.positions = old_model_positions;
+        if (tower_x) tower_x->values = old_tower_x;
+        if (tower_y) tower_y->values = old_tower_y;
+        while (m_model->objects.size() > original_count)
+            m_model->delete_object(m_model->objects.size() - 1);
+        if (rebuilding_object_list)
+            object_list->reload_all_plates(false);
+    });
+    if (layout) {
+        for (const PastePlate& destination : destination_plates)
+            if (destination.index >= original_plate_count && plates.create_plate(true, false) != destination.index)
+                throw std::runtime_error(_u8L("Could not create the copied plates."));
+        // The grid can move the plates as new ones are appended. Resolve final origins now.
+        plates.update_plate_trans(plates.get_plate_count());
+    }
+
+    for (size_t source_idx = 0; source_idx < model.objects.size(); ++source_idx) {
+        const ModelObject* source = model.objects[source_idx];
+        ModelObject* object = add_pasted_object(*m_model, *source, filament_count);
+        for (size_t instance_idx = 0; instance_idx < object->instances.size(); ++instance_idx) {
+            ModelInstance* instance = object->instances[instance_idx];
+            const Vec2d instance_shift = layout
+                ? to_2d(plates.get_plate(destination_plates[layout->instance_plates[source_idx][instance_idx]].index)->get_origin()) : placement.shift;
+            instance->set_offset(instance->get_offset() + to_3d(instance_shift, 0.));
+            instance->uuid.clear();
+            instance->use_loaded_id_for_label = false;
+            instance->loaded_id = 0;
+        }
+        object->invalidate_bounding_box();
+        m_model->set_assembly_pos(object);
+        object_idxs.push_back(m_model->objects.size() - 1);
+    }
+    if (layout) {
+        for (size_t i = 0; i < destination_plates.size(); ++i) {
+            const PastePlate& destination = destination_plates[i];
+            plates.get_plate(destination.index)->set_plate_name(layout->plates[i].name);
+            seat_tower(destination.index, destination.new_wipe_tower_position);
+        }
+    } else {
+        seat_tower(plates.get_curr_plate_index(), placement.new_wipe_tower_position);
+    }
+
+    // The imported settings have already been validated against each destination plate.
+    for (size_t source_idx = 0; source_idx < object_idxs.size(); ++source_idx) {
+        const size_t object_idx = object_idxs[source_idx];
+        for (size_t instance_idx = 0; instance_idx < m_model->objects[object_idx]->instances.size(); ++instance_idx) {
+            const int plate_idx = layout ? destination_plates[layout->instance_plates[source_idx][instance_idx]].index : -1;
+            if (plates.notify_instance_update(object_idx, instance_idx, true, false, plate_idx) < 0 && layout)
+                throw std::runtime_error(_u8L("Could not assign a copied object to its destination plate."));
+        }
+    }
+    rebuilding_object_list = true;
+    object_list->paste_objects_into_list(object_idxs, false, false);
+    if (layout) {
+        if (object_idxs.empty())
+            plater->update();
+        plater->mark_plate_toolbar_image_dirty();
+        plater->on_plate_layout_changed();
+    }
+    rollback.reset();
+#ifdef _DEBUG
+    check_model_ids_validity(*m_model);
+#endif
 }
 
 void Selection::paste_from_clipboard()
 {
-    if (!m_valid || m_clipboard.is_empty())
+    paste_from_clipboard(m_clipboard);
+}
+
+void Selection::paste_from_clipboard(const Clipboard& clipboard)
+{
+    if (!m_valid || clipboard.is_empty())
         return;
 
-    switch (m_clipboard.get_mode())
+    switch (clipboard.get_mode())
     {
     case Volume:
     {
         if (is_from_single_instance())
-            paste_volumes_from_clipboard();
+            paste_volumes_from_clipboard(clipboard);
 
         break;
     }
     case Instance:
     {
         if (m_mode == Instance)
-            paste_objects_from_clipboard();
+            paste_objects_from_clipboard(clipboard);
 
         break;
     }
@@ -2517,6 +3652,7 @@ void Selection::update_valid()
 
 void Selection::update_type()
 {
+    m_explicit_select_all = false;
     m_cache.content.clear();
     m_type = Mixed;
 
@@ -3411,7 +4547,7 @@ bool Selection::is_from_fully_selected_instance(unsigned int volume_idx) const
     return count == (unsigned int)m_model->objects[object_idx]->volumes.size();
 }
 
-void Selection::paste_volumes_from_clipboard()
+void Selection::paste_volumes_from_clipboard(const Clipboard& clipboard)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
@@ -3427,7 +4563,7 @@ void Selection::paste_volumes_from_clipboard()
     if ((dst_inst_idx < 0) || ((int)dst_object->instances.size() <= dst_inst_idx))
         return;
 
-    ModelObject* src_object = m_clipboard.get_object(0);
+    const ModelObject* src_object = clipboard.get_object(0);
     if (src_object != nullptr)
     {
         ModelInstance* dst_instance = dst_object->instances[dst_inst_idx];
@@ -3458,7 +4594,7 @@ void Selection::paste_volumes_from_clipboard()
             dst_volume->ensure_part_guid(true);
             if (from_same_object)
             {
-                int step = m_clipboard.copy_volume_step();
+                int step = clipboard.copy_volume_step();
                 if (step > 0) {
                     double offset = sel_bb.size().x() * step;
                     const Vec3d displacement = dst_matrix.inverse() * Vec3d(offset, -0.5 * offset, 0.0);
@@ -3501,16 +4637,15 @@ void Selection::paste_volumes_from_clipboard()
 #endif /* _DEBUG */
 }
 
-void Selection::paste_objects_from_clipboard()
+void Selection::paste_objects_from_clipboard(const Clipboard& clipboard)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
 #endif /* _DEBUG */
 
-    const auto              *filament_colors = wxGetApp().preset_bundle->project_config.option<ConfigOptionStrings>("filament_colour", false);
-    const size_t             filaments_count = filament_colors == nullptr ? 1 : std::max<size_t>(1, filament_colors->size());
+    const size_t filaments_count = destination_filament_count(*wxGetApp().preset_bundle);
     std::vector<size_t> object_idxs;
-    const ModelObjectPtrs& src_objects = m_clipboard.get_objects();
+    const ModelObjectPtrs& src_objects = clipboard.get_objects();
     PartPlate *            plate       = wxGetApp().plater()->get_partplate_list().get_curr_plate();
 
     //BBS: if multiple objects are selected, move them as a whole after copy
@@ -3532,13 +4667,10 @@ void Selection::paste_objects_from_clipboard()
     for (size_t i=0;i<src_objects.size();i++)
     {
         const ModelObject *src_object = src_objects[i];
-        ModelObject* dst_object = m_model->add_object(*src_object);
-        // add_object copies part_guid; force new GUIDs so assembly sync does not collapse
-        // the paste into the source object (STEP multi-volume copies hit this hard).
-        for (ModelVolume *mv : dst_object->volumes)
-            if (mv->is_model_part())
-                mv->ensure_part_guid(true);
-        normalize_pasted_object_filament_config(*dst_object, filaments_count);
+        ModelObject* dst_object = add_pasted_object(*m_model, *src_object, filaments_count);
+        // Keep the process-local clipboard's established defaults.
+        dst_object->module_name.clear();
+        dst_object->printable = true;
 
         // BBS: find an empty cell to put the copied object
         BoundingBoxf3 bbox = src_object->instance_convex_hull_bounding_box(size_t(0));

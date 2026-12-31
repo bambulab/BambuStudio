@@ -2,7 +2,9 @@
 #define CATCH_MAIN
 
 #define CATCH_CONFIG_EXTERNAL_INTERFACES
+#ifndef CATCH_CONFIG_RUNNER
 #define CATCH_CONFIG_MAIN
+#endif
 #define CATCH_CONFIG_DEFAULT_REPORTER "verboseconsole"
 #include <catch2/catch.hpp>
 

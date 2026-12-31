@@ -5,6 +5,8 @@
 #include "ClipperUtils.hpp"
 #include "ElephantFootCompensation.hpp"
 #include "Geometry.hpp"
+#include "GCode/ToolOrdering.hpp"
+#include "Geometry/ConvexHull.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
 #include "MutablePolygon.hpp"
@@ -322,6 +324,69 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
     }
 
     return geometric_unprintables;
+}
+
+std::vector<Print::FilamentFootprint> Print::filament_footprints()
+{
+    for (PrintObject* object : m_objects) {
+        object->set_auto_circle_compenstaion_params(AutoContourHolesCompensationParams(m_config));
+        object->make_perimeters();
+        object->infill();
+        object->ironing();
+        if (object->has_support() || object->has_raft())
+            object->generate_support_material();
+    }
+    // Resolve current-filament supports and layer tool changes with the same plate-wide
+    // ordering used for G-code. A support layer can use another object's filament.
+    ToolOrdering tools(*this, static_cast<unsigned int>(-1));
+    std::vector<FilamentFootprint> footprints;
+    for (PrintObject* object : m_objects) {
+        struct Outline {
+            Points points;
+            double max_z = 0.;
+        };
+        std::map<unsigned int, Outline> outlines;
+        const auto add = [&](unsigned int filament, const ExtrusionEntity& entity, double z) {
+            auto& outline = outlines[filament];
+            for (const Polygon& polygon : entity.polygons_covered_by_width())
+                append(outline.points, polygon.points);
+            // Compact periodically so a tall model doesn't retain paths from every layer.
+            if (outline.points.size() > 4096)
+                outline.points = Geometry::convex_hull(std::move(outline.points)).points;
+            outline.max_z = std::max(outline.max_z, z);
+        };
+        for (const Layer* layer : object->layers()) {
+            const LayerTools& layer_tools = tools.tools_for_layer(layer->print_z);
+            for (const LayerRegion* region : layer->regions())
+                for (const auto* collection : {&region->perimeters, &region->fills})
+                    for (const ExtrusionEntity* island : collection->entities) {
+                        const auto& paths = dynamic_cast<const ExtrusionEntityCollection&>(*island);
+                        if (!paths.empty())
+                            add(layer_tools.extruder(paths, region->region()) + 1, paths, layer->print_z);
+                    }
+        }
+        for (const SupportLayer* layer : object->support_layers()) {
+            if (layer->support_fills.empty())
+                continue;
+            auto& layer_tools = tools.tools_for_layer(layer->print_z);
+            const auto slots = support_layer_filaments(*this, *object, layer_tools, layer, layer->height);
+            const auto paths = layer->support_fills.flatten();
+            for (const ExtrusionEntity* path : paths.entities) {
+                const bool interface = path->role() == erSupportMaterialInterface || path->role() == erSupportIroning;
+                add((interface ? slots.support_interface : slots.support) + 1, *path, layer->print_z);
+            }
+        }
+        for (auto& [filament, outline] : outlines) {
+            const Polygon hull = Geometry::convex_hull(std::move(outline.points));
+            if (hull.is_valid())
+                for (const PrintInstance& instance : object->instances()) {
+                    Polygon placed = hull;
+                    placed.translate(instance.shift);
+                    footprints.push_back({filament, std::move(placed), outline.max_z, object->model_object()->id()});
+                }
+        }
+    }
+    return footprints;
 }
 
 
@@ -4083,8 +4148,7 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
 
     // Verify the layer_height_profile.
     if (!layer_height_profile.empty() &&
-        // Must not be of even length.
-        ((layer_height_profile.size() & 1) != 0 ||
+        (!valid_layer_height_profile(layer_height_profile) ||
             // Last entry must be at the top of the object.
             std::abs(layer_height_profile[layer_height_profile.size() - 2] - slicing_parameters.object_print_z_max + slicing_parameters.object_print_z_min) > 1e-3))
         layer_height_profile.clear();

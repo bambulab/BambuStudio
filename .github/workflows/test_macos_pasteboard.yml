@@ -1,0 +1,49 @@
+name: Native macOS pasteboard smoke
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/test_macos_pasteboard.yml'
+      - 'src/slic3r/GUI/StudioObjectClipboard.hpp'
+      - 'src/slic3r/GUI/StudioObjectClipboardMac.mm'
+      - 'tests/object_clipboard/macos_pasteboard_smoke.cpp'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/test_macos_pasteboard.yml'
+      - 'src/slic3r/GUI/StudioObjectClipboard.hpp'
+      - 'src/slic3r/GUI/StudioObjectClipboardMac.mm'
+      - 'tests/object_clipboard/macos_pasteboard_smoke.cpp'
+
+permissions:
+  contents: read
+
+jobs:
+  pasteboard:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the production AppKit adapter and smoke driver
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          uname -m
+          xcrun --show-sdk-version
+          xcrun clang++ -std=c++17 -Wall -Wextra -Werror -framework AppKit \
+            -I src/slic3r/GUI src/slic3r/GUI/StudioObjectClipboardMac.mm \
+            tests/object_clipboard/macos_pasteboard_smoke.cpp -o "$RUNNER_TEMP/macos-pasteboard-smoke"
+      - name: Check cross-process transfer and text replacement
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/macos-pasteboard-smoke" write
+          "$RUNNER_TEMP/macos-pasteboard-smoke" read
+          printf '%s' 'replacement text' | pbcopy
+          "$RUNNER_TEMP/macos-pasteboard-smoke" expect-text

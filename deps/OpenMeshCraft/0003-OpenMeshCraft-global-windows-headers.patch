@@ -1,0 +1,29 @@
+Include Windows SDK headers at global scope to avoid resolving ARM64
+Interlocked intrinsics inside the OMC namespace.
+
+diff --git a/src/OpenMeshCraft/Utils/Logger.cpp b/src/OpenMeshCraft/Utils/Logger.cpp
+--- a/src/OpenMeshCraft/Utils/Logger.cpp
++++ b/src/OpenMeshCraft/Utils/Logger.cpp
+@@ -2,6 +2,11 @@
+ 
+ #include <iostream>
+ 
++#ifdef _MSC_VER
++  #include <windows.h>
++  #include <psapi.h>
++#endif
++
+ namespace OMC {
+ 
+ void Logger::trace(OMC_UNUSED const std::string &msg)
+@@ -55,10 +60,6 @@ Logger::elapsed(const std::chrono::steady_clock::time_point &last)
+ 
+ #ifdef _MSC_VER
+ 
+-  #include <windows.h>
+-
+-  #include <psapi.h>
+-
+ // To ensure correct resolution of symbols, add Psapi.lib to TARGETLIBS
+ // and compile with -DPSAPI_VERSION=1
+ 
