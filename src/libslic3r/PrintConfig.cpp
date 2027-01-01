@@ -10319,7 +10319,8 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
                 }
                 case coBools:
                 {
-                    ConfigOptionBools * opt = this->option<ConfigOptionBools>(key);
+                    // Base-class get_at(): ConfigOptionBools' returns bool&, and reading nil (255) through that is undefined.
+                    ConfigOptionVector<unsigned char> *opt = this->option<ConfigOptionBools>(key);
                     if (!opt) continue;
                     std::vector<unsigned char> new_values;
 
@@ -10512,7 +10513,8 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
                 }
                 case coBools:
                 {
-                    ConfigOptionBools * opt = this->option<ConfigOptionBools>(key);
+                    // Base-class get_at(): ConfigOptionBools' returns bool&, and reading nil (255) through that is undefined.
+                    ConfigOptionVector<unsigned char> *opt = this->option<ConfigOptionBools>(key);
                     if (!opt) continue;
                     std::vector<unsigned char> new_values;
 
@@ -10674,7 +10676,8 @@ void DynamicPrintConfig::update_filament_config_values_for_multiple_extruders(Dy
                 break;
             }
             case coBools: {
-                trim_option_values<ConfigOptionBools, unsigned char>(this->option<ConfigOptionBools>(key), trim_param_indices);
+                // Base-class get_at(): ConfigOptionBools' returns bool&, and reading nil (255) through that is undefined.
+                trim_option_values<ConfigOptionVector<unsigned char>, unsigned char>(this->option<ConfigOptionBools>(key), trim_param_indices);
                 break;
             }
             case coEnums: {
