@@ -47,6 +47,22 @@ endif()
 set_property(TARGET support_material_on_wipe_tower_tests PROPERTY FOLDER "tests")
 add_test(support_material_on_wipe_tower_tests support_material_on_wipe_tower_tests ${CATCH_EXTRA_ARGS})
 
+add_executable(painted_depth_tests
+	fff_print_tests.cpp
+	test_painted_depth.cpp
+	)
+# libslic3r's log sink needs GUI-layer symbols (Http) to link; libslic3r goes first so GNU ld resolves its calls into it.
+target_link_libraries(painted_depth_tests libslic3r libslic3r_gui test_common
+	libcurl
+	OpenSSL::SSL OpenSSL::Crypto
+)
+if (MSVC)
+	target_link_options(painted_depth_tests PRIVATE /FORCE:UNRESOLVED)
+endif()
+set_property(TARGET painted_depth_tests PROPERTY FOLDER "tests")
+# The NAME/COMMAND form finds the executable also when it is built as a macOS bundle.
+add_test(NAME painted_depth_tests COMMAND painted_depth_tests ${CATCH_EXTRA_ARGS})
+
 add_executable(periodic_modifier_tests
 	fff_print_tests.cpp
 	test_data.cpp
