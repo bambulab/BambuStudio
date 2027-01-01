@@ -10400,6 +10400,13 @@ class PlaterDropTarget : public wxFileDropTarget
 {
 public:
     PlaterDropTarget(Plater* plater) : m_plater(plater) { this->SetDefaultAction(wxDragCopy); }
+    ~PlaterDropTarget() override
+    {
+        if (m_idle_bound && wxApp::GetInstance() != nullptr) {
+            wxGetApp().Unbind(wxEVT_IDLE, &PlaterDropTarget::handleOnIdle, this);
+            m_idle_bound = false;
+        }
+    }
 
     virtual bool OnDropFiles(wxCoord x, wxCoord y, const wxArrayString &filenames);
 
@@ -10408,6 +10415,7 @@ public:
 private:
     Plater* m_plater;
     wxArrayString m_filenames;
+    bool m_idle_bound{false};
 };
 
 bool PlaterDropTarget::OnDropFiles(wxCoord x, wxCoord y, const wxArrayString &filenames)
@@ -10419,17 +10427,25 @@ bool PlaterDropTarget::OnDropFiles(wxCoord x, wxCoord y, const wxArrayString &fi
 
     BOOST_LOG_TRIVIAL(info) << boost::format("drag %1% files into app")%filenames.size();
     m_filenames = filenames;
-    wxGetApp().Bind(wxEVT_IDLE, &PlaterDropTarget::handleOnIdle, this);
+    if (!m_idle_bound) {
+        wxGetApp().Bind(wxEVT_IDLE, &PlaterDropTarget::handleOnIdle, this);
+        m_idle_bound = true;
+    }
     return true;
 }
 
 void PlaterDropTarget::handleOnIdle(wxIdleEvent &event)
 {
-    wxGetApp().mainframe->Raise();
-    wxGetApp().Unbind(wxEVT_IDLE, &PlaterDropTarget::handleOnIdle, this);
+    if (m_idle_bound) {
+        wxGetApp().Unbind(wxEVT_IDLE, &PlaterDropTarget::handleOnIdle, this);
+        m_idle_bound = false;
+    }
+    if (wxGetApp().mainframe != nullptr)
+        wxGetApp().mainframe->Raise();
     if (m_plater != nullptr) {
         m_plater->load_files(m_filenames);
-        wxGetApp().mainframe->update_title();
+        if (wxGetApp().mainframe != nullptr)
+            wxGetApp().mainframe->update_title();
     }
     //m_filenames.clear();
 }
