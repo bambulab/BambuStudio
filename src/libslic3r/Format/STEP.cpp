@@ -24,6 +24,7 @@
 #endif
 
 #include "STEPCAFControl_Reader.hxx"
+#include "STEPConstruct_ExternRefs.hxx"
 #include "BRepMesh_IncrementalMesh.hxx"
 #include "Interface_Static.hxx"
 #include "XCAFDoc_DocumentTool.hxx"
@@ -631,6 +632,26 @@ void Step::update_process(int load_stage, int current, int total, bool& cancel)
     }
 }
 
+// The references STEPCAFControl_Reader::Transfer() would follow: it skips other formats and empty names.
+static bool refers_to_other_files(const STEPCAFControl_Reader& reader)
+{
+    STEPConstruct_ExternRefs refs(reader.Reader().WS());
+    refs.LoadExternRefs();
+    for (Standard_Integer i = 1; i <= refs.NbExternRefs(); ++i) {
+        const Standard_CString name = refs.FileName(i);
+        if (name == nullptr || name[0] == '\0')
+            continue;
+        const Handle(TCollection_HAsciiString) format = refs.Format(i);
+        if (format.IsNull())
+            return true;
+        TCollection_AsciiString format_name = format->String();
+        format_name.UpperCase();
+        if (format_name == "STEP AP203" || format_name == "STEP AP214")
+            return true;
+    }
+    return false;
+}
+
 Step::Step_Status Step::load()
 {
     std::atomic<bool> stop_load_flag = false;
@@ -640,6 +661,7 @@ Step::Step_Status Step::load()
     int progress = 0;
     bool load_result = false;
     bool is_utf8 = true;
+    bool other_files = false;
     std::exception_ptr load_exception;
     auto task = new boost::thread(Slic3r::create_thread([&]() -> void {
         // isUtf8File() streams the whole file line by line; on a large STEP file this alone
@@ -668,6 +690,11 @@ Step::Step_Status Step::load()
         IFSelect_ReturnStatus stat = reader.ReadFile(m_path.c_str());
         if (cb_cancel) return;
         progress = 3;
+        if (m_refuse_other_files && stat == IFSelect_RetDone && refers_to_other_files(reader)) {
+            other_files = true;
+            task_result = true;
+            return;
+        }
         if (stat != IFSelect_RetDone || !reader.Transfer(m_doc, incdicator->Start())) {
             load_result = false;
             task_result = true;
@@ -712,6 +739,8 @@ Step::Step_Status Step::load()
     }
     if (load_exception)
         std::rethrow_exception(load_exception);
+    if (other_files)
+        return Step_Status::REFERS_TO_OTHER_FILES;
     if (!is_utf8 && m_utf8Fn) {
         m_utf8Fn(false);
         return Step_Status::LOAD_ERROR;

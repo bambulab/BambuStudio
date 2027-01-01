@@ -45,8 +45,9 @@ struct ObjInfo {
     std::string	ml_name;
     std::string ml_id;
 };
-extern bool load_obj(const char *path, TriangleMesh *mesh, ObjInfo &vertex_colors, std::string &message, bool gamma_correct = false, ObjParser::MtlData *out_mtl = nullptr);
-extern bool load_obj(const char *path, Model *model, ObjInfo &vertex_colors, std::string &message, const char *object_name = nullptr, bool gamma_correct = false, ObjParser::MtlData *out_mtl = nullptr);
+// own_folder_only: skip material files that are not in the folder of the .obj, or are links.
+extern bool load_obj(const char *path, TriangleMesh *mesh, ObjInfo &vertex_colors, std::string &message, bool gamma_correct = false, ObjParser::MtlData *out_mtl = nullptr, bool own_folder_only = false);
+extern bool load_obj(const char *path, Model *model, ObjInfo &vertex_colors, std::string &message, const char *object_name = nullptr, bool gamma_correct = false, ObjParser::MtlData *out_mtl = nullptr, bool own_folder_only = false);
 
 struct TexturedMesh;
 extern bool obj_to_textured_mesh(

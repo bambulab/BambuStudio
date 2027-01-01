@@ -236,6 +236,13 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
 
 void show_error(wxWindow* parent, const wxString& message, bool monospaced_font)
 {
+    // While a local MCP tool runs, dialogInterceptor answers dialogs. A queued one would only open
+    // after the tool has returned, so it is handed over right away.
+    if (dialogInterceptor) {
+        ErrorDialog msg(parent, message, monospaced_font);
+        msg.ShowModal();
+        return;
+    }
     wxGetApp().CallAfter([=] {
         ErrorDialog msg(parent, message, monospaced_font);
         msg.ShowModal();

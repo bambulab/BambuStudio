@@ -2397,6 +2397,23 @@ void NotificationManager::remove_notification_of_type(const NotificationType typ
     }
 }
 
+std::vector<std::string> NotificationManager::get_active_error_texts() const
+{
+    std::vector<std::string> texts;
+    for (const std::unique_ptr<PopNotification> &notification : m_pop_notifications) {
+        const NotificationType type = notification->get_type();
+        if (type != NotificationType::ValidateError && type != NotificationType::SlicingError)
+            continue;
+        if (notification->is_gray() || notification->get_state() == PopNotification::EState::ClosePending ||
+            notification->get_state() == PopNotification::EState::Finished)
+            continue;
+        const std::string &text = notification->get_data().text1;
+        if (!text.empty())
+            texts.push_back(text);
+    }
+    return texts;
+}
+
 bool NotificationManager::has_notification_of_type(const NotificationType type) {
     for (const std::unique_ptr<PopNotification> &notification : m_pop_notifications) {
         if (notification->get_type() == type) {
