@@ -954,67 +954,44 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             else
                 type = OverhangType(type & (~type_mask));
         }
-        OverhangCluster(const ExPolygon* expoly, int layer_nr) {
-            push_back(expoly, layer_nr);
-        }
-        void push_back(const ExPolygon* expoly, int layer_nr) {
-            auto it = layer_overhangs.find(layer_nr);
-            if (it == layer_overhangs.end())
-                layer_overhangs.emplace(layer_nr, ExPolygons{*expoly});
-            else
-                layer_overhangs[layer_nr].emplace_back(*expoly);
-            auto dilate1 = offset_ex(*expoly, offset);
-            append(dilated_parts, dilate1);
-            min_layer = std::min(min_layer, layer_nr);
-            max_layer = std::max(max_layer, layer_nr);
-            merged_bbox.merge(get_extents(dilate1));
-        }
+        explicit OverhangCluster(coordf_t offset) : offset(offset) {}
         void finalize_merged_poly() { merged_poly = union_ex(dilated_parts); dilated_parts.clear(); dilated_parts.shrink_to_fit(); }
         int height() {
             return max_layer - min_layer + 1;
         }
-        bool intersects(const ExPolygon& region, int layer_nr, coordf_t offset) {
-            if (layer_nr < 1) return false;
-            auto it = layer_overhangs.find(layer_nr - 1);
-            if (it == layer_overhangs.end()) return false;
-            const ExPolygons overhangs = it->second;
-
-            this->offset = offset;
-            auto dilate1 = offset_ex(region, offset);
-            BoundingBox bbox = get_extents(dilate1);
-            if (!merged_bbox.overlap(bbox))
+        // Whether a region, already dilated by the caller, touches this cluster on the same layer or within
+        // max_layer_gap layers below. Regions arrive in layer order, so the cluster never reaches above layer_nr.
+        bool intersects(const ExPolygons &dilated, const BoundingBox &bbox, int layer_nr, size_t max_layer_gap) const {
+            if (dilated.empty() || (layer_nr > max_layer && size_t(layer_nr - max_layer) > max_layer_gap) || !merged_bbox.overlap(bbox))
                 return false;
-            return overlaps(overhangs, dilate1);
-        }
-        // 相当于 intersects + push_back；外扩结果 dilate1 / bbox 由调用方算一次后复用。
-        bool push_back_if_intersects(const ExPolygon& region, const ExPolygons &dilate1, const BoundingBox &bbox, int layer_nr, coordf_t offset, size_t max_layer_gap) {
-            bool is_intersect = false;
-            this->offset      = offset;
-            do {
-                if (layer_nr < 1) break;
-                // 层按顺序遍历，聚类只会向上增长，可直接用 max_layer 提前排除。
-                if (layer_nr > max_layer && size_t(layer_nr - max_layer) > max_layer_gap) break;
-                auto it = layer_overhangs.lower_bound(layer_nr);
-                if (it == layer_overhangs.begin()) break;
+            auto it = layer_overhangs.upper_bound(layer_nr);
+            // Same-layer neighbors (e.g. crochet bead overhangs) have to end up in one cluster. Otherwise each
+            // bead is judged, and dropped, on its own even when the combined floating region is large.
+            if (it != layer_overhangs.begin() && std::prev(it)->first == layer_nr) {
                 -- it;
-                if (size_t(layer_nr - it->first) > max_layer_gap) break;
-                if (dilate1.empty()) break;
-                if (!merged_bbox.overlap(bbox))
-                    break;
-                is_intersect = overlaps(it->second, dilate1);
-            } while (0);
-            if (is_intersect) {
-                auto it = layer_overhangs.find(layer_nr);
-                if (it == layer_overhangs.end())
-                    layer_overhangs.emplace(layer_nr, ExPolygons{region});
-                else
-                    layer_overhangs[layer_nr].emplace_back(region);
-                append(dilated_parts, dilate1);
-                min_layer = std::min(min_layer, layer_nr);
-                max_layer = std::max(max_layer, layer_nr);
-                merged_bbox.merge(bbox);
+                if (overlaps(it->second, dilated))
+                    return true;
             }
-            return is_intersect;
+            if (it == layer_overhangs.begin())
+                return false;
+            -- it;
+            return size_t(layer_nr - it->first) <= max_layer_gap && overlaps(it->second, dilated);
+        }
+        void insert(const ExPolygon &region, const ExPolygons &dilated, const BoundingBox &bbox, int layer_nr) {
+            layer_overhangs[layer_nr].emplace_back(region);
+            append(dilated_parts, dilated);
+            min_layer = std::min(min_layer, layer_nr);
+            max_layer = std::max(max_layer, layer_nr);
+            merged_bbox.merge(bbox);
+        }
+        void merge_from(OverhangCluster &&other) {
+            for (auto &[layer_nr, overhangs] : other.layer_overhangs)
+                append(layer_overhangs[layer_nr], std::move(overhangs));
+            append(dilated_parts, std::move(other.dilated_parts));
+            merged_bbox.merge(other.merged_bbox);
+            min_layer = std::min(min_layer, other.min_layer);
+            max_layer = std::max(max_layer, other.max_layer);
+            type      = OverhangType(type | other.type);
         }
         void check_small_overhang(coordf_t extrusion_width_scaled, double length_thresh_small_overhang,
                                   double radius_thresh_small_overhang)
@@ -1054,8 +1031,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
 
             ExPolygons erodel = offset_ex(merged_poly, -radius_thresh_small_overhang);
             Point      bbox_sz = get_extents(erodel).size();
-            if (erodel.empty() ||
-                (bbox_sz.x() < length_thresh_small_overhang && bbox_sz.y() < length_thresh_small_overhang && this->height() < length_thresh_small_overhang / 2)) {
+            if (erodel.empty() || (bbox_sz.x() < length_thresh_small_overhang && bbox_sz.y() < length_thresh_small_overhang)) {
                 is_small_overhang = true;
                 small_reason = erodel.empty() ? "radius" : "bbox-height";
                 set_type(Small, true);
@@ -1084,23 +1060,27 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                         std::max(max_cluster_layer_gap, patch.top_idx - patch.bottom_idx + 1);
 
     auto find_and_insert_cluster = [max_cluster_layer_gap](
-                                       auto &regionClusters, const ExPolygon &region,
-                                       int layer_nr, coordf_t offset) {
-        OverhangCluster *cluster = nullptr;
-        const ExPolygons  dilate1 = offset_ex(region, offset);
-        const BoundingBox bbox    = get_extents(dilate1);
-        for (int i = 0; i < regionClusters.size(); i++) {
-            auto cluster_i = &regionClusters[i];
-            if (cluster_i->push_back_if_intersects(
-                    region, dilate1, bbox, layer_nr, offset, max_cluster_layer_gap)) {
-                cluster = cluster_i;
-                break;
+                                       std::vector<OverhangCluster> &clusters, const ExPolygon &region,
+                                       int layer_nr, coordf_t offset) -> OverhangCluster * {
+        const ExPolygons  dilated = offset_ex(region, offset);
+        const BoundingBox bbox    = get_extents(dilated);
+        // A region may bridge several clusters, e.g. two sides of an arch meeting in the middle. Joining only
+        // the first one would leave the others to be judged on their own.
+        size_t dst = clusters.size();
+        for (size_t i = 0; i < clusters.size();) {
+            if (!clusters[i].intersects(dilated, bbox, layer_nr, max_cluster_layer_gap)) {
+                ++ i;
+            } else if (dst == clusters.size()) {
+                dst = i ++;
+            } else {
+                clusters[dst].merge_from(std::move(clusters[i]));
+                clusters.erase(clusters.begin() + i);
             }
         }
-        if (!cluster) {
-            cluster = &regionClusters.emplace_back(&region, layer_nr);
-        }
-        return cluster;
+        if (dst == clusters.size())
+            clusters.emplace_back(offset);
+        clusters[dst].insert(region, dilated, bbox, layer_nr);
+        return &clusters[dst];
     };
 
     if (!is_tree(stype)) return;
@@ -1280,11 +1260,18 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                     }
                 }
 
-                double duration{ std::chrono::duration_cast<second_>(clock_::now() - t0).count() };
-                if (duration > 30 || overhangs_all_layers[layer_nr].size() > 100) {
-                    BOOST_LOG_TRIVIAL(info) << "detect_overhangs takes more than 30 secs, skip cantilever and sharp tails detection: layer_nr=" << layer_nr << " duration=" << duration;
-                    config_detect_sharp_tails = false;
-                    config_remove_small_overhangs = false;
+                // Skip the expensive sharp tail and cantilever detection when over the time budget or when this layer
+                // has a huge overhang area. Don't use the number of overhang polygons, which depends on how finely
+                // the model is tessellated, and leave small overhang removal alone, which is the user's choice.
+                const double layer_overhang_area = area(overhangs_all_layers[layer_nr]);
+                const double area_thresh_skip_expensive_detection = SQ(scale_(40));
+                const double duration{ std::chrono::duration_cast<second_>(clock_::now() - t0).count() };
+                const bool   skip_expensive_detection =
+                    duration > 30. || layer_overhang_area > area_thresh_skip_expensive_detection;
+                if (skip_expensive_detection) {
+                    BOOST_LOG_TRIVIAL(info) << "detect_overhangs skip cantilever and sharp tails detection: layer_nr="
+                                            << layer_nr << " duration=" << duration
+                                            << " overhang_area_mm2=" << unscale_(unscale_(layer_overhang_area));
                     continue;
                 }
                 if (is_auto(stype) && config_detect_sharp_tails)
@@ -1505,6 +1492,15 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
 
             cluster.check_small_overhang(
                 extrusion_width_scaled, length_thresh_small_overhang, radius_thresh_small_overhang);
+            // A narrow overhang still droops if it reaches far out over nothing in a single layer. Judge that by the
+            // reach itself: the cluster's height depends on the slope and the layer height, and its outline on
+            // the tessellation.
+            if (cluster.is_type(Small) &&
+                std::any_of(cluster.layer_overhangs.begin(), cluster.layer_overhangs.end(), [&](const auto &layer_overhang) {
+                    const Layer *lower_layer = m_object->get_layer(layer_overhang.first - 1);
+                    return !diff_ex(layer_overhang.second, offset_ex(lower_layer->lslices_extrudable, radius_thresh_small_overhang)).empty();
+                }))
+                cluster.set_type(Small, false);
 
 #ifdef SUPPORT_TREE_DEBUG_TO_SVG
             const Layer *layer1 = m_object->get_layer(cluster.min_layer);
