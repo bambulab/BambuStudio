@@ -166,7 +166,9 @@ SchemaFormat::SlotView build_slot_view(const SchemaFormat::Tray& tray,
         view.fila_type  = tray.fila_type;
     }
 
-    view.show_remain = !is_ext && is_bbl && tray.info_ready && state.data.detect_remain_enabled;
+    // Without an RFID tag, 0 can also mean "unknown", so only a positive level counts.
+    const bool has_remain = is_bbl || tray.remain > 0;
+    view.show_remain = !is_ext && has_remain && tray.info_ready && state.data.detect_remain_enabled;
     view.remain      = (view.show_remain && tray.remain >= 0 && tray.remain <= 100) ? tray.remain : 100;
     view.show_remain_height = false;
 

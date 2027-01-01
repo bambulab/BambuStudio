@@ -107,7 +107,9 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
                     info.material_state = AMSCanType::AMS_CAN_TYPE_THIRDBRAND;
                 }
 
-                if (!DevFilaSystem::IsBBL_Filament(it->second->tag_uid) || !remain_flag) {
+                // Without an RFID tag, 0 can also mean "unknown", so only a positive level counts.
+                const bool has_remain = DevFilaSystem::IsBBL_Filament(it->second->tag_uid) || it->second->remain > 0;
+                if (!has_remain || !remain_flag) {
                     info.material_remain = 100;
                 } else {
                     if(it->second->remain < 0 || it->second->remain > 100) {
