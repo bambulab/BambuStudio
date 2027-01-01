@@ -15,6 +15,7 @@
 #include <wx/app.h>
 
 #include <cmath>
+#include <boost/algorithm/string/predicate.hpp>
 #include "libslic3r/Log.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -452,7 +453,17 @@ const FilamentSpool* wgtFilaManagerSync::match_tray(const DevAmsTray& tray,
 bool wgtFilaManagerSync::slot_pin_still_valid(const FilamentSpool& sp,
                                               const DevAmsTray&    tray)
 {
-    if (!tray.setting_id.empty() && sp.filament_id != tray.setting_id) return false;
+    if (!tray.setting_id.empty() && sp.filament_id != tray.setting_id) {
+        // A non-RFID spool can be bound together with any preset of its material
+        // (e.g. a Generic PLA Silk spool printed with a custom SUNLU Metallic
+        // preset), and the tray then reports that preset's id. Dropping the pin
+        // here unbinds the spool on the next push, so keep it while the material
+        // and colour (checked below) still match; RFID spools match by tag.
+        const bool rfid = FilamentSpool::is_valid_tag_uid(tray.uuid) || FilamentSpool::is_valid_tag_uid(sp.tag_uid);
+        if (rfid || tray.m_fila_type.empty() || sp.material_type.empty()
+            || !boost::iequals(sp.material_type, tray.m_fila_type))
+            return false;
+    }
     if (!tray.sub_brands.empty()  && !sp.series.empty()
         && sp.series != tray.sub_brands) return false;
     if (!tray.m_fila_type.empty() && !sp.material_type.empty()
