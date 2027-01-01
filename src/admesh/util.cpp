@@ -275,6 +275,10 @@ float get_area(stl_facet *facet)
 
 static float get_volume(stl_file *stl)
 {
+  	// Repair can remove every facet (stl_remove_unconnected_facets on a file of loose
+  	// triangles), and then there is no reference point to read.
+  	if (stl->stats.number_of_facets == 0)
+  		return 0.f;
   	// Choose a point, any point as the reference.
   	stl_vertex p0 = stl->facet_start[0].vertex[0];
   	float volume = 0.f;

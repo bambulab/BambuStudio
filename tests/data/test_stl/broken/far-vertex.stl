@@ -1,0 +1,23 @@
+solid far
+facet normal 0 0 1
+outer loop
+vertex 0 0 0
+vertex 10 0 0
+vertex 0 10 0
+endloop
+endfacet
+facet normal 0 0 1
+outer loop
+vertex 10 0 0
+vertex 10 10 0
+vertex 0 10 0
+endloop
+endfacet
+facet normal 0 0 1
+outer loop
+vertex 0 0 0
+vertex 1e30 0 0
+vertex 0 1e30 0
+endloop
+endfacet
+endsolid far
