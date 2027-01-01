@@ -1120,6 +1120,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("exclude_object", gcflavor == gcfKlipper);
 
     bool use_beam_interlocking = config->opt_bool("interlocking_beam");
+    toggle_line("mmu_segmented_region_max_width", !use_beam_interlocking);
     toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking);
     toggle_line("interlocking_beam_width", use_beam_interlocking);
     toggle_line("interlocking_orientation", use_beam_interlocking);
