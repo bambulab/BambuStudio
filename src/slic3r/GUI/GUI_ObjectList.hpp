@@ -236,8 +236,11 @@ private:
         m_ensure_visible_pending = true;
         this->CallAfter([this]() {
             m_ensure_visible_pending = false;
-            if (const auto &item = this->GetCurrentItem())
+            if (const auto &item = this->GetCurrentItem()) {
                 this->EnsureVisible(item);
+                // Use up the kept item now: another event may still delete it before the next idle.
+                this->OnInternalIdle();
+            }
         });
 #else
         if (const auto &item = this->GetCurrentItem())
