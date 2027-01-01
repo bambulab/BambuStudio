@@ -79,3 +79,19 @@ endif()
 set_property(TARGET filament_group_capacity_tests PROPERTY FOLDER "tests")
 # test_data.cpp brings in its own [test_data] cases; run only this target's tests.
 add_test(filament_group_capacity_tests filament_group_capacity_tests "[FilamentGroupCapacity]" ${CATCH_EXTRA_ARGS})
+
+add_executable(solid_under_painted_regions_tests
+	fff_print_tests.cpp
+	test_solid_under_painted_regions.cpp
+	)
+# libslic3r's log sink needs GUI-layer symbols (Http) to link; libslic3r goes first so GNU ld resolves its calls into it.
+target_link_libraries(solid_under_painted_regions_tests libslic3r libslic3r_gui test_common
+	libcurl
+	OpenSSL::SSL OpenSSL::Crypto
+)
+if (MSVC)
+	target_link_options(solid_under_painted_regions_tests PRIVATE /FORCE:UNRESOLVED)
+endif()
+set_property(TARGET solid_under_painted_regions_tests PROPERTY FOLDER "tests")
+# The NAME/COMMAND form finds the executable also when it is built as a macOS bundle.
+add_test(NAME solid_under_painted_regions_tests COMMAND solid_under_painted_regions_tests ${CATCH_EXTRA_ARGS})
