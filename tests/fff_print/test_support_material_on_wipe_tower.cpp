@@ -209,3 +209,41 @@ TEST_CASE("used mixed filament components generate a wipe tower", "[SupportMater
     print.process();
     REQUIRE(print.wipe_tower_data().number_of_toolchanges > 0);
 }
+
+// The 3MF loader doesn't validate a custom G-code item's 1-based filament, so it can be 0.
+TEST_CASE("tool change to filament 0 adds no filament", "[SupportMaterialOnWipeTower]")
+{
+    DynamicPrintConfig config = make_wipe_tower_support_config(2);
+
+    Print print;
+    Model model;
+    init_support_on_wipe_tower_print(print, model, config, 1, [](Model &m) {
+        CustomGCode::Info &info = m.plates_custom_gcodes[m.curr_plate_index];
+        info.mode = CustomGCode::MultiAsSingle;
+        info.gcodes.push_back({ 2.0, CustomGCode::ToolChange, 0, "", "" });
+        info.gcodes.push_back({ 4.0, CustomGCode::ToolChange, 2, "", "" });
+    });
+
+    REQUIRE(print.extruders(true) == std::vector<unsigned int>{ 0, 1 });
+}
+
+TEST_CASE("color change of filament 0 is ignored", "[SupportMaterialOnWipeTower]")
+{
+    DynamicPrintConfig config = make_wipe_tower_support_config(2);
+
+    Print print;
+    Model model;
+    init_support_on_wipe_tower_print(print, model, config, 2, [](Model &m) {
+        set_model_object_support(*m.objects[0], 1, 0, 0);
+        set_model_object_support(*m.objects[1], 2, 0, 0);
+        CustomGCode::Info &info = m.plates_custom_gcodes[m.curr_plate_index];
+        info.mode = CustomGCode::MultiExtruder;
+        info.gcodes.push_back({ 2.0, CustomGCode::ColorChange, 0, "#0000FF", "" });
+    });
+
+    print.process();
+    const std::vector<LayerTools> &layers = print.get_tool_ordering().layer_tools();
+    REQUIRE_FALSE(layers.empty());
+    for (const LayerTools &layer : layers)
+        REQUIRE(layer.custom_gcode == nullptr);
+}
