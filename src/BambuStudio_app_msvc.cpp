@@ -192,11 +192,16 @@ extern "C" {
 #ifdef SLIC3R_WRAPPER_NOCONSOLE
     int APIENTRY wWinMain(HINSTANCE /* hInstance */, HINSTANCE /* hPrevInstance */, PWSTR /* lpCmdLine */, int /* nCmdShow */)
     {
-        // if started from console/CLI then reopen stdout/stderr pipes to it for printf/cout output,
-        // which includes --help content and any option parsing errors.
+        // Keep redirects from CLI callers. Reopening CONOUT$ would discard their output.
+        auto redirected = [](DWORD stream) {
+            const DWORD type = GetFileType(GetStdHandle(stream));
+            return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
+        };
+        const bool stdout_redirected = redirected(STD_OUTPUT_HANDLE);
+        const bool stderr_redirected = redirected(STD_ERROR_HANDLE);
         if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-          freopen("CONOUT$", "w", stdout);
-          freopen("CONOUT$", "w", stderr);
+            if (!stdout_redirected) freopen("CONOUT$", "w", stdout);
+            if (!stderr_redirected) freopen("CONOUT$", "w", stderr);
         }
 
         int 	  argc;

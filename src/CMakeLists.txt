@@ -142,6 +142,10 @@ else ()
     add_executable(BambuStudio BambuStudio.cpp BambuStudio.hpp CLIUtils.cpp CLIUtils.hpp)
 endif ()
 
+if (WIN32 AND SLIC3R_GUI)
+    target_sources(BambuStudio PRIVATE CLIPrint.cpp CLIPrint.hpp CLIPrintCloud.cpp)
+endif ()
+
 # Apple clang 21 segfaults in the loop vectorizer (VPlanTransforms::narrowInterleaveGroups); see libslic3r/CMakeLists.txt.
 if (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
     set_source_files_properties(BambuStudio.cpp PROPERTIES COMPILE_OPTIONS -fno-vectorize)
