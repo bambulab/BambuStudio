@@ -1114,7 +1114,7 @@ namespace Slic3r
             BOOST_LOG_TRIVIAL(warning) << KV(log_key::filament_num, n) << KV(log_key::nozzle_num, k)
                                        << (assignment_num ? KV(log_key::assignment_num, *assignment_num) : std::string())
                                        << "fall back to kmedoids, " << reason;
-            result = available_group.calc_group_by_kmedoids(k, used_filaments, unplaceable_limits, cost, 3000);
+            result = available_group.calc_group_by_kmedoids(k, used_filaments, unplaceable_limits, cost, KMEDOIDS_TIMEOUT_MS);
         }
 
         map_to_full_nozzle_ids(result, full_nozzle_ids);
