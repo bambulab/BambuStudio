@@ -262,7 +262,7 @@ public:
     std::vector<Preset*> get_current_project_embedded_presets();
     // Returns true if any project-embedded preset was removed or a filament
     // slot was rewritten onto a preset that still exists (UI may need reload).
-    bool reset_project_embedded_presets();
+    bool reset_project_embedded_presets(const AppConfig &config);
 
     //BBS: find printer model
     std::string get_texture_for_printer_model(std::string model_name);

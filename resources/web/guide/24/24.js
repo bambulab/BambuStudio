@@ -1,3 +1,5 @@
+let customPrinterCount = 0;
+
 function OnInit()
 {
 	//let strInput=JSON.stringify(cData);
@@ -36,6 +38,7 @@ function HandleStudio( pVal )
 	
 	if(strCmd=='response_userguide_profile')
 	{
+		customPrinterCount = pVal.response.custom_printer_count || 0;
 		HandleModelList(pVal['response']);
 	}
 }
@@ -141,7 +144,7 @@ function HandleModelList( pVal )
 
 	let AlreadySelect=$(".ModelCheckBoxSelected");
 	let nSelect=AlreadySelect.length;
-	if(nSelect==0)
+	if(nSelect == 0 && customPrinterCount == 0)
 	{
 		$("div.OneVendorBlock[vendor='BBL'] .ModelCheckBox").addClass('ModelCheckBoxSelected');
 	}
@@ -170,7 +173,7 @@ function OnExit()
 	let ModelSelect=$(".ModelCheckBoxSelected");
 	let nTotal=ModelSelect.length;
 
-	if( nTotal==0 )
+	if(nTotal == 0 && customPrinterCount == 0)
 	{
 		ShowNotice(1);
 		
@@ -202,7 +205,7 @@ function OnExit()
 	
 	SendWXMessage( JSON.stringify(tSend) );
 
-    return nTotal;
+    return nTotal + customPrinterCount;
 }
 
 

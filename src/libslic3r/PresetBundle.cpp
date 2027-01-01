@@ -959,22 +959,35 @@ std::vector<Preset*> PresetBundle::get_current_project_embedded_presets()
     return project_presets;
 }
 
-//BBS: reset project embedded presets
-bool PresetBundle::reset_project_embedded_presets()
+// A project or Sync can temporarily expose a factory preset without installing it.
+static bool is_uninstalled_printer(const Preset &printer, const AppConfig &config)
 {
-    std::string prefer_printer;
-    Preset& current_printer = this->printers.get_selected_preset();
-    ConfigOption* inherits = current_printer.config.option("inherits");
-    if (inherits) {
-        prefer_printer = dynamic_cast<ConfigOptionString *>(inherits)->value;
+    if (!printer.is_system || !printer.vendor)
+        return false;
+    const auto &model   = printer.config.opt_string("printer_model");
+    const auto &variant = printer.config.opt_string("printer_variant");
+    return !model.empty() && !variant.empty() && !config.get_variant(printer.vendor->id, model, variant);
+}
+
+bool PresetBundle::reset_project_embedded_presets(const AppConfig &config)
+{
+    const bool temporary_printer = is_uninstalled_printer(printers.get_selected_preset(), config);
+    bool visibility_changed = false;
+    for (auto &printer : printers) {
+        if (printer.is_visible && is_uninstalled_printer(printer, config)) {
+            printer.is_visible = false;
+            visibility_changed = true;
+        }
     }
+
     //first printer, then filament, then print
     bool printer_removed = false, filament_removed = false, print_removed = false;
     bool printer_reselect = this->printers.reset_project_embedded_presets(&printer_removed);
     bool filament_reselect = this->filaments.reset_project_embedded_presets(&filament_removed);
     bool print_reselect = this->prints.reset_project_embedded_presets(&print_removed);
 
-    if (printer_reselect) {
+    if (printer_reselect || temporary_printer) {
+        const std::string prefer_printer = config.get("presets", PRESET_PRINTER_NAME);
         if (!prefer_printer.empty())
            this->printers.select_preset_by_name(prefer_printer, true);
         else
@@ -1023,7 +1036,7 @@ bool PresetBundle::reset_project_embedded_presets()
         }
     }
 
-    return printer_removed || filament_removed || print_removed || slots_rewritten;
+    return visibility_changed || printer_removed || filament_removed || print_removed || slots_rewritten;
 }
 
 //BBS: get bed texture for printer model
@@ -2595,6 +2608,10 @@ void PresetBundle::export_selections(AppConfig &config)
 {
 	assert(this->printers.get_edited_preset().printer_technology() != ptFFF || filament_presets.size() >= 1);
 	//assert(this->printers.get_edited_preset().printer_technology() != ptFFF || filament_presets.size() > 1 || filaments.get_selected_preset_name() == filament_presets.front());
+    // Keep the last installed printer across project loads and application restarts.
+    const Preset &selected_printer = printers.get_selected_preset();
+    const std::string printer_name = selected_printer.is_project_embedded || is_uninstalled_printer(selected_printer, config)
+        ? config.get("presets", PRESET_PRINTER_NAME) : selected_printer.name;
     config.clear_section("presets");
     // clear_section() above wipes the whole presets section, so any key not re-emitted here is lost on save.
     // Re-emit the per-extruder AMS counts from the source-of-truth member (mirrors AMSCountPopupWindow::SetAMSCount).
@@ -2629,7 +2646,7 @@ void PresetBundle::export_selections(AppConfig &config)
                                                          "|");
     config.set("presets", "flush_volumes_vector", flush_volumes_vector);
 
-    config.set("presets", PRESET_PRINTER_NAME, printers.get_selected_preset_name());
+    config.set("presets", PRESET_PRINTER_NAME, printer_name);
 
     std::string flush_multiplier_str = boost::algorithm::join(project_config.option<ConfigOptionFloats>("flush_multiplier")->values |
                                                                   boost::adaptors::transformed(static_cast<std::string (*)(double)>(std::to_string)),
