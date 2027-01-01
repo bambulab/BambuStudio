@@ -1696,7 +1696,8 @@ namespace Slic3r {
                     if (move.type == EMoveType::Extrude) {
                         // layers zs
                         const double* const last_z = m_layers.empty() ? nullptr : &m_layers.get_zs().back();
-                        const double z = static_cast<double>(move.position.z());
+                        // Z contouring changes Z inside of a layer.
+                        const double z = static_cast<double>(move.z_contoured && move.print_z > 0.f ? move.print_z : move.position.z());
                         if (last_z == nullptr || z < *last_z - EPSILON || *last_z + EPSILON < z)
                             m_layers.append(z, { last_travel_s_id, move_id });
                         else

@@ -175,6 +175,10 @@ bool Layer::has_compatible_layer_regions(const PrintRegionConfig &config, const 
     return config.wall_filament == other_config.wall_filament
            && config.wall_loops == other_config.wall_loops
            && config.wall_sequence == other_config.wall_sequence
+           && config.zaa_enabled == other_config.zaa_enabled
+           && (! config.zaa_enabled
+               || (config.zaa_min_z == other_config.zaa_min_z
+                   && config.zaa_minimize_perimeter_height == other_config.zaa_minimize_perimeter_height))
            && config.inner_wall_speed.get_at(get_process_config_idx(config.wall_filament)) == other_config.inner_wall_speed.get_at(get_process_config_idx(config.wall_filament))
            && config.outer_wall_speed.get_at(get_process_config_idx(config.wall_filament)) == other_config.outer_wall_speed.get_at(get_process_config_idx(config.wall_filament))
            && config.gap_infill_speed.get_at(get_process_config_idx(config.wall_filament)) == other_config.gap_infill_speed.get_at(get_process_config_idx(config.wall_filament))

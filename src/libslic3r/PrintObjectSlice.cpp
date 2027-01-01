@@ -44,10 +44,18 @@ LayerPtrs new_layers(
     auto     id   = int(print_object->slicing_parameters().raft_layers());
     coordf_t zmin = print_object->slicing_parameters().object_print_z_min;
     Layer   *prev = nullptr;
+    const bool z_contouring = print_object->need_z_contouring();
     for (size_t i_layer = 0; i_layer < object_layers.size(); i_layer += 2) {
         coordf_t lo = object_layers[i_layer];
         coordf_t hi = object_layers[i_layer + 1];
         coordf_t slice_z = 0.5 * (lo + hi);
+        if (z_contouring && i_layer > 0) {
+            // Slice close to the bottom of the layer, so that its top surface covers all of the slope below the top of the layer.
+            slice_z = hi;
+            for (size_t region_id = 0; region_id < print_object->num_printing_regions(); ++ region_id)
+                if (const PrintRegionConfig &config = print_object->printing_region(region_id).config(); config.zaa_enabled)
+                    slice_z = std::min(slice_z, lo + z_contouring_min_z(config, hi - lo));
+        }
         Layer *layer = new Layer(id ++, print_object, hi - lo, hi + zmin, slice_z);
         out.emplace_back(layer);
         if (prev != nullptr) {

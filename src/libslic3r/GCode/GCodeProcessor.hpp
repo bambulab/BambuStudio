@@ -238,6 +238,8 @@ namespace Slic3r {
             bool is_pa_line_calibration{false};
             // Logical nozzle (group id) active while this move was parsed. -1 when unknown.
             int nozzle_id{-1};
+            // Z contouring: position.z() follows the surface of the model, print_z is the height of the layer.
+            bool z_contoured{false};
 
             float volumetric_rate() const { return feedrate * mm3_per_mm; }
             //BBS: new function to support arc move
@@ -517,6 +519,9 @@ namespace Slic3r {
             FilamentChangeGCodeEnd
         };
 
+        // Around the moves following a Z contour.
+        static const std::string Z_Contour_Start_Tag;
+        static const std::string Z_Contour_End_Tag;
         static const std::string& reserved_tag(ETags tag) { return ReservedTags[static_cast<unsigned char>(tag)]; }
         static const std::string& custom_tags(CustomETags tag) { return CustomTags[static_cast<unsigned char>(tag)]; }
         // checks the given gcode for reserved tags and returns true when finding the 1st (which is returned into found_tag)
@@ -1191,6 +1196,7 @@ namespace Slic3r {
         CachedPosition m_cached_position;
         bool m_wiping;
         bool m_flushing; // mark a section with real flush
+        bool m_z_contoured{false}; // mark a section following a Z contour
         bool m_virtual_flushing; // mark a section with virtual flush, only for statistics
         bool m_wipe_tower;
         bool m_skippable;

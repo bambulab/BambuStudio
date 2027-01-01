@@ -144,6 +144,9 @@ public:
     // BBS: all no overlap expolygons in same layer
     ExPolygons  no_overlap_expolygons;
 
+    // Fill all layers in the same direction, used by Z contouring.
+    bool        dont_alternate_fill_direction = false;
+
 public:
     virtual ~Fill() {}
     virtual Fill* clone() const = 0;

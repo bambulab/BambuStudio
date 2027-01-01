@@ -1750,7 +1750,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "sparse_infill_anchor_max"
             || opt_key == "top_surface_line_width"
             || opt_key == "initial_layer_line_width"
-            || opt_key == "detect_floating_vertical_shell") {
+            || opt_key == "detect_floating_vertical_shell"
+            || opt_key == "zaa_dont_alternate_fill_direction") {
             steps.emplace_back(posInfill);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "conformal_infill"
@@ -1809,6 +1810,8 @@ bool PrintObject::invalidate_state_by_config_options(
                 steps.emplace_back(posSlice);
             steps.emplace_back(posPerimeters);
             steps.emplace_back(posSupportMaterial);
+        } else if (opt_key == "zaa_minimize_perimeter_height") {
+            steps.emplace_back(posPerimeters);
         } else if (opt_key == "bridge_flow") {
             steps.emplace_back(posPerimeters);
             steps.emplace_back(posInfill);
@@ -1820,7 +1823,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "wall_transition_angle"
             || opt_key == "wall_distribution_count"
             || opt_key == "min_feature_size"
-            || opt_key == "min_bead_width") {
+            || opt_key == "min_bead_width"
+            // Z contouring moves the slicing plane.
+            || opt_key == "zaa_enabled"
+            || opt_key == "zaa_min_z") {
             steps.emplace_back(posSlice);
         } else if (
                opt_key == "seam_position"
@@ -1885,16 +1891,18 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
 
     // propagate to dependent steps
     if (step == posPerimeters) {
-		invalidated |= this->invalidate_steps({ posPrepareInfill, posInfill, posIroning, posSimplifyWall, posSimplifyInfill });
+		invalidated |= this->invalidate_steps({ posPrepareInfill, posInfill, posIroning, posContouring, posSimplifyWall, posSimplifyInfill });
         invalidated |= m_print->invalidate_steps({ psSkirtBrim });
     } else if (step == posPrepareInfill) {
-        invalidated |= this->invalidate_steps({ posInfill, posIroning, posSimplifyWall, posSimplifyInfill });
+        invalidated |= this->invalidate_steps({ posInfill, posIroning, posContouring, posSimplifyWall, posSimplifyInfill });
         invalidated |= m_print->invalidate_steps({psSkirtBrim});
     } else if (step == posInfill) {
-        invalidated |= this->invalidate_steps({ posIroning, posSimplifyInfill });
+        invalidated |= this->invalidate_steps({ posIroning, posContouring, posSimplifyInfill });
         invalidated |= m_print->invalidate_steps({ psSkirtBrim });
+    } else if (step == posIroning) {
+        invalidated |= this->invalidate_step(posContouring);
     } else if (step == posSlice) {
-		invalidated |= this->invalidate_steps({ posPerimeters, posPrepareInfill, posInfill, posIroning, posSupportMaterial, posSimplifyWall, posSimplifyInfill });
+		invalidated |= this->invalidate_steps({ posPerimeters, posPrepareInfill, posInfill, posIroning, posContouring, posSupportMaterial, posSimplifyWall, posSimplifyInfill });
         invalidated |= m_print->invalidate_steps({ psSkirtBrim });
         m_slicing_params.valid = false;
     } else if (step == posSupportMaterial) {

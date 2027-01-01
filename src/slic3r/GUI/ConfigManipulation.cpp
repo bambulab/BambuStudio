@@ -1018,6 +1018,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         "ironing_pattern","ironing_speed", "ironing_flow", "ironing_spacing", "ironing_direction", "ironing_inset"})
         toggle_line(el, has_ironing);
 
+    bool has_z_contouring = config->opt_bool("zaa_enabled");
+    for (auto el : {"zaa_minimize_perimeter_height", "zaa_min_z", "zaa_dont_alternate_fill_direction"})
+        toggle_line(el, has_z_contouring);
+
     // has ironingable support interface
     bool has_ironing_support = config->opt_int("raft_layers") > 1 || (config->opt_bool("enable_support") && config->opt_int("support_interface_top_layers") > 0);
     toggle_field("enable_support_ironing", has_ironing_support);

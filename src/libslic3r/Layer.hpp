@@ -151,6 +151,9 @@ private:
     const PrintRegion *m_region;
 };
 
+// Minimum height of an extrusion with Z contouring, which is the height of the slicing plane above the bottom of the layer as well.
+coordf_t z_contouring_min_z(const PrintRegionConfig &config, coordf_t layer_height);
+
 class Layer
 {
 public:
