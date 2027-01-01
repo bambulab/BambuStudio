@@ -5,7 +5,9 @@
 #include "../ExPolygon.hpp"
 #include "../EdgeGrid.hpp"
 
+#include <map>
 #include <unordered_map>
+#include <utility>
 
 namespace Slic3r {
 
@@ -42,6 +44,9 @@ public:
         Polygons                        boundaries;
         // Bounding box of boundaries
         BoundingBoxf                    bbox;
+        // Bounding box of boundaries, without and with the travel end points the grid was made to cover.
+        BoundingBox                     extents;
+        BoundingBox                     grid_extents;
         // Precomputed distances of all points in boundaries
         std::vector<std::vector<float>> boundaries_params;
         // Used for detection of intersection between line and any polygon from boundaries
@@ -54,17 +59,17 @@ public:
         }
     };
 
-    // Per-object, per-print-height cache of get_boundary_external()'s expensive local-coordinate
-    // geometry (each object's resampled islands run through the variable-width inner-offset pipeline).
-    // That geometry depends only on (object, print height, is_support_layer, include_supports_in_boundary),
-    // never on a PrintInstance's world-space shift, so it can be reused across the many
-    // get_boundary_external() rebuilds that happen within a single print height.
-    // Invalidation key is the print height (print_z): GCode::process_layer resets gcodegen.layer() to
-    // each object's own Layer while iterating the objects at one print height, so a Layer* key would
-    // thrash across objects; every object's Layer at the same height shares the same print_z.
+    // Cache of the objects' boundaries at one print height, used by get_boundary_external(). A boundary depends on
+    // the object's layers and not on where its instances are placed, so it is computed once per height.
+    // The height rather than a Layer pointer tells when to start over: GCode::process_layer() switches
+    // gcodegen.layer() between the objects' own layers while printing one height.
     struct ObjectBoundaryCache {
-        std::unordered_map<const PrintObject *, ExPolygons> per_object;
-        coordf_t                                            built_for_print_z { -1. };
+        // The object's layer at the print height and the layer below it, null where not used.
+        using Key   = std::pair<const Layer *, const Layer *>;
+        using Entry = std::pair<const Key, ExPolygons>;
+        std::map<Key, ExPolygons>                        by_layers;
+        std::unordered_map<const PrintObject *, Entry *> by_object;
+        coordf_t                                         built_for_print_z { -1. };
     };
 
 private:
@@ -76,15 +81,29 @@ private:
     bool           m_disabled_once { true };
 
     // Lslices offseted by half an external perimeter width. Used for detection if line or polyline is inside of any polygon.
-    ExPolygons               m_lslices_offset;
-    std::vector<BoundingBox> m_lslices_offset_bboxes;
-    // Used for detection of line or polyline is inside of any polygon.
-    EdgeGrid::Grid m_grid_lslice;
+    struct LslicesOffset {
+        ExPolygons               expolygons;
+        std::vector<BoundingBox> bboxes;
+        EdgeGrid::Grid           grid;
+    };
+    // The entry of m_lslices_offset_cache for the layer passed to init_layer(). Null before the first call.
+    const LslicesOffset *m_lslices { nullptr };
+
+    // Results for the layers at the current print height. Copies of an object share their layers and a layer is
+    // printed once per filament, so the same layer is often initialized many times.
+    coordf_t                                         m_layer_caches_print_z { -1. };
+    std::unordered_map<const Layer *, LslicesOffset> m_lslices_offset_cache;
+    // Keyed also by whether supports are part of the boundary.
+    std::map<std::pair<const Layer *, bool>, Polygons> m_internal_boundary_cache;
+
     // Store all needed data for travels inside object
     Boundary m_internal;
     // Store all needed data for travels outside object
     Boundary m_external;
-    // Per-object local-coordinate boundary geometry cache for the current layer (see ObjectBoundaryCache).
+    // Print height m_external was built for.
+    coordf_t m_external_print_z { -1. };
+    // Set by init_layer(): the next external travel checks that m_external matches its print height.
+    bool     m_external_unchecked { false };
     ObjectBoundaryCache m_object_boundary_cache;
 };
 
