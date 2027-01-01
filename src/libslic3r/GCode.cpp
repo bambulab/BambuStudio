@@ -5595,8 +5595,15 @@ GCode::LayerResult GCode::process_layer(
 
         has_insert_timelapse_gcode |= m_farthest_point_timelapse.inserted_this_layer;
 
+        const bool finish_wipe_tower = has_wipe_tower && extruder_id == layer_tools.wipe_tower_finish_extruder();
+        // This filament stays off the wipe tower: purge it into the chute if needed, wipe and go on printing.
+        if (auto chute_it = layer_tools.chute_flush_volumes.find(extruder_id); has_wipe_tower && chute_it != layer_tools.chute_flush_volumes.end()) {
+            gcode += this->set_extruder(extruder_id, print_z, false, &chute_it->second);
+            this->reset_last_acceleration();
+        }
+
         if (has_wipe_tower) {
-            if (!m_wipe_tower->is_empty_wipe_tower_gcode(*this, extruder_id, extruder_id == layer_tools.extruders.back())) {
+            if (!m_wipe_tower->is_empty_wipe_tower_gcode(*this, extruder_id, finish_wipe_tower)) {
                 if (need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode
                     && !(m_farthest_point_timelapse.enabled && m_farthest_point_timelapse.farthest_is_photo_head)) {
                     bool should_insert = true;
@@ -5624,7 +5631,7 @@ GCode::LayerResult GCode::process_layer(
                     has_insert_wrapping_detection_gcode = true;
                 }
                 m_placeholder_parser.set("has_wipe_tower_this_layer", new ConfigOptionBool(true));
-                gcode += m_wipe_tower->tool_change(*this, extruder_id, extruder_id == layer_tools.extruders.back());
+                gcode += m_wipe_tower->tool_change(*this, extruder_id, finish_wipe_tower);
             }
         } else {
             if (need_insert_timelapse_gcode_for_traditional &&
@@ -8535,7 +8542,7 @@ void GCode::update_placeholder_parser_with_variant_params()
 }
 
 
-std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool by_object)
+std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool by_object, const float *chute_flush_volume)
 {
     int new_extruder_id = get_extruder_id(new_filament_id);
     auto group_result = m_print->get_layered_nozzle_group_result();
@@ -8696,6 +8703,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             wipe_volume *= m_config.flush_multiplier.get_at(new_extruder_id);  // if is multi_extruder only use the fist extruder matrix
         }
         wipe_volume = std::max(0.f, wipe_volume-grab_purge_volume);
+        if (chute_flush_volume)
+            wipe_volume = *chute_flush_volume;
 
         float old_filament_area = float((M_PI / 4.f) * pow(m_config.filament_diameter.get_at(old_filament_id), 2));
         old_filament_e_feedrate = (int) (60.0 * m_config.filament_max_volumetric_speed.get_at(old_filament_config_idx) / old_filament_area);
@@ -8773,6 +8782,13 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     dyn_config.set_key_value("is_prime_tower_interface", new ConfigOptionBool(false));
     dyn_config.set_key_value("filament_tower_interface_purge_volume", new ConfigOptionFloat(0));
     dyn_config.set_key_value("filament_tower_interface_print_temp", new ConfigOptionFloat(-1));
+    const bool purge_into_chute = chute_flush_volume && !m_config.filament_skip_prime.get_at(new_filament_id);
+    if (purge_into_chute) {
+        // The filament change G-code purges this length [mm] into the chute and wipes the nozzle afterwards.
+        dyn_config.set_key_value("is_prime_tower_interface", new ConfigOptionBool(true));
+        dyn_config.set_key_value("filament_tower_interface_purge_volume", new ConfigOptionFloat(m_config.filament_chute_prime_volume.get_at(new_filament_id) / new_filament_area));
+        dyn_config.set_key_value("filament_tower_interface_print_temp", new ConfigOptionInt(new_filament_temp));
+    }
     {
         size_t num_filaments = m_config.filament_type.values.size();
         bool   use_fast_flush = m_print->config().prime_volume_mode == PrimeVolumeMode::pvmFast;
@@ -8825,7 +8841,19 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     if (!change_filament_gcode.empty()) {
         toolchange_gcode_parsed = placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
+        if (chute_flush_volume) {
+            // The wipe tower does not clean the nozzle, so wipe it before the head leaves the wiper (G387), as the machine start G-code does.
+            const size_t leave_wiper = toolchange_gcode_parsed.find("\nG387 ");
+            toolchange_gcode_parsed.insert(leave_wiper == std::string::npos ? toolchange_gcode_parsed.size() : leave_wiper + 1, "G150.1 ; wipe nozzle\nM400\n");
+        }
         gcode += toolchange_gcode_parsed;
+        if (purge_into_chute) {
+            // The printer purges on its own command. Tell the G-code processor, so that the filament used and the time are right.
+            char buf[128];
+            snprintf(buf, sizeof(buf), "; VFLUSH_START PRIME\n;VG1 E%.3f F%d\n; VFLUSH_END\n",
+                     m_config.filament_chute_prime_volume.get_at(new_filament_id) / new_filament_area, new_filament_e_feedrate);
+            gcode += buf;
+        }
 
         //BBS
         {
@@ -8859,7 +8887,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     }
 
     // Set the temperature if the wipe tower didn't (not needed for non-single extruder MM)
-    if (m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
+    if (m_config.single_extruder_multi_material && (!m_config.enable_prime_tower || chute_flush_volume)) {
         int temp = (this->filament_in_first_layer_phase(new_filament_id) ? m_config.nozzle_temperature_initial_layer.get_at(new_filament_config_idx) :
                                                                           m_config.nozzle_temperature.get_at(new_filament_config_idx));
         gcode += m_writer.set_temperature(temp, false);

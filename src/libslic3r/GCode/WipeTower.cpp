@@ -3118,6 +3118,16 @@ WipeTower::WipeTowerInfo::ToolChange WipeTower::set_toolchange(int old_tool, int
     return tool_change;
 }
 
+void WipeTower::plan_toolchange_from_chute(float z_par, float layer_height_par, unsigned int old_tool,
+                                           unsigned int new_tool, float wipe_volume, float purge_volume)
+{
+    // Register the layer first. Planning the change from the incoming filament to itself keeps the outgoing one
+    // out of the ramming, the walls and the blocks of the tower.
+    plan_toolchange(z_par, layer_height_par, new_tool, new_tool);
+    m_plan.back().chute_tools[new_tool] = old_tool;
+    plan_toolchange(z_par, layer_height_par, new_tool, new_tool, wipe_volume, wipe_volume, purge_volume);
+}
+
 // Appends a toolchange into m_plan and calculates neccessary depth of the corresponding box
 void WipeTower::plan_toolchange(float z_par, float layer_height_par, unsigned int old_tool,
                                 unsigned int new_tool, float wipe_volume_ec,float wipe_volume_nc,float purge_volume)
@@ -3127,10 +3137,11 @@ void WipeTower::plan_toolchange(float z_par, float layer_height_par, unsigned in
 	if (m_plan.empty() || m_plan.back().z + WT_EPSILON < z_par) // if we moved to a new layer, we'll add it to m_plan first
 		m_plan.push_back(WipeTowerInfo(z_par, layer_height_par));
 
-    if (m_first_layer_idx == size_t(-1) && (! m_sparse_layers_skipped || old_tool != new_tool))
+    const bool from_chute = m_plan.back().chute_tools.count(new_tool) > 0;
+    if (m_first_layer_idx == size_t(-1) && (! m_sparse_layers_skipped || old_tool != new_tool || from_chute))
         m_first_layer_idx = m_plan.size() - 1;
 
-    if (old_tool == new_tool)	// new layer without toolchanges - we are done
+    if (old_tool == new_tool && !from_chute)	// new layer without toolchanges - we are done
         return;
 
 	// this is an actual toolchange - let's calculate depth to reserve on the wipe tower
@@ -3569,6 +3580,11 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     }
 
     size_t old_tool = m_current_tool;
+    if (auto it = m_layer_info->chute_tools.find(new_tool); it != m_layer_info->chute_tools.end()) {
+        old_tool = it->second;
+        if (is_need_ramming(old_tool, new_tool, m_cur_layer_id))
+            m_nozzle_change_result = heater_off_nozzle_change(old_tool, new_tool);
+    }
     float wipe_depth          = 0.f;
     float wipe_length         = 0.f;
     float purge_volume        = 0.f;
@@ -7881,6 +7897,8 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
             m_layer_dropped_by_compaction[m_cur_layer_id] = dropped ? 1 : 0;
             m_printed_layer_z[m_cur_layer_id] = below_z + (prints ? layer_slab_height(m_cur_layer_id, layer.height) : 0.f);
         }
+        if (layer.tool_changes.empty() && layer.finish_tool >= 0)
+            m_current_tool = layer.finish_tool;
         if (layer_is_skipped(m_cur_layer_id)) {
             // The nozzle that would fill this layer cannot lay down what is left of it, so the tower waits:
             // no tool change happens here, and the height rolls into the next layer the tower does print.
@@ -7967,7 +7985,10 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
                                            << " to planned filament " << layer.tool_changes[i].old_tool;
                 m_current_tool = layer.tool_changes[i].old_tool;
             }
-            if (i == 0 && (layer.tool_changes[i].old_tool == wall_idx)) {
+            // The filament loaded before this change stays off the tower, so the wall has to wait for the change.
+            const bool wall_before_change = i == 0 && layer.tool_changes[i].old_tool == wall_idx &&
+                                            layer.chute_tools.count(layer.tool_changes[i].new_tool) == 0;
+            if (wall_before_change) {
                 finish_layer_tcr = finish_layer_new(extrude_outer_wall, false, false, wall_height, wall_reserved);
             }
             bool        solid_nozzlechange = false, solid_toolchange = false;
@@ -7978,7 +7999,7 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
             if(block2) solid_nozzlechange = block2->layers_type[m_cur_layer_id] == WipeTowerLayerType::Contact;
             layer_result.emplace_back(tool_change_new(layer.tool_changes[i].new_tool, solid_toolchange,solid_nozzlechange));
 
-            if (i == 0 && (layer.tool_changes[i].old_tool == wall_idx)) {
+            if (wall_before_change) {
 
             }
             else if (layer.tool_changes[i].new_tool == wall_idx) {

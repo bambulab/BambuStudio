@@ -4925,6 +4925,9 @@ void TabFilament::build_filament_page(const PageShp& page)
         if (!m_single_hotend_change)
             line.append_option(optgroup->get_option("filament_prime_volume_nc"));
         optgroup->append_line(line);
+        optgroup->append_single_option_line("filament_prime_in_chute");
+        optgroup->append_single_option_line("filament_chute_prime_volume");
+        optgroup->append_single_option_line("filament_skip_prime");
 
 
         line = {L("Filament ramming length"), L("Filament length used in ramming.")};
@@ -5474,6 +5477,13 @@ void TabFilament::toggle_options()
         for (auto el : {"filament_tower_interface_pre_extrusion_dist", "filament_tower_interface_pre_extrusion_length",
                         "filament_tower_interface_purge_volume", "filament_tower_interface_print_temp"})
             toggle_line(el, is_tower_interface_supported);
+
+        const std::string &printer_model = printer_config.opt_string("printer_model");
+        const bool chute_prime = printer_model == "Bambu Lab H3C" || printer_model == "Bambu Lab P3C";
+        const bool skip_prime  = m_config->opt_bool("filament_skip_prime", 0u);
+        toggle_line("filament_prime_in_chute", chute_prime && !skip_prime);
+        toggle_line("filament_chute_prime_volume", chute_prime && !skip_prime && m_config->opt_bool("filament_prime_in_chute", 0u));
+        toggle_line("filament_skip_prime", chute_prime);
 
         toggle_line("filament_cooling_before_tower", !handle_hotend_as_extruder, 0);
         toggle_line("filament_idle_travel_cooling_enabled", handle_hotend_as_extruder);

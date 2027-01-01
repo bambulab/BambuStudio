@@ -373,6 +373,9 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "flush_volumes_matrix"
             || opt_key == "filament_prime_volume"
             || opt_key == "filament_prime_volume_nc"
+            || opt_key == "filament_prime_in_chute"
+            || opt_key == "filament_chute_prime_volume"
+            || opt_key == "filament_skip_prime"
             || opt_key == "flush_into_infill"
             || opt_key == "flush_into_support"
             || opt_key == "initial_layer_infill_speed"
@@ -4261,8 +4264,17 @@ void Print::_make_wipe_tower()
         if (auto first_nozzle_info = group_result->get_nozzle_for_filament(old_filament_id, layer_idx))
             nozzle_recorder.set_nozzle_status(first_nozzle_info->group_id, old_filament_id);
 
+        // Only offered for the H3C and P3C. The smooth timelapse and wrapping detection visit the tower on every layer,
+        // whatever filament is loaded, so they do not support filaments that stay off the tower.
+        const bool can_prime_in_chute = (m_config.printer_model.value == "Bambu Lab H3C" || m_config.printer_model.value == "Bambu Lab P3C") &&
+                                        !enable_timelapse_print() && !m_config.enable_wrapping_detection;
+        auto stays_off_tower = [this, can_prime_in_chute](unsigned int filament) {
+            return can_prime_in_chute && (m_config.filament_prime_in_chute.get_at(filament) || m_config.filament_skip_prime.get_at(filament));
+        };
+
         for (auto& layer_tools : m_wipe_tower_data.tool_ordering.layer_tools()) { // for all layers
             ++layer_idx;
+            layer_tools.chute_flush_volumes.clear();
 
             if (!layer_tools.has_wipe_tower) {
                 // This layer changes tools directly because it has no wipe-tower visit. Keep the planner's
@@ -4297,13 +4309,15 @@ void Print::_make_wipe_tower()
                 int prev_nozzle_filament = nozzle_recorder.get_filament_in_nozzle(nozzle_id);
 
                 float volume_to_purge = 0;
+                const bool prime_in_chute = stays_off_tower(filament_id);
 
                 if(!nozzle_recorder.is_nozzle_empty(nozzle_id) && filament_id != prev_nozzle_filament){
                     volume_to_purge = multi_extruder_flush[extruder_id][prev_nozzle_filament][filament_id];
                     float multiplier = (m_config.prime_volume_mode == PrimeVolumeMode::pvmFast) ? m_config.flush_multiplier_fast.get_at(extruder_id) :
                                                                                                   m_config.flush_multiplier.get_at(extruder_id);
                     volume_to_purge *= multiplier;
-                    volume_to_purge = layer_tools.wiping_extrusions().mark_wiping_extrusions(*this, old_filament_id, filament_id, volume_to_purge);
+                    if (!prime_in_chute)
+                        volume_to_purge = layer_tools.wiping_extrusions().mark_wiping_extrusions(*this, old_filament_id, filament_id, volume_to_purge);
                 }
 
                 //During the filament change, the extruder will extrude an extra length of grab_length for the corresponding detection, so the purge can reduce this length.
@@ -4318,13 +4332,24 @@ void Print::_make_wipe_tower()
                     wipe_volume_ec = 15.f;
                     wipe_volume_nc = 15.f;
                 }
-                wipe_tower.plan_toolchange((float)layer_tools.print_z, (float)layer_tools.wipe_tower_layer_height, old_filament_id, filament_id,
-                                           wipe_volume_ec, wipe_volume_nc, volume_to_purge);
+                if (prime_in_chute) {
+                    layer_tools.chute_flush_volumes[filament_id] = volume_to_purge;
+                } else if (stays_off_tower(old_filament_id)) {
+                    // The outgoing filament must not touch the tower either.
+                    const bool same_nozzle = group_result->are_filaments_same_nozzle(old_filament_id, filament_id, layer_idx);
+                    wipe_tower.plan_toolchange_from_chute((float)layer_tools.print_z, (float)layer_tools.wipe_tower_layer_height, old_filament_id, filament_id,
+                                                          same_nozzle ? wipe_volume_ec : wipe_volume_nc, volume_to_purge);
+                } else {
+                    wipe_tower.plan_toolchange((float)layer_tools.print_z, (float)layer_tools.wipe_tower_layer_height, old_filament_id, filament_id,
+                                               wipe_volume_ec, wipe_volume_nc, volume_to_purge);
+                }
                 old_filament_id = filament_id;
 
                 nozzle_recorder.set_nozzle_status(nozzle_id, filament_id);
             }
             layer_tools.wiping_extrusions().ensure_perimeters_infills_order(*this);
+            if (can_prime_in_chute && !layer_tools.extruders.empty())
+                wipe_tower.set_layer_finish_tool(layer_tools.wipe_tower_finish_extruder());
 
             // if enable timelapse, slice all layer
             if (m_config.enable_wrapping_detection || enable_timelapse_print()) {

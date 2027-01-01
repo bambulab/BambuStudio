@@ -3565,6 +3565,9 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         prev_role = m_extrusion_role;
         set_extrusion_role(erFlush);
         m_virtual_flushing = true;
+        // Priming comes after flushing, so nothing of the previous filament is left in the nozzle.
+        if (boost::ends_with(comment, " PRIME") && get_extruder_id(false) != -1)
+            m_remaining_volume[get_extruder_id()] = 0.f;
         return;
     }
 

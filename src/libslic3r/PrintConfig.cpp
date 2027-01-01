@@ -3797,6 +3797,30 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{60.});
 
+    def = this->add("filament_prime_in_chute", coBools);
+    def->label   = L("Purge in chute instead of prime tower");
+    def->tooltip = L("Keep this filament off the prime tower. When changing to it, the chute purge volume is purged into the chute and the nozzle is wiped before printing. "
+                     "The prime tower is still used for the other filaments, and this filament prints it only on layers where no other filament is used.");
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionBools{false});
+
+    def = this->add("filament_chute_prime_volume", coFloats);
+    def->label    = L("Chute purge volume");
+    def->tooltip  = L("The volume of material to purge into the chute instead of priming on the prime tower. "
+                      "If the hotend held a different filament, the flushing volume is added to it.");
+    def->sidetext = L("mm³");
+    def->min      = 1.0;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{60.});
+
+    def = this->add("filament_skip_prime", coBools);
+    def->label   = L("No purge, skip prime tower");
+    def->tooltip = L("Keep this filament off the prime tower and don't purge it into the chute either. Only the nozzle is wiped before printing. "
+                     "If the hotend held a different filament, the flushing volume is still purged. "
+                     "This filament prints the prime tower only on layers where no other filament is used.");
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionBools{false});
+
     def = this->add("filament_pre_heating_enabled", coBools);
     def->label   = L("Pre-heating when extruder change");
     def->tooltip = L("Pre-heat the hotend during the idle period before an extruder change.");

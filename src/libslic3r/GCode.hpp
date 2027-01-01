@@ -517,7 +517,7 @@ private:
     // BBS
     LiftType to_lift_type(ZHopType z_hop_types);
 
-    std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false);
+    std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, const float *chute_flush_volume = nullptr);
 
     // Farthest-point timelapse: find the extrusion point farthest from camera (0,0)
     void compute_farthest_point(const std::vector<LayerToPrint> &layers, int most_used_extruder,

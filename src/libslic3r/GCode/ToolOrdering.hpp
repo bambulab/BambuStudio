@@ -223,6 +223,15 @@ public:
     // and to support the wipe tower partitions above this one.
     size_t                      wipe_tower_partitions = 0;
     coordf_t 					wipe_tower_layer_height = 0.;
+    // Filaments that stay off the wipe tower when changing to them on this layer, with the flushing volume.
+    std::map<unsigned int, float> chute_flush_volumes;
+    // The filament that finishes the wipe tower layer: the last one that does not stay off it, if there is any.
+    unsigned int wipe_tower_finish_extruder() const {
+        for (auto it = extruders.rbegin(); it != extruders.rend(); ++it)
+            if (chute_flush_volumes.count(*it) == 0)
+                return *it;
+        return extruders.back();
+    }
     // Custom G-code (color change, extruder switch, pause) to be performed before this layer starts to print.
     const CustomGCode::Item    *custom_gcode = nullptr;
 

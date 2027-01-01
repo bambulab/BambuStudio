@@ -2126,13 +2126,17 @@ namespace Slic3r
                     };
                     const bool detail = nozzle_table_detail;
                     const bool show_total_col = (displayed_columns & ~ColumnData::Model) > 0;
+                    // Filaments purged into the chute instead of on the prime tower: show the purged amount without opening the details.
+                    const auto &prime_in_chute = wxGetApp().plater()->get_partplate_list().get_current_fff_print().config().filament_prime_in_chute.values;
+                    const bool show_flushed = std::any_of(m_extruder_ids.begin(), m_extruder_ids.end(),
+                        [&prime_in_chute](size_t id) { return id < prime_in_chute.size() && prime_in_chute[id]; });
                     std::vector<std::string> index_cells, model_cells, support_cells, flushed_cells, tower_cells, total_cells, nozzle_cells, time_cells;
                     for (size_t i = 0; i < m_extruder_ids.size(); ++i) {
                         const int filament_id = static_cast<int>(m_extruder_ids[i]);
                         index_cells.push_back(std::to_string(filament_id + 1));
                         model_cells.push_back(usage_text(model_used_filaments_m[i], model_used_filaments_g[i], true));
                         support_cells.push_back(usage_text(support_used_filaments_m[i], support_used_filaments_g[i], true));
-                        flushed_cells.push_back(usage_text(flushed_filaments_m[i], flushed_filaments_g[i], true));
+                        flushed_cells.push_back(usage_text(flushed_filaments_m[i], flushed_filaments_g[i], detail));
                         tower_cells.push_back(usage_text(wipe_tower_used_filaments_m[i], wipe_tower_used_filaments_g[i], true));
                         total_cells.push_back(usage_text(model_used_filaments_m[i] + support_used_filaments_m[i] + flushed_filaments_m[i] + wipe_tower_used_filaments_m[i],
                                                          model_used_filaments_g[i] + support_used_filaments_g[i] + flushed_filaments_g[i] + wipe_tower_used_filaments_g[i], detail));
@@ -2147,7 +2151,7 @@ namespace Slic3r
                     index_cells.push_back(_u8L("Total"));
                     model_cells.push_back(usage_text(total_model_used_filament_m, total_model_used_filament_g, true));
                     support_cells.push_back(usage_text(total_support_used_filament_m, total_support_used_filament_g, true));
-                    flushed_cells.push_back(usage_text(total_flushed_filament_m, total_flushed_filament_g, true));
+                    flushed_cells.push_back(usage_text(total_flushed_filament_m, total_flushed_filament_g, detail));
                     tower_cells.push_back(usage_text(total_wipe_tower_used_filament_m, total_wipe_tower_used_filament_g, true));
                     total_cells.push_back(usage_text(total_model_used_filament_m + total_support_used_filament_m + total_flushed_filament_m + total_wipe_tower_used_filament_m,
                                                      total_model_used_filament_g + total_support_used_filament_g + total_flushed_filament_g + total_wipe_tower_used_filament_g, detail));
@@ -2167,6 +2171,8 @@ namespace Slic3r
                         if (show_total_col)
                             nozzle_table.push_back({ _u8L("Total"), total_cells });
                     } else {
+                        if (show_flushed && (displayed_columns & ColumnData::Flushed))
+                            nozzle_table.push_back({ _u8L("Flushed"), flushed_cells });
                         nozzle_table.push_back({ _u8L("Total usage"), total_cells });
                     }
                     nozzle_table.push_back({ _u8L("Nozzle"), nozzle_cells });
