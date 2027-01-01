@@ -172,6 +172,9 @@ function(prepare_node_env)
 endfunction()
 
 # ???????? config ??????
+# The Vite device page needs Node and a network pnpm install; test and sanitizer builds skip it.
+# libslic3r_gui and BambuStudio only depend on device_page_build when the target exists.
+if (SLIC3R_BUILD_DEVICE_PAGE)
 prepare_node_env()
 
 # ==================== ?????? ====================
@@ -257,6 +260,8 @@ if (CMAKE_GENERATOR MATCHES "Visual Studio")
 else()
     add_custom_target(device_page_build DEPENDS "${DEVICE_PAGE_BUILD_STAMP}")
 endif()
+
+endif () # SLIC3R_BUILD_DEVICE_PAGE
 
 # ==================== DeviceWebHtml: native HTML front-end ====================
 # Plain static assets - no Node/pnpm/Vite involved, so this deliberately bypasses
