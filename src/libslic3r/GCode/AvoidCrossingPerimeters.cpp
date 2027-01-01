@@ -1865,4 +1865,138 @@ void AvoidCrossingPerimeters::init_layer(const Layer &layer)
 }
 #endif
 
+// A point or segment closer than this to a convex polygon's boundary counts as outside it, so a travel may
+// run along an obstacle's edge or bend at its corner.
+static const double travel_obstacle_tolerance = scaled<double>(0.01);
+
+static double cross2d(const Vec2d &a, const Vec2d &b) { return a.x() * b.y() - a.y() * b.x(); }
+
+// `poly` is convex and counter-clockwise.
+static bool strictly_inside_convex(const Polygon &poly, const Point &p)
+{
+    const size_t n = poly.points.size();
+    if (n < 3) return false;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2d v = poly.points[i].cast<double>();
+        const Vec2d d = poly.points[(i + 1) % n].cast<double>() - v;
+        if (cross2d(d, p.cast<double>() - v) <= travel_obstacle_tolerance * d.norm()) return false;
+    }
+    return true;
+}
+
+// Whether segment a-b passes through the interior of the convex, counter-clockwise `poly`: clip the segment
+// against every edge's inner half-plane (Cyrus-Beck) and check that something is left.
+static bool crosses_convex_interior(const Polygon &poly, const Point &a, const Point &b)
+{
+    const size_t n = poly.points.size();
+    if (n < 3) return false;
+    const Vec2d pa = a.cast<double>(), dir = b.cast<double>() - pa;
+    double lo = 0., hi = 1.;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2d  v   = poly.points[i].cast<double>();
+        const Vec2d  d   = poly.points[(i + 1) % n].cast<double>() - v;
+        const double tol = travel_obstacle_tolerance * d.norm();
+        // Inside this edge's half-plane where f0 + t * f1 > tol.
+        const double f0 = cross2d(d, pa - v), f1 = cross2d(d, dir);
+        if (std::abs(f1) < 1e-12) {
+            if (f0 <= tol) return false;
+        } else if (f1 > 0.) {
+            lo = std::max(lo, (tol - f0) / f1);
+        } else {
+            hi = std::min(hi, (tol - f0) / f1);
+        }
+        if (lo >= hi) return false;
+    }
+    return true;
+}
+
+TravelObstacles::TravelObstacles(std::vector<Obstacle> obstacles, const BoundingBox &bounds) : m_obstacles(std::move(obstacles))
+{
+    for (Obstacle &obstacle : m_obstacles) {
+        obstacle.keep_out.make_counter_clockwise();
+        obstacle.outline.make_counter_clockwise();
+        m_keep_out_bboxes.emplace_back(get_extents(obstacle.keep_out));
+    }
+    for (const Obstacle &obstacle : m_obstacles)
+        for (const Point &corner : obstacle.keep_out.points) {
+            if (!bounds.contains(corner)) continue;
+            bool covered = false;
+            for (size_t i = 0; i < m_obstacles.size() && !covered; ++i)
+                covered = m_keep_out_bboxes[i].contains(corner) && strictly_inside_convex(m_obstacles[i].keep_out, corner);
+            if (!covered) m_corners.emplace_back(corner);
+        }
+    m_corner_visible.assign(m_corners.size() * m_corners.size(), -1);
+}
+
+// `from` and `to` are the travel's own end points when a or b is one of them, else null: an obstacle whose
+// keep-out area holds one of them is only tested against its outline, and ignored if the end point lies
+// inside even that.
+bool TravelObstacles::blocked(const Point &a, const Point &b, const Point *from, const Point *to) const
+{
+    const BoundingBox segment_bbox(Points{a, b});
+    for (size_t i = 0; i < m_obstacles.size(); ++i) {
+        if (!segment_bbox.overlap(m_keep_out_bboxes[i])) continue;
+        const Polygon *shape = &m_obstacles[i].keep_out;
+        auto holds = [this, i](const Point *p) { return p != nullptr && strictly_inside_convex(m_obstacles[i].keep_out, *p); };
+        if (holds(from) || holds(to)) {
+            shape = &m_obstacles[i].outline;
+            if ((from != nullptr && strictly_inside_convex(*shape, *from)) || (to != nullptr && strictly_inside_convex(*shape, *to)))
+                continue;
+        }
+        if (crosses_convex_interior(*shape, a, b)) return true;
+    }
+    return false;
+}
+
+Polyline TravelObstacles::route(const Point &from, const Point &to) const
+{
+    const Polyline straight{from, to};
+    if (m_obstacles.empty() || from == to) return straight;
+    if (!blocked(from, to, &from, &to)) return straight;
+
+    // Nodes: 0 = from, 1 = to, then the corners. Dense Dijkstra, testing visibility only when an edge
+    // would shorten a path.
+    const size_t n = m_corners.size() + 2;
+    auto node = [&](size_t i) -> const Point & { return i == 0 ? from : i == 1 ? to : m_corners[i - 2]; };
+    auto visible = [&](size_t u, size_t v) {
+        if (u > v) std::swap(u, v);
+        if (u >= 2) {
+            int8_t &memo = m_corner_visible[(u - 2) * m_corners.size() + (v - 2)];
+            if (memo < 0) memo = blocked(node(u), node(v), nullptr, nullptr) ? 0 : 1;
+            return memo == 1;
+        }
+        // u is from (0) or to (1); v is a corner or, for u == 0, possibly to.
+        const Point *end_from = u == 0 ? &from : nullptr;
+        const Point *end_to   = (u == 1 || v == 1) ? &to : nullptr;
+        return !blocked(node(u), node(v), end_from, end_to);
+    };
+
+    std::vector<double> dist(n, std::numeric_limits<double>::infinity());
+    std::vector<size_t> prev(n, size_t(-1));
+    std::vector<bool>   done(n, false);
+    dist[0] = 0.;
+    for (;;) {
+        size_t u    = size_t(-1);
+        double best = std::numeric_limits<double>::infinity();
+        for (size_t i = 0; i < n; ++i)
+            if (!done[i] && dist[i] < best) { best = dist[i]; u = i; }
+        if (u == size_t(-1) || u == 1) break;
+        done[u] = true;
+        for (size_t v = 0; v < n; ++v) {
+            if (done[v]) continue;
+            const double d = best + (node(v) - node(u)).cast<double>().norm();
+            if (d < dist[v] && visible(u, v)) {
+                dist[v] = d;
+                prev[v] = u;
+            }
+        }
+    }
+    if (prev[1] == size_t(-1)) return {};
+
+    Polyline path;
+    for (size_t i = 1; i != size_t(-1); i = prev[i]) path.points.emplace_back(node(i));
+    std::reverse(path.points.begin(), path.points.end());
+    return path;
+}
+
 } // namespace Slic3r

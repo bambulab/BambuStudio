@@ -79,3 +79,15 @@ endif()
 set_property(TARGET filament_group_capacity_tests PROPERTY FOLDER "tests")
 # test_data.cpp brings in its own [test_data] cases; run only this target's tests.
 add_test(filament_group_capacity_tests filament_group_capacity_tests "[FilamentGroupCapacity]" ${CATCH_EXTRA_ARGS})
+
+add_executable(travel_around_objects_tests
+	fff_print_tests.cpp
+	test_travel_around_objects.cpp
+	)
+# libslic3r's log sink and SVG loader need GUI-layer symbols (Http, encryption, nanosvg) to link on macOS.
+target_link_libraries(travel_around_objects_tests test_gui)
+if (MSVC)
+	target_link_options(travel_around_objects_tests PRIVATE /FORCE:UNRESOLVED)
+endif()
+set_property(TARGET travel_around_objects_tests PROPERTY FOLDER "tests")
+add_test(travel_around_objects_tests travel_around_objects_tests "[TravelAroundObjects]" ${CATCH_EXTRA_ARGS})

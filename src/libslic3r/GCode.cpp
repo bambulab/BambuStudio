@@ -616,6 +616,27 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         return temp_set_by_gcode;
     }
 
+    const TravelObstacles &WipeTowerIntegration::travel_obstacles(const GCode &gcodegen, const BoundingBox &tower, const BoundingBox &bed) const
+    {
+        if (!m_travel_obstacles) {
+            std::vector<TravelObstacles::Obstacle> obstacles;
+            auto add = [&obstacles](Polygon outline, double clearance) {
+                outline.douglas_peucker(scaled<double>(0.2));
+                Polygons keep_out = offset(outline, scaled<float>(clearance), ClipperLib::jtMiter, 3.);
+                if (!keep_out.empty()) obstacles.push_back({Geometry::convex_hull(keep_out), std::move(outline)});
+            };
+            // A strand hanging off the nozzle swings out a little, and brims and tree supports reach past
+            // the model's outline, so the parts get a wider margin than the tower.
+            for (const PrintObject *object : gcodegen.m_print->objects())
+                for (const PrintInstance &instance : object->instances())
+                    add(object->model_object()->convex_hull_2d(instance.model_instance->get_matrix()), 3.);
+            // The same 2 mm generate_path_to_wipe_tower() keeps from the tower.
+            add(tower.polygon(), 2.);
+            m_travel_obstacles.emplace(std::move(obstacles), bed);
+        }
+        return *m_travel_obstacles;
+    }
+
     // BBS
     // start_pos refers to the last position before the wipe_tower.
     // end_pos refers to the wipe tower's start_pos.
@@ -1181,62 +1202,97 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         }
 
         if (need_travel_after_change_filament_gcode) {
-            // After a filament change, the travel path leading to the wipe tower:
-            // start_point inside the previous printed object,
-            // end_point at the tower’s start_pos or at the starting point of the tower’s detour path.
-            // In this case, disable “avoid crossing perimeters” to prevent inserting additional path points inside the previous printed object.
-            gcodegen.m_avoid_crossing_perimeters.disable_once();
-            // move to start_pos for wiping after toolchange
-            if (!is_used_travel_avoid_perimeter) {
-                std::string start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, tool_change_start_pos + plate_origin_2d), erMixed, "Move to start pos");
-                check_add_eol(start_pos_str);
-                wipe_next_start_point_str = start_pos_str;
-            } else {
-                // BBS:change travel_path
-                Point gcode_last_pos2d_object;
-                if (timelapse_final_pos) {
-                    gcode_last_pos2d_object = *timelapse_final_pos;
-                } else {
-                    Vec3f gcode_last_pos;
-                    GCodeProcessor::get_last_position_from_gcode(toolchange_gcode_str, gcode_last_pos);
-                    Vec2f gcode_last_pos2d{gcode_last_pos[0], gcode_last_pos[1]};
-                    gcode_last_pos2d_object = gcodegen.gcode_to_point(gcode_last_pos2d.cast<double>() + plate_origin_2d.cast<double>());
-                }
-                Point       start_wipe_pos          = wipe_tower_point_to_object_point(gcodegen, tool_change_start_pos + plate_origin_2d);
-                BoundingBox avoid_bbx, printer_bbx;
-                {
-                    //set printer_bbx
-                    printer_bbx = get_extents(gcodegen.m_print->get_extruder_shared_printable_polygon());
+            // The change G-code leaves the head wherever it ends: on printers that flush into a chute that is
+            // the chute exit, not the last printed object. Avoid crossing perimeters stays off for this travel,
+            // because its routes follow the objects' outlines shrunk inwards and so fly over the parts. Right
+            // after a flush that drags whatever hangs off the nozzle across them, so the travel is routed
+            // around the parts here instead.
+            const Point start_wipe_pos = wipe_tower_point_to_object_point(gcodegen, tool_change_start_pos + plate_origin_2d);
+            BoundingBox avoid_bbx, printer_bbx;
+            {
+                //set printer_bbx
+                printer_bbx = get_extents(gcodegen.m_print->get_extruder_shared_printable_polygon());
 
-                    printer_bbx.min = (wipe_tower_point_to_object_point(gcodegen, unscaled<float>(printer_bbx.min) + plate_origin_2d));
-                    printer_bbx.max = (wipe_tower_point_to_object_point(gcodegen, unscaled<float>(printer_bbx.max) + plate_origin_2d));
-                }
-                {
-                    // set avoid_bbx
-                    avoid_bbx            = scaled(m_wipe_tower_bbx);
-                    Polygon avoid_points = avoid_bbx.polygon();
-                    for (auto &p : avoid_points.points) {
-                        Vec2f pp = transform_wt_pt(unscale(p).cast<float>());
-                        p        = wipe_tower_point_to_object_point(gcodegen, pp + plate_origin_2d);
-                    }
-                    avoid_bbx = BoundingBox(avoid_points.points);
-                }
-                std::string travel_to_wipe_tower_gcode;
-                Polyline    travel_polyline = generate_path_to_wipe_tower(gcode_last_pos2d_object, start_wipe_pos, avoid_bbx, printer_bbx);
-
-                for (size_t i = 0; i < travel_polyline.points.size(); ++i) {
-                    const auto &p = travel_polyline.points[i];
-                    if (i == travel_polyline.points.size() - 1) {
-                        wipe_next_start_point_str = gcodegen.travel_to(p, erMixed, "Move to start pos");
-                        check_add_eol(wipe_next_start_point_str);
-                        break;
-                    }
-                    travel_to_wipe_tower_gcode += gcodegen.travel_to(p, erMixed, "Move to start pos");
-                    check_add_eol(travel_to_wipe_tower_gcode);
-                }
-                toolchange_gcode_str += travel_to_wipe_tower_gcode;
-                gcodegen.set_last_pos(start_wipe_pos);
+                printer_bbx.min = (wipe_tower_point_to_object_point(gcodegen, unscaled<float>(printer_bbx.min) + plate_origin_2d));
+                printer_bbx.max = (wipe_tower_point_to_object_point(gcodegen, unscaled<float>(printer_bbx.max) + plate_origin_2d));
             }
+            {
+                // set avoid_bbx
+                avoid_bbx            = scaled(m_wipe_tower_bbx);
+                Polygon avoid_points = avoid_bbx.polygon();
+                for (auto &p : avoid_points.points) {
+                    Vec2f pp = transform_wt_pt(unscale(p).cast<float>());
+                    p        = wipe_tower_point_to_object_point(gcodegen, pp + plate_origin_2d);
+                }
+                avoid_bbx = BoundingBox(avoid_points.points);
+            }
+            // Where the change G-code left the head.
+            std::optional<Point> head_pos = timelapse_final_pos;
+            if (!head_pos) {
+                Vec3f gcode_last_pos(NAN, NAN, NAN);
+                GCodeProcessor::get_last_position_from_gcode(toolchange_gcode_str, gcode_last_pos);
+                if (std::isfinite(gcode_last_pos.x()) && std::isfinite(gcode_last_pos.y()))
+                    head_pos = gcodegen.gcode_to_point(Vec2d(gcode_last_pos.x(), gcode_last_pos.y()) + plate_origin_2d.cast<double>());
+            }
+
+            // Points after the head position, ending at start_wipe_pos.
+            Polyline travel_polyline;
+            if (is_used_travel_avoid_perimeter && head_pos)
+                // BBS:change travel_path
+                travel_polyline = generate_path_to_wipe_tower(*head_pos, start_wipe_pos, avoid_bbx, printer_bbx);
+            else
+                travel_polyline.points.emplace_back(start_wipe_pos);
+
+            // The corners of a route around the parts, flown at the height the change G-code left the head at.
+            Points around_parts;
+            if (head_pos) {
+                // The obstacles are kept in bed coordinates, which don't move with the current object's origin.
+                const Point to_bed = Point::new_scale(gcodegen.origin()(0), gcodegen.origin()(1));
+                BoundingBox tower_on_bed = avoid_bbx, bed_area = printer_bbx;
+                tower_on_bed.translate(to_bed.x(), to_bed.y());
+                bed_area.translate(to_bed.x(), to_bed.y());
+                const TravelObstacles &obstacles = travel_obstacles(gcodegen, tower_on_bed, bed_area);
+                // Head for the point the tower is entered from, where the head lands and descends, so the
+                // route doesn't cross the tower either. If that can't be reached, head for its start point.
+                Points targets{start_wipe_pos};
+                if (travel_polyline.size() >= 2) targets.insert(targets.begin(), travel_polyline.points[travel_polyline.size() - 2]);
+                for (const Point &target : targets) {
+                    Polyline routed = obstacles.route(*head_pos + to_bed, target + to_bed);
+                    if (routed.empty()) continue;
+                    if (routed.size() > 2) {
+                        routed.translate(Point(-to_bed.x(), -to_bed.y()));
+                        around_parts.assign(routed.points.begin() + 1, routed.points.end() - 1);
+                        travel_polyline.points = target == start_wipe_pos ? Points{start_wipe_pos} : Points{target, start_wipe_pos};
+                    }
+                    break;
+                }
+            }
+
+            // move to start_pos for wiping after toolchange
+            std::string travel_to_wipe_tower_gcode;
+            // Plain moves, so the head doesn't drop to the layer's height and lift again at every corner. The
+            // writer still doesn't know the head's height afterwards, so the last move lands before it descends.
+            const bool position_clear = gcodegen.writer().is_current_position_clear();
+            for (const Point &p : around_parts) {
+                travel_to_wipe_tower_gcode += gcodegen.writer().travel_to_xy(gcodegen.point_to_gcode(p), "Move to start pos");
+                check_add_eol(travel_to_wipe_tower_gcode);
+                gcodegen.set_last_pos(p);
+            }
+            gcodegen.writer().set_current_position_clear(position_clear);
+            for (size_t i = 0; i < travel_polyline.points.size(); ++i) {
+                // Each hop is planned already; don't let avoid crossing perimeters re-route it over the parts.
+                gcodegen.m_avoid_crossing_perimeters.disable_once();
+                const auto &p = travel_polyline.points[i];
+                if (i == travel_polyline.points.size() - 1) {
+                    wipe_next_start_point_str = gcodegen.travel_to(p, erMixed, "Move to start pos");
+                    check_add_eol(wipe_next_start_point_str);
+                    break;
+                }
+                travel_to_wipe_tower_gcode += gcodegen.travel_to(p, erMixed, "Move to start pos");
+                check_add_eol(travel_to_wipe_tower_gcode);
+            }
+            toolchange_gcode_str += travel_to_wipe_tower_gcode;
+            gcodegen.set_last_pos(start_wipe_pos);
         }
 
         // do unretract after setting current extruder_id
