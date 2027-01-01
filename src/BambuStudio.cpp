@@ -7117,6 +7117,14 @@ int CLI::run(int argc, char **argv)
 #endif
 
             GLFWwindow* window = glfwCreateWindow(640, 480, "base_window", NULL, NULL);
+#ifdef __linux__
+            if (window == NULL) {
+                // Mesa 25.1+ dropped libOSMesa; fall back to EGL context creation.
+                BOOST_LOG_TRIVIAL(info) << "OSMesa context unavailable, falling back to EGL for GLFW window";
+                glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+                window = glfwCreateWindow(640, 480, "base_window", NULL, NULL);
+            }
+#endif
             if (window == NULL)
             {
                 BOOST_LOG_TRIVIAL(error) << "Failed to create GLFW window" << std::endl;

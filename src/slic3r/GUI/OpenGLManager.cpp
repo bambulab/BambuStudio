@@ -364,7 +364,13 @@ bool OpenGLManager::init_gl(bool popup_error)
     if (!m_gl_initialized) {
         glewExperimental = GL_TRUE;
         GLenum result = glewInit();
+#if defined(__linux__) && defined(GLEW_ERROR_NO_GLX_DISPLAY)
+        // On Wayland/EGL contexts (e.g. Mesa 25.1+ without OSMesa), glewContextInit()
+        // succeeds and only glxewInit() fails with GLEW_ERROR_NO_GLX_DISPLAY.
+        if (result != GLEW_OK && result != GLEW_ERROR_NO_GLX_DISPLAY) {
+#else
         if (result != GLEW_OK) {
+#endif
             BOOST_LOG_TRIVIAL(error) << "Unable to init glew library";
             return false;
         }
