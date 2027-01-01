@@ -896,9 +896,8 @@ namespace Slic3r
             }
         }
 
-        for (size_t idx = 0; idx < center.size(); ++idx)
-            if (center[idx] != -1)
-                assert(labels[center[idx]] == idx);
+        // A center is not guaranteed to land in its own cluster: when nozzles share an extruder's capacity
+        // (r_nodes_group_capacity) and that extruder is full, the cheapest assignment can move the center itself.
 
         //for (size_t idx = 0; idx < center.size(); ++idx) {
         //    if (center[idx] != -1) {
