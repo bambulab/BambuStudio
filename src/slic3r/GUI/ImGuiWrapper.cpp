@@ -714,7 +714,8 @@ bool ImGuiWrapper::bbl_combo_with_filter(const char* label, const std::string& p
     g.Style.ButtonTextAlign.x = 0;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { sz, style.FramePadding.y});
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
-    if (button(preview_value + label, ImGui::CalcItemWidth(), 0))
+    // preview_value is UTF-8. Passing it as a wxString directly would read it in the system encoding.
+    if (button(from_u8(preview_value + label), ImGui::CalcItemWidth(), 0))
     {
         ImGui::OpenPopup(label);
         is_new_open = true;
