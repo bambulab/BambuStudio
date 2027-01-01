@@ -10,6 +10,11 @@
 
 #include <GL/glew.h>
 
+#ifdef ENABLE_HEADLESS_RENDERING_MODE
+#define EGL_NO_X11
+#include <EGL/egl.h>
+#endif
+
 #include <boost/algorithm/string/split.hpp>
 #include <boost/algorithm/string/classification.hpp>
 
@@ -364,6 +369,12 @@ bool OpenGLManager::init_gl(bool popup_error)
     if (!m_gl_initialized) {
         glewExperimental = GL_TRUE;
         GLenum result = glewInit();
+#ifdef ENABLE_HEADLESS_RENDERING_MODE
+        // GLEW is built for GLX: glewInit() loads all the OpenGL functions first and only then fails on the missing
+        // GLX display, which an EGL context does not need.
+        if (result == GLEW_ERROR_NO_GLX_DISPLAY && eglGetCurrentContext() != EGL_NO_CONTEXT)
+            result = GLEW_OK;
+#endif
         if (result != GLEW_OK) {
             BOOST_LOG_TRIVIAL(error) << "Unable to init glew library";
             return false;

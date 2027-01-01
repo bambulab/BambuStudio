@@ -92,6 +92,12 @@ using namespace nlohmann;
 #include "slic3r/GUI/GuiColor.hpp"
 #include <GLFW/glfw3.h>
 
+#ifdef ENABLE_HEADLESS_RENDERING_MODE
+#define EGL_NO_X11
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#endif
+
 #ifdef __WXGTK__
 #include <X11/Xlib.h>
 #endif
@@ -153,6 +159,7 @@ std::map<int, std::string> cli_errors = {
     {CLI_MODIFIED_PARAMS_TO_PRINTER, "You cannot change the Printable Area, Printable Height, and Exclude Area in Printer Settings."},
     {CLI_FILE_VERSION_NOT_SUPPORTED, "Unsupported 3MF version. Please make sure the 3MF file was created with the official version of Bambu Studio, not a beta version."},
     {CLI_3MF_FEATURE_NOT_SUPPORTED, "Unsupported features were found in this 3MF file. These features are still in an experimental stage. Please wait until MakerWorld supports them before uploading."},
+    {CLI_EXPORT_PNG_ERROR, "Failed initializing OpenGL for PNG export."},
     {CLI_NO_SUITABLE_OBJECTS, "One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading."},
     {CLI_VALIDATE_ERROR, "There are some incorrect slicing parameters in the 3mf. Please verify the slicing of all plates in Bambu Studio before uploading."},
     {CLI_OBJECTS_PARTLY_INSIDE, "Some objects are located over the boundary of the heated bed."},
@@ -693,10 +700,55 @@ static int decode_png_to_thumbnail(std::string png_file, ThumbnailData& thumbnai
     return 0;
 }
 
+#ifdef ENABLE_HEADLESS_RENDERING_MODE
+// Make an off-screen OpenGL context current on the given EGL display.
+static bool make_egl_context_current(EGLDisplay display)
+{
+    if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr))
+        return false;
+
+    // same attributes as the ones requested from GLFW
+    const EGLint config_attribs[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, 24,
+        EGL_NONE
+    };
+    const EGLint context_attribs[] = {
+        EGL_CONTEXT_MAJOR_VERSION, 3,
+        EGL_CONTEXT_MINOR_VERSION, 3,
+        EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT,
+        EGL_NONE
+    };
+    const EGLint surface_attribs[] = { EGL_WIDTH, 640, EGL_HEIGHT, 480, EGL_NONE };
+
+    EGLConfig config;
+    EGLint    num_configs = 0;
+    if (eglBindAPI(EGL_OPENGL_API) && eglChooseConfig(display, config_attribs, &config, 1, &num_configs) && num_configs > 0) {
+        EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, context_attribs);
+        EGLSurface surface = eglCreatePbufferSurface(display, config, surface_attribs);
+        if (context != EGL_NO_CONTEXT && surface != EGL_NO_SURFACE && eglMakeCurrent(display, surface, surface, context))
+            return true;
+    }
+
+    BOOST_LOG_TRIVIAL(warning) << boost::format("can not create an OpenGL context on the EGL display, error 0x%1$x") % eglGetError();
+    eglTerminate(display); // also releases the context and the surface
+    return false;
+}
+
+static bool init_egl_context()
+{
+    // The surfaceless platform needs no display server. Not all the drivers have it, fall back to their default display.
+    return make_egl_context_current(eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr)) ||
+           make_egl_context_current(eglGetDisplay(EGL_DEFAULT_DISPLAY));
+}
+#else
 static void glfw_callback(int error_code, const char* description)
 {
     BOOST_LOG_TRIVIAL(error) << "error_code " <<error_code <<", description: " <<description<< std::endl;
 }
+#endif
 
 const float bed3d_ax3s_default_stem_radius = 0.5f;
 const float bed3d_ax3s_default_stem_length = 25.0f;
@@ -7083,6 +7135,12 @@ int CLI::run(int argc, char **argv)
             colors_out[color_idx] = { float(rgb_color[0]) / 255.f, float(rgb_color[1]) / 255.f, float(rgb_color[2]) / 255.f, float(rgb_color[3]) / 255.f };
         }
 
+#ifdef ENABLE_HEADLESS_RENDERING_MODE
+        if (!init_egl_context()) {
+            BOOST_LOG_TRIVIAL(error) << "Failed to create an EGL context" << std::endl;
+            return false;
+        }
+#else
         int gl_major, gl_minor, gl_verbos;
         glfwGetVersion(&gl_major, &gl_minor, &gl_verbos);
         BOOST_LOG_TRIVIAL(info) << boost::format("opengl version %1%.%2%.%3%")%gl_major %gl_minor %gl_verbos;
@@ -7125,6 +7183,7 @@ int CLI::run(int argc, char **argv)
             else
                 glfwMakeContextCurrent(window);
         }
+#endif
 
         bool gl_valid = p_opengl_mgr->init_gl(false);
         if (!gl_valid) {
@@ -9276,6 +9335,11 @@ int CLI::run(int argc, char **argv)
         partplate_list.store_to_3mf_structure(plate_data_list);
         if (!opengl_valid)
             opengl_valid = init_opengl_and_colors(m_models[0], colors);
+        if (!opengl_valid) {
+            BOOST_LOG_TRIVIAL(error) << cli_errors[CLI_EXPORT_PNG_ERROR] << std::endl;
+            record_exit_reson(outfile_dir, CLI_EXPORT_PNG_ERROR, 0, cli_errors[CLI_EXPORT_PNG_ERROR], sliced_info);
+            flush_and_exit(CLI_EXPORT_PNG_ERROR);
+        }
 
         if (opengl_valid) {
             Model& model = m_models[0];

@@ -76,6 +76,7 @@ if [ ! -d "$HOME/.config" ]; then
     mkdir -p "$HOME/.config"
 fi
 
-# Using su $USER -c will retain all the important ENV args when Bamboo Studio starts in a different shell
+# Using su $USER -c will retain all the important ENV args when Bamboo Studio starts in a different shell,
+# except LD_LIBRARY_PATH, which is dropped when su is not started by root
 # Continue with Bambu Studio using correct user, passing all arguments
-exec su "$EXEC_USER" -c "/BambuStudio/build/package/bin/bambu-studio $*"
+exec su "$EXEC_USER" -s /bin/bash -c 'export LD_LIBRARY_PATH=/BambuStudio/build/package/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}; exec /BambuStudio/build/package/bin/bambu-studio "$@"' -- bash "$@"

@@ -84,11 +84,13 @@ RUN if id "ubuntu" >/dev/null 2>&1; then userdel -r ubuntu; fi
 ARG USER=root
 ARG UID=0
 ARG GID=0
+# /node-cache is where the build downloads Node.js to, next to the source folder
 RUN if [ "$UID" != "0" ]; then \
       groupadd -g $GID $USER && \
       useradd -u $UID -g $GID -m -d /home/$USER $USER && \
       mkdir -p /home/$USER && \
       chown -R $UID:$GID /BambuStudio && \
+      install -d -o $UID -g $GID /node-cache && \
       usermod -aG sudo $USER && \
       passwd -d "$USER"; \
     else \
@@ -110,7 +112,8 @@ USER $USER
 # Build dependencies in ./deps
 RUN ./BuildLinux.sh -d
 
-# Build slic3r
+# Build slic3r, with the CLI able to render thumbnails without a display server
+ENV STUDIO_BUILD_ARGS="-DSLIC3R_HEADLESS=ON"
 RUN ./BuildLinux.sh -s
 
 # Build AppImage
