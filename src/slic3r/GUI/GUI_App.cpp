@@ -302,6 +302,26 @@ bool is_associate_files(std::wstring extend)
 }
 #endif
 
+#ifdef __linux__
+static bool is_wayland_session()
+{
+    const char *wayland_display = ::getenv("WAYLAND_DISPLAY");
+    return wayland_display != nullptr && wayland_display[0] != '\0';
+}
+
+static void center_splash_on_active_display(wxWindow* win)
+{
+    int display_idx = wxDisplay::GetFromPoint(::wxGetMousePosition());
+    if (display_idx == wxNOT_FOUND)
+        display_idx = 0;
+    const wxRect area = wxDisplay(static_cast<unsigned>(display_idx)).GetClientArea();
+    const wxSize sz = win->GetSize();
+    win->SetPosition(wxPoint(
+        area.x + std::max(0, (area.width - sz.x) / 2),
+        area.y + std::max(0, (area.height - sz.y) / 2)));
+}
+#endif
+
 class BBLSplashScreen : public wxSplashScreen
 {
 public:
@@ -315,8 +335,17 @@ public:
         )
     {
         int init_dpi = get_dpi_for_window(this);
+#ifdef __linux__
+        if (is_wayland_session()) {
+            center_splash_on_active_display(this);
+        } else {
+            this->SetPosition(pos);
+            this->CenterOnScreen();
+        }
+#else
         this->SetPosition(pos);
         this->CenterOnScreen();
+#endif
         int new_dpi = get_dpi_for_window(this);
 
         m_scale = (float)(new_dpi) / (float)(init_dpi);
@@ -529,8 +558,17 @@ public:
         wxASSERT(bitmap.IsOk());
 
         int init_dpi = get_dpi_for_window(this);
+#ifdef __linux__
+        if (is_wayland_session()) {
+            center_splash_on_active_display(this);
+        } else {
+            this->SetPosition(pos);
+            this->CenterOnScreen();
+        }
+#else
         this->SetPosition(pos);
         this->CenterOnScreen();
+#endif
         int new_dpi = get_dpi_for_window(this);
 
         m_scale         = (float)(new_dpi) / (float)(init_dpi);
@@ -3653,6 +3691,14 @@ bool GUI_App::on_init_inner()
         // Detect position (display) to show the splash screen
         // Now this position is equal to the mainframe position
         wxPoint splashscreen_pos = wxDefaultPosition;
+        long splash_style = wxSPLASH_CENTRE_ON_SCREEN;
+#ifdef __linux__
+        if (is_wayland_session()) {
+            // Under Wayland/XWayland, let the compositor place the splash screen
+            // on the active monitor instead of forcing saved X11 coordinates.
+            splash_style = wxSPLASH_NO_CENTRE;
+        } else
+#endif
         if (app_config->has("window_mainframe")) {
             auto metrics = WindowMetrics::deserialize(app_config->get("window_mainframe"));
             if (metrics)
@@ -3661,7 +3707,7 @@ bool GUI_App::on_init_inner()
 
         BOOST_LOG_TRIVIAL(info) << "begin to show the splash screen...";
         //BBS use BBL splashScreen
-        scrn = new BBLSplashScreen(bmp, wxSPLASH_CENTRE_ON_SCREEN, 0, splashscreen_pos);
+        scrn = new BBLSplashScreen(bmp, splash_style, 0, splashscreen_pos);
         // Process pending paint events so the splash is drawn immediately on all
         // platforms. Without this, GTK never paints the window before the heavy
         // loading work begins, leaving a black window until the app is ready.
@@ -9181,6 +9227,17 @@ bool GUI_App::window_pos_restore(wxTopLevelWindow* window, const std::string &na
     }
 
     const wxRect& rect = metrics->get_rect();
+#ifdef __linux__
+    if (is_wayland_session()) {
+        // Under Wayland/XWayland, let the compositor place the window on the
+        // focused monitor/workspace instead of restoring stale X11 coordinates
+        // (which also mismatch logical coordinates under fractional scaling).
+        window->SetSize(rect.GetSize());
+        if (metrics->get_maximized())
+            window->Maximize(true);
+        return true;
+    }
+#endif
     window->SetPosition(rect.GetPosition());
     window->SetSize(rect.GetSize());
     window->Maximize(metrics->get_maximized());
@@ -9189,6 +9246,10 @@ bool GUI_App::window_pos_restore(wxTopLevelWindow* window, const std::string &na
 
 void GUI_App::window_pos_sanitize(wxTopLevelWindow* window)
 {
+#ifdef __linux__
+    if (is_wayland_session())
+        return;
+#endif
     /*unsigned*/int display_idx = wxDisplay::GetFromWindow(window);
     wxRect display;
     if (display_idx == wxNOT_FOUND) {
@@ -9207,6 +9268,10 @@ void GUI_App::window_pos_sanitize(wxTopLevelWindow* window)
 
 void GUI_App::window_pos_center(wxTopLevelWindow *window)
 {
+#ifdef __linux__
+    if (is_wayland_session())
+        return;
+#endif
     /*unsigned*/int display_idx = wxDisplay::GetFromWindow(window);
     wxRect display;
     if (display_idx == wxNOT_FOUND) {
