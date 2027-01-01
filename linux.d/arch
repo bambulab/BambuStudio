@@ -1,0 +1,74 @@
+FOUND_GTK3=$(pacman -Q gtk3 2>/dev/null || true)
+
+REQUIRED_DEV_PACKAGES=(
+    autoconf
+    automake
+    base-devel
+    bzip2
+    cmake
+    curl
+    dbus
+    eglexternalplatform
+    extra-cmake-modules
+    file
+    fuse2
+    gettext
+    git
+    glew
+    glu
+    gst-plugins-base
+    gst-plugins-good
+    gstreamer
+    gtk3
+    libmspack
+    libsecret
+    libtool
+    libunwind
+    libxkbcommon
+    mesa
+    nasm
+    ninja
+    openssl
+    perl
+    systemd-libs
+    texinfo
+    wayland
+    wayland-protocols
+    webkit2gtk-4.1
+    wget
+    x264
+    yasm
+)
+
+if [[ -n "$UPDATE_LIB" ]]
+then
+    NEEDED_PKGS=()
+    for PKG in "${REQUIRED_DEV_PACKAGES[@]}"; do
+        pacman -Q "${PKG}" >/dev/null 2>&1 || NEEDED_PKGS+=("${PKG}")
+    done
+
+    if [[ ${#NEEDED_PKGS[@]} -gt 0 ]]; then
+        # Avoid forcing a full system upgrade on existing installs (which also
+        # triggers distro update guards such as Omarchy's pacman hook), while
+        # still bootstrapping fresh containers with an empty sync database.
+        PACMAN_FLAGS=(--needed --noconfirm)
+        if compgen -G "/var/lib/pacman/sync/*.db" >/dev/null; then
+            PACMAN_CMD=(pacman -S "${PACMAN_FLAGS[@]}" "${NEEDED_PKGS[@]}")
+        else
+            PACMAN_CMD=(pacman -Syu "${PACMAN_FLAGS[@]}" "${NEEDED_PKGS[@]}")
+        fi
+
+        if [[ $EUID -ne 0 ]]
+        then
+            sudo "${PACMAN_CMD[@]}"
+        else
+            "${PACMAN_CMD[@]}"
+        fi
+    fi
+
+    echo -e "done\n"
+    exit 0
+fi
+
+# Arch Linux bundles development headers inside the gtk3 package itself.
+FOUND_GTK3_DEV="${FOUND_GTK3}"
