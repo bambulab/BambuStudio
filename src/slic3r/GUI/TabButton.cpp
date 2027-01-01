@@ -193,8 +193,8 @@ void TabButton::render(wxDC &dc)
         dc.SetTextForeground(*wxWHITE);
         dc.DrawText(badge_text, badge_topleft.x + (badge_w - text_w) / 2, badge_topleft.y + (badge_h - text_h) / 2);
     } else if (showimg.IsOk()) {
-        pt.x = size.x - showimg.GetWidth() - paddingSize.y;
-        pt.y = (size.y - showimg.GetHeight()) / 2;
+        pt.x = size.x - szIcon.x - paddingSize.y;
+        pt.y = (size.y - szIcon.y) / 2;
         dc.DrawBitmap(showimg, pt);
     }
 }

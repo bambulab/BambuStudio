@@ -1499,7 +1499,7 @@ ConfigWizardIndex::ConfigWizardIndex(wxWindow *parent)
 #ifndef __WXOSX__ 
     SetDoubleBuffered(true);// SetDoubleBuffered exists on Win and Linux/GTK, but is missing on OSX
 #endif //__WXOSX__
-    SetMinSize(bg.bmp().GetSize());
+    SetMinSize(bg.GetBmpSize());
 
     const wxSize size = GetTextExtent("m");
     em_w = size.x;
@@ -1626,8 +1626,8 @@ void ConfigWizardIndex::on_paint(wxPaintEvent & evt)
    
     wxPaintDC dc(this);
     
-    const auto bullet_w = bullet_black.bmp().GetSize().GetWidth();
-    const auto bullet_h = bullet_black.bmp().GetSize().GetHeight();
+    const auto bullet_w = bullet_black.GetBmpWidth();
+    const auto bullet_h = bullet_black.GetBmpHeight();
     const int yoff_icon = bullet_h < em_h ? (em_h - bullet_h) / 2 : 0;
     const int yoff_text = bullet_h > em_h ? (bullet_h - em_h) / 2 : 0;
     const int yinc = item_height();
@@ -1690,7 +1690,7 @@ void ConfigWizardIndex::msw_rescale()
     em_h = size.y;
 
     bg.msw_rescale();
-    SetMinSize(bg.bmp().GetSize());
+    SetMinSize(bg.GetBmpSize());
 
     bullet_black.msw_rescale();
     bullet_blue.msw_rescale();

@@ -473,8 +473,8 @@ wxBitmap DeviceErrorDialog::get_default_loading_image()
     ScalableBitmap icon = ScalableBitmap(this, "dev_hms_diag_loading", 80);
     wxBitmap icon_bmp = icon.bmp();
     if (icon_bmp.IsOk()) {
-        int ix = (w - icon_bmp.GetWidth()) / 2;
-        int iy = (h - icon_bmp.GetHeight()) / 3;
+        int ix = (w - icon.GetBmpWidth()) / 2;
+        int iy = (h - icon.GetBmpHeight()) / 3;
         dc.DrawBitmap(icon_bmp, ix, iy, true);
     }
 
@@ -503,8 +503,8 @@ wxBitmap DeviceErrorDialog::get_default_error_image()
     ScalableBitmap icon = ScalableBitmap(this, "dev_hms_diag_loading", 80);
     wxBitmap icon_bmp = icon.bmp();
     if (icon_bmp.IsOk()) {
-        int ix = (w - icon_bmp.GetWidth()) / 2;
-        int iy = (h - icon_bmp.GetHeight()) / 3;
+        int ix = (w - icon.GetBmpWidth()) / 2;
+        int iy = (h - icon.GetBmpHeight()) / 3;
         dc.DrawBitmap(icon_bmp, ix, iy, true);
     }
 

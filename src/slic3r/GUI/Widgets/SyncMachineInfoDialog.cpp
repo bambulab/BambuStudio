@@ -578,8 +578,8 @@ void HotendColumn::PaintSpool(wxGraphicsContext *gc, const wxRect &r, const std:
 
     if (IsSpinning()) {
         const wxBitmap &bmp = m_spinner_bmp.bmp();
-        const double    bw  = bmp.GetWidth();
-        const double    bh  = bmp.GetHeight();
+        const double    bw  = m_spinner_bmp.GetBmpWidth();
+        const double    bh  = m_spinner_bmp.GetBmpHeight();
         gc->PushState();
         gc->Translate(cx, cy);
         gc->Rotate(m_spin_angle);

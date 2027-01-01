@@ -182,7 +182,7 @@ void wgtRackToolhead::reload_bitmap()
 {
     m_bitmap = create_scaled_bitmap(m_image_name.ToStdString(), this, m_art_height_dip);
     if (m_bitmap.IsOk()) {
-        const wxSize size(m_bitmap.GetWidth(), m_bitmap.GetHeight());
+        const wxSize size = ScalableBitmap::GetBmpSize(m_bitmap);
         SetMinSize(size);
         SetMaxSize(size);
     }
@@ -217,7 +217,8 @@ void wgtRackToolhead::on_paint(wxPaintEvent&)
 
     if (!m_bitmap.IsOk()) return;
 
-    const double offset_x = (GetClientSize().x - m_bitmap.GetWidth()) / 2.0;
+    const wxSize size = ScalableBitmap::GetBmpSize(m_bitmap);
+    const double offset_x = (GetClientSize().x - size.x) / 2.0;
     dc.DrawBitmap(m_bitmap, static_cast<int>(offset_x), 0, true);
 
     if (!m_filament.visible) return;
@@ -225,7 +226,7 @@ void wgtRackToolhead::on_paint(wxPaintEvent&)
     std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(dc));
     if (!gc) return;
     gc->SetAntialiasMode(wxANTIALIAS_DEFAULT);
-    draw_filament_path(*gc, m_bitmap.GetHeight() / kArtHeight, offset_x);
+    draw_filament_path(*gc, size.y / kArtHeight, offset_x);
 }
 
 void wgtRackToolhead::draw_filament_path(wxGraphicsContext& gc, double scale, double offset_x) const

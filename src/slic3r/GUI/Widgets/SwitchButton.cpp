@@ -118,6 +118,13 @@ void SwitchButton::Rescale()
 			memdc.SelectObject(bmp);
 			memdc.SetBackground(wxBrush(GetBackgroundColour()));
 			memdc.Clear();
+#elif defined(__WXGTK3__)
+            // Draw the track and its labels at the window's backing scale.
+            wxBitmap bmp;
+            bmp.CreateScaled(trackSize.x, trackSize.y, 32, GetContentScaleFactor());
+            memdc.SelectObject(bmp);
+            memdc.SetBackground(*wxTRANSPARENT_BRUSH);
+            memdc.Clear();
 #else
             wxImage image(trackSize);
             image.InitAlpha();
@@ -427,7 +434,7 @@ void CustomToggleButton::doRender(wxDC& dc)
 {
     wxRect rect = GetClientRect();
     wxSize textRect = dc.GetMultiLineTextExtent(m_label);
-    wxSize iconRect = m_selected_icon.GetSize();
+    wxSize iconRect = ScalableBitmap::GetBmpSize(m_selected_icon);
     int iconRectWidth = iconRect.GetWidth();
     int iconRectHeight = iconRect.GetHeight();
 #ifdef __APPLE__
