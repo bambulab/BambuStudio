@@ -129,6 +129,12 @@ void AmsMapingPopup::update(MachineObject* obj,
     update_title(obj);
 
     /*ams mapping*/
+    m_usable_ext_slots_with_switch.clear();
+    if (obj && obj->GetFilaSwitch()) {
+        for (int ext_id : {VIRTUAL_TRAY_MAIN_ID, VIRTUAL_TRAY_DEPUTY_ID}) {
+            if (obj->GetFilaSwitch()->IsExtSlotUsable(ext_id)) { m_usable_ext_slots_with_switch.insert(ext_id); }
+        }
+    }
     update_ams_tips(obj);
     update_mapping_items(obj, ams_mapping_result, use_dynamic_switch);
 
@@ -506,7 +512,7 @@ void AmsMapingPopup::update_ams_tips(MachineObject* obj)
                                              "#FF6F00", "https://e.bambulab.com/t?c=v4Q4e7Rm2dR0dWkw");
         }
 
-        if (obj && obj->GetFilaSwitch()->IsInstalled()) {
+        if (obj && obj->GetFilaSwitch()->IsInstalled() && !obj->GetFilaSwitch()->GetDirectFeedExtruderId().has_value()) {
             const auto& msg = _L("External spools is not supported since Filament Track Switch has been installed. If you want to use external spool, please uninstall it.");
             m_ams_tips_msg_panel->AddMessage(msg, "#FF6F00", "");
         }
@@ -606,7 +612,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
         if (m_use_in_sync_dialog) {
             if (can_pick_the_item) {
                 if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
-                    can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id);
+                    can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id) || is_ext_slot_usable(m_mapping_item->m_ams_id);
                     if (!can_pick_the_item) {
                         item_tooltip_msg = _L(
                             "External spools is not supported since Filament Track Switch has been installed. If you want to use external spool, please uninstall it.");
@@ -621,7 +627,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
                     can_pick_the_item = (m_show_type == ShowType::LEFT);
                 } else if (parent == m_right_marea_panel) {
                     if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
-                        can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id);
+                        can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id) || is_ext_slot_usable(m_mapping_item->m_ams_id);
                         if (!can_pick_the_item) {
                             item_tooltip_msg = _L(
                                 "External spools is not supported since Filament Track Switch has been installed. If you want to use external spool, please uninstall it.");

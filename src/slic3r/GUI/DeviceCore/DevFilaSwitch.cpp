@@ -19,6 +19,7 @@ void DevFilaSwitch::Reset()
     m_in_b_slot.reset();
     m_out_a_extruder_id.reset();
     m_out_b_extruder_id.reset();
+    m_direct_feed_extruder_id.reset();
     m_cali_status = CaliStatus::CALI_IDLE;
 }
 
@@ -38,6 +39,16 @@ bool DevFilaSwitch::IsReady() const
     }
 
     return true;
+}
+
+bool DevFilaSwitch::IsExtSlotUsable(int ams_id) const
+{
+    if (!m_is_installed) { return true; }
+    if (!m_direct_feed_extruder_id.has_value()) { return false; }
+
+    if (ams_id == VIRTUAL_TRAY_MAIN_ID) { return m_direct_feed_extruder_id.value() == MAIN_EXTRUDER_ID; }
+    if (ams_id == VIRTUAL_TRAY_DEPUTY_ID) { return m_direct_feed_extruder_id.value() == DEPUTY_EXTRUDER_ID; }
+    return false;
 }
 
 std::optional<DevAmsTray> DevFilaSwitch::GetInA_Slot() const
@@ -122,6 +133,19 @@ void DevFilaSwitch::ParseFilaSwitchInfo(const nlohmann::json &print_jj)
                     m_out_a_extruder_id.reset();
                 }
             }
+        }
+
+        // Proposed field, not sent by any released firmware: id of the extruder that is fed directly.
+        // Absent or out of range means the switch serves both extruders, which is today's behaviour.
+        if (fila_switch_jj.contains("direct")) {
+            const int direct_id = DevJsonValParser::GetVal<int>(fila_switch_jj, "direct");
+            if (direct_id == MAIN_EXTRUDER_ID || direct_id == DEPUTY_EXTRUDER_ID) {
+                m_direct_feed_extruder_id = direct_id;
+            } else {
+                m_direct_feed_extruder_id.reset();
+            }
+        } else {
+            m_direct_feed_extruder_id.reset();
         }
 
         if (fila_switch_jj.contains("stat")) { m_cali_status = DevJsonValParser::GetVal<CaliStatus>(fila_switch_jj, "stat"); }
