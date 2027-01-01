@@ -1,0 +1,26 @@
+From: BambuStudio <noreply@bambulab.com>
+Subject: [PATCH] Fix Boost.Locale source_group(TREE) error on CMake 4.x
+
+CMake 4.x enforces directory-boundary prefix matching in source_group(TREE).
+libs/locale/CMakeLists.txt passed include/boost/locale.hpp in sources_inc
+to source_group(TREE ".../include/boost/locale"), which previously matched
+only because of string-prefix comparison. Filter sources_inc to files under
+include/boost/locale/ (include/boost/locale.hpp is already added to the
+"headers" group on the very next line).
+---
+ libs/locale/CMakeLists.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libs/locale/CMakeLists.txt b/libs/locale/CMakeLists.txt
+index 1111111..2222222 100644
+--- a/libs/locale/CMakeLists.txt
++++ b/libs/locale/CMakeLists.txt
+@@ -225,7 +225,7 @@ get_target_property(sources boost_locale SOURCES)
+ set(sources_src ${sources})
+ list(FILTER sources_src INCLUDE REGEX "^src/")
+ set(sources_inc ${sources})
+-list(FILTER sources_inc EXCLUDE REGEX "^src/")
++list(FILTER sources_inc INCLUDE REGEX "^include/boost/locale/")
+ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src/boost/locale" PREFIX "sources" FILES ${sources_src})
+ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/include/boost/locale" PREFIX "headers" FILES ${sources_inc})
+ source_group("headers" FILES "include/boost/locale.hpp")
