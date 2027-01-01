@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 
+#include <set>
+
 #include "libslic3r/Print.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
 
@@ -110,4 +112,129 @@ TEST_CASE("Auto-for-flush grouping puts at most one filament on an auxiliary noz
     INFO("main=" << per_extruder[0] << " auxiliary=" << per_extruder[1]);
     CHECK(per_extruder[0] <= 4);
     CHECK(per_extruder[1] <= 1);
+}
+
+namespace {
+
+const std::vector<std::string> four_blues_greens{"#0000FF", "#0040C0", "#00A000", "#00C080"};
+const std::vector<std::string> four_reds{"#FF0000", "#E02020", "#C01010", "#FF4040"};
+
+struct MatchModeSetup
+{
+    // Colours of the PLA loaded in the 4-slot AMS of each extruder. Slots without a colour are empty.
+    std::vector<std::vector<std::string>> loaded_colours{four_blues_greens, four_reds};
+    std::vector<std::set<int>>            unprintable_filaments; // per extruder
+    bool                                  has_filament_switcher = false;
+};
+
+// Used filaments per extruder for the convenience (match) mode grouping on an H2D with one 4-slot AMS on
+// each extruder.
+std::vector<int> match_mode_filaments_per_extruder(const std::vector<std::string> &colours, const std::vector<std::string> &types,
+                                                   const MatchModeSetup &setup = {})
+{
+    const unsigned      num_filaments = unsigned(colours.size());
+    DualExtruderMachine h2d{{(int) etDirectDrive, (int) etDirectDrive}, {"1#0|4#1", "1#0|4#1"}, {300., 300.}};
+    DynamicPrintConfig  config = make_dual_extruder_config(h2d, num_filaments);
+    config.set_key_value("filament_colour", new ConfigOptionStrings(colours));
+    config.set_key_value("filament_type", new ConfigOptionStrings(types));
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(setup.has_filament_switcher));
+
+    Print print;
+    Model model;
+    ModelObject *object = model.add_object();
+    object->add_volume(mesh(TestMesh::cube_20x20x20));
+    object->add_instance();
+    object->ensure_on_bed();
+    print.apply(model, config);
+
+    std::vector<std::vector<DynamicPrintConfig>> loaded(2);
+    for (size_t extruder = 0; extruder < 2; ++extruder)
+        for (const std::string &colour : setup.loaded_colours[extruder]) {
+            DynamicPrintConfig tray;
+            tray.set_key_value("filament_colour", new ConfigOptionStrings({colour}));
+            tray.set_key_value("filament_type", new ConfigOptionStrings({"PLA"}));
+            tray.set_key_value("tray_name", new ConfigOptionStrings({"A1"}));
+            tray.set_key_value("filament_is_support", new ConfigOptionBools({false}));
+            loaded[extruder].push_back(tray);
+        }
+    print.set_extruder_filament_info(loaded);
+
+    auto result = ToolOrdering::get_recommended_filament_maps(&print, one_constant_plus_bands(num_filaments),
+                                                              FilamentMapMode::fmmAutoForMatch, {}, setup.unprintable_filaments, {});
+    auto extruder_map = result.get_extruder_map(true);
+    REQUIRE(extruder_map.size() >= num_filaments);
+
+    std::vector<int> per_extruder(2, 0);
+    for (unsigned f = 0; f < num_filaments; ++f) {
+        REQUIRE(extruder_map[f] >= 0);
+        REQUIRE(extruder_map[f] < 2);
+        ++per_extruder[extruder_map[f]];
+    }
+    return per_extruder;
+}
+
+const std::vector<std::string> six_reds{"#FF0000", "#E02020", "#C01010", "#FF4040", "#F01010", "#D03030"};
+
+} // namespace
+
+TEST_CASE("Match mode gives filaments of a type that isn't loaded a slot each", "[FilamentGroupCapacity]")
+{
+    // All are closest to the reds on the right, but they need six spools and it has four slots.
+    auto per_extruder = match_mode_filaments_per_extruder(six_reds, {"PETG", "ABS", "TPU", "PA", "ASA", "PC"});
+    INFO("left=" << per_extruder[0] << " right=" << per_extruder[1]);
+    CHECK(per_extruder[0] <= 4);
+    CHECK(per_extruder[1] <= 4);
+}
+
+TEST_CASE("Match mode doesn't give an unmatched type a slot that a matched filament uses", "[FilamentGroupCapacity]")
+{
+    // The first four match the four reds, so the right has no slot left for the other two.
+    auto per_extruder = match_mode_filaments_per_extruder(six_reds, {"PLA", "PLA", "PLA", "PLA", "PETG", "ABS"});
+    CHECK(per_extruder[0] == 2);
+    CHECK(per_extruder[1] == 4);
+}
+
+TEST_CASE("Match mode lets similar filaments of a loaded type share a slot", "[FilamentGroupCapacity]")
+{
+    auto per_extruder = match_mode_filaments_per_extruder(six_reds, std::vector<std::string>(6, "PLA"));
+    CHECK(per_extruder[0] == 0);
+    CHECK(per_extruder[1] == 6);
+}
+
+TEST_CASE("Match mode counts the empty AMS slots", "[FilamentGroupCapacity]")
+{
+    // Only one of the four slots on the left is loaded, but the other three can take a spool too.
+    MatchModeSetup setup;
+    setup.loaded_colours[0] = {"#0000FF"};
+    auto per_extruder = match_mode_filaments_per_extruder(six_reds, std::vector<std::string>(6, "PETG"), setup);
+    CHECK(per_extruder[0] == 2);
+    CHECK(per_extruder[1] == 4);
+}
+
+TEST_CASE("Match mode has no slot limit with a filament switcher", "[FilamentGroupCapacity]")
+{
+    MatchModeSetup setup;
+    setup.has_filament_switcher = true;
+    auto per_extruder = match_mode_filaments_per_extruder(six_reds, std::vector<std::string>(6, "PETG"), setup);
+    CHECK(per_extruder[0] == 0);
+    CHECK(per_extruder[1] == 6);
+}
+
+TEST_CASE("Match mode keeps a slot for a filament that only one extruder can print", "[FilamentGroupCapacity]")
+{
+    // The last filament can't print on the left, so only three of the others fit on the right.
+    MatchModeSetup setup;
+    setup.unprintable_filaments = {{5}, {}};
+    auto per_extruder = match_mode_filaments_per_extruder(six_reds, std::vector<std::string>(6, "PETG"), setup);
+    CHECK(per_extruder[0] == 2);
+    CHECK(per_extruder[1] == 4);
+}
+
+TEST_CASE("Match mode spreads the unmatched filaments that don't fit", "[FilamentGroupCapacity]")
+{
+    std::vector<std::string> colours = six_reds;
+    colours.insert(colours.end(), {"#B02020", "#A01010", "#FF6060", "#902020"});
+    auto per_extruder = match_mode_filaments_per_extruder(colours, std::vector<std::string>(10, "PETG"));
+    CHECK(per_extruder[0] == 5);
+    CHECK(per_extruder[1] == 5);
 }
