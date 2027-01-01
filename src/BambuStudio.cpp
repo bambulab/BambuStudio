@@ -95,6 +95,9 @@ using namespace nlohmann;
 #ifdef __WXGTK__
 #include <X11/Xlib.h>
 #endif
+#ifdef BBL_LINUX_GTK_SPLASH
+#include "slic3r/GUI/LinuxSplash.hpp"
+#endif
 
 // BBS: for the out-of-memory new-handler (bbl_out_of_memory_handler)
 #include <new> // std::set_new_handler
@@ -9800,6 +9803,10 @@ extern "C" {
 int main(int argc, char **argv)
 {
     std::set_new_handler(bbl_out_of_memory_handler);
+#ifdef BBL_LINUX_GTK_SPLASH
+    if (argc == 2 && std::strcmp(argv[1], Slic3r::GUI::LinuxSplash::argument) == 0)
+        return Slic3r::GUI::LinuxSplash::run();
+#endif
     return CLI().run(argc, argv);
 }
 #endif /* _MSC_VER */

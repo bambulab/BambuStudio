@@ -16,6 +16,9 @@
 #include <wx/language.h>
 #include <wx/string.h>
 #include <wx/weakref.h>
+#ifdef BBL_LINUX_GTK_SPLASH
+#include "LinuxSplash.hpp"
+#endif
 
 // Localization headers: include libslic3r version first so everything in this file
 // uses the slic3r/GUI version (the macros will take precedence over the functions).
@@ -3638,6 +3641,9 @@ bool GUI_App::on_init_inner()
         p_ogl_manager->set_advanced_gcode_viewer_enabled(b_advanced_gcode_viewer_enabled);
     }
 
+#ifdef BBL_LINUX_GTK_SPLASH
+    LinuxSplash linux_splash;
+#endif
     wxWeakRef<BBLSplashScreen> scrn;
 
     // BBS: ensure the splash screen is torn down on every exit path safely
@@ -3677,6 +3683,16 @@ bool GUI_App::on_init_inner()
             // the heavy startup work begins.
             scrn->Refresh();
             scrn->Update();
+#ifdef BBL_LINUX_GTK_SPLASH
+            // wxYield() paints once but cannot service the window manager while
+            // the network plugin is initializing. Only withdraw wx after the
+            // helper has its own event loop, and flush before blocking.
+            if (scrn && scrn->IsShown() && app_config->get("installed_networking") == "1" &&
+                linux_splash.show(scrn->GetSplashWindow()->GetBitmap().GetPixbuf())) {
+                scrn->Hide();
+                gdk_display_flush(gdk_display_get_default());
+            }
+#endif
         }
     }
 
@@ -3954,6 +3970,9 @@ bool GUI_App::on_init_inner()
     // BBS:
 #ifdef __WINDOWS__
     mainframe->topbar()->SaveNormalRect();
+#endif
+#ifdef BBL_LINUX_GTK_SPLASH
+    linux_splash.dismiss();
 #endif
     mainframe->Show(true);
     BOOST_LOG_TRIVIAL(info) << "main frame firstly shown";

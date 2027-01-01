@@ -977,6 +977,11 @@ endif()
 # layer and sub-libraries. This forces us to use the include locations and
 # link these libraries.
 if (UNIX AND NOT APPLE)
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SLIC3R_GTK STREQUAL "3")
+        target_sources(libslic3r_gui PRIVATE GUI/LinuxSplash.cpp GUI/LinuxSplash.hpp)
+        target_compile_definitions(libslic3r_gui PUBLIC BBL_LINUX_GTK_SPLASH)
+    endif ()
+
     find_package(GTK${SLIC3R_GTK} REQUIRED)
     target_include_directories(libslic3r_gui PRIVATE ${GTK${SLIC3R_GTK}_INCLUDE_DIRS})
     target_link_libraries(libslic3r_gui ${GTK${SLIC3R_GTK}_LIBRARIES})
