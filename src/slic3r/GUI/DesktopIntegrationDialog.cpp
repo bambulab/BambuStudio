@@ -291,58 +291,57 @@ void DesktopIntegrationDialog::perform_desktop_integration()
     // slicer icon
     // iterate thru target_candidates to find icons folder
     for (size_t i = 0; i < target_candidates.size(); ++i) {
-        // Copy icon BambuStudio.png from resources_dir()/icons to target_dir_icons/icons/
-        if (contains_path_dir(target_candidates[i], "images")) {
+        // Copy icon BambuStudio.png from resources_dir()/images to target_dir_icons/icons/
+        if (contains_path_dir(target_candidates[i], "icons")) {
             target_dir_icons = target_candidates[i];
             std::string icon_path = GUI::format("%1%/images/BambuStudio.png",resources_dir());
-            std::string dest_path = GUI::format("%1%/images/%2%BambuStudio%3%.png", target_dir_icons, icon_theme_path, version_suffix);
+            std::string dest_path = GUI::format("%1%/icons/%2%BambuStudio%3%.png", target_dir_icons, icon_theme_path, version_suffix);
             if (copy_icon(icon_path, dest_path))
                 break; // success
             else
                 target_dir_icons.clear(); // copying failed
-            // if all failed - try creating default home folder
-            if (i == target_candidates.size() - 1) {
-                // create $HOME/.local/share
-                create_path(boost::nowide::narrow(wxFileName::GetHomeDir()), ".local/share/icons" + icon_theme_dirs);
-                // copy icon
-                target_dir_icons = GUI::format("%1%/.local/share",wxFileName::GetHomeDir());
-                std::string icon_path = GUI::format("%1%/images/BambuStudio.png",resources_dir());
-                std::string dest_path = GUI::format("%1%/images/%2%BambuStudio%3%.png", target_dir_icons, icon_theme_path, version_suffix);
-                if (!contains_path_dir(target_dir_icons, "images")
-                    || !copy_icon(icon_path, dest_path)) {
-                	// every attempt failed - icon wont be present
-                    target_dir_icons.clear();
-                }
-            }
+        }
+    }
+    // if all failed - try creating default home folder
+    if (target_dir_icons.empty()) {
+        // create $HOME/.local/share/icons
+        create_path(boost::nowide::narrow(wxFileName::GetHomeDir()), ".local/share/icons" + icon_theme_dirs);
+        // copy icon
+        target_dir_icons = GUI::format("%1%/.local/share",wxFileName::GetHomeDir());
+        std::string icon_path = GUI::format("%1%/images/BambuStudio.png",resources_dir());
+        std::string dest_path = GUI::format("%1%/icons/%2%BambuStudio%3%.png", target_dir_icons, icon_theme_path, version_suffix);
+        if (!contains_path_dir(target_dir_icons, "icons")
+            || !copy_icon(icon_path, dest_path)) {
+            // every attempt failed - icon wont be present
+            target_dir_icons.clear();
         }
     }
     if(target_dir_icons.empty()) {
         BOOST_LOG_TRIVIAL(error) << "Copying BambuStudio icon to icons directory failed.";
     } else
     	// save path to icon
-        app_config->set("desktop_integration_icon_slicer_path", GUI::format("%1%/images/%2%BambuStudio%3%.png", target_dir_icons, icon_theme_path, version_suffix));
+        app_config->set("desktop_integration_icon_slicer_path", GUI::format("%1%/icons/%2%BambuStudio%3%.png", target_dir_icons, icon_theme_path, version_suffix));
 
     // desktop file
+    std::string desktop_file = GUI::format(
+        "[Desktop Entry]\n"
+        "Name=BambuStudio%1%\n"
+        "GenericName=3D Printing Software\n"
+        "Icon=BambuStudio%2%\n"
+        "Exec=\"%3%\" %%F\n"
+        "Terminal=false\n"
+        "Type=Application\n"
+        "MimeType=model/stl;model/3mf;application/vnd.ms-3mfdocument;application/prs.wavefront-obj;application/x-amf;x-scheme-handler/bambustudio;x-scheme-handler/bambustudioopen;model/step;\n"
+        "Categories=Graphics;3DGraphics;Engineering;\n"
+        "Keywords=3D;Printing;Slicer;slice;3D;printer;convert;gcode;stl;obj;amf;SLA\n"
+        "StartupNotify=false\n"
+        "StartupWMClass=BambuStudio\n", name_suffix, version_suffix, excutable_path);
+
     // iterate thru target_candidates to find applications folder
     for (size_t i = 0; i < target_candidates.size(); ++i)
     {
         if (contains_path_dir(target_candidates[i], "applications")) {
             target_dir_desktop = target_candidates[i];
-            // Write slicer desktop file
-            std::string desktop_file = GUI::format(
-                "[Desktop Entry]\n"
-                "Name=BambuStudio%1%\n"
-                "GenericName=3D Printing Software\n"
-                "Icon=BambuStudio%2%\n"
-                "Exec=\"%3%\" %%F\n"
-                "Terminal=false\n"
-                "Type=Application\n"
-                "MimeType=model/stl;application/vnd.ms-3mfdocument;application/prs.wavefront-obj;application/x-amf;\n"
-                "Categories=Graphics;3DGraphics;Engineering;\n"
-                "Keywords=3D;Printing;Slicer;slice;3D;printer;convert;gcode;stl;obj;amf;SLA\n"
-                "StartupNotify=false\n"
-                "StartupWMClass=bambu-studio\n", name_suffix, version_suffix, excutable_path);
-
             std::string path = GUI::format("%1%/applications/BambuStudio%2%.desktop", target_dir_desktop, version_suffix);
             if (create_desktop_file(path, desktop_file)){
                 BOOST_LOG_TRIVIAL(debug) << "BambuStudio.desktop file installation success.";
@@ -352,25 +351,25 @@ void DesktopIntegrationDialog::perform_desktop_integration()
                 BOOST_LOG_TRIVIAL(debug) << "Attempt to BambuStudio.desktop file installation failed. failed path: " << target_candidates[i];
                 target_dir_desktop.clear();
             }
-            // if all failed - try creating default home folder
-            if (i == target_candidates.size() - 1) {
-                // create $HOME/.local/share
-                create_path(boost::nowide::narrow(wxFileName::GetHomeDir()), ".local/share/applications");
-                // create desktop file
-                target_dir_desktop = GUI::format("%1%/.local/share",wxFileName::GetHomeDir());
-                std::string path = GUI::format("%1%/applications/BambuStudio%2%.desktop", target_dir_desktop, version_suffix);
-                if (contains_path_dir(target_dir_desktop, "applications")) {
-                    if (!create_desktop_file(path, desktop_file)) {
-                        // Desktop file not written - end desktop integration
-                        BOOST_LOG_TRIVIAL(error) << "Performing desktop integration failed - could not create desktop file";
-                        return;
-                    }
-                } else {
-                	// Desktop file not written - end desktop integration
-                    BOOST_LOG_TRIVIAL(error) << "Performing desktop integration failed because the application directory was not found.";
-                    return;
-                }
+        }
+    }
+    // if all failed - try creating default home folder
+    if (target_dir_desktop.empty()) {
+        // create $HOME/.local/share/applications
+        create_path(boost::nowide::narrow(wxFileName::GetHomeDir()), ".local/share/applications");
+        // create desktop file
+        target_dir_desktop = GUI::format("%1%/.local/share",wxFileName::GetHomeDir());
+        std::string path = GUI::format("%1%/applications/BambuStudio%2%.desktop", target_dir_desktop, version_suffix);
+        if (contains_path_dir(target_dir_desktop, "applications")) {
+            if (!create_desktop_file(path, desktop_file)) {
+                // Desktop file not written - end desktop integration
+                BOOST_LOG_TRIVIAL(error) << "Performing desktop integration failed - could not create desktop file";
+                return;
             }
+        } else {
+            // Desktop file not written - end desktop integration
+            BOOST_LOG_TRIVIAL(error) << "Performing desktop integration failed because the application directory was not found.";
+            return;
         }
     }
     if(target_dir_desktop.empty()) {
@@ -389,7 +388,7 @@ void DesktopIntegrationDialog::perform_desktop_integration()
         if (!target_dir_icons.empty())
         {
             std::string icon_path = GUI::format("%1%/images/BambuStudio-gcodeviewer_192px.png",resources_dir());
-            std::string dest_path = GUI::format("%1%/images/%2%BambuStudio-gcodeviewer%3%.png", target_dir_icons, icon_theme_path, version_suffix);
+            std::string dest_path = GUI::format("%1%/icons/%2%BambuStudio-gcodeviewer%3%.png", target_dir_icons, icon_theme_path, version_suffix);
             if (copy_icon(icon_path, dest_path))
                 // save path to icon
                 app_config->set("desktop_integration_icon_viewer_path", dest_path);
