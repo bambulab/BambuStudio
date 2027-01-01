@@ -21,6 +21,9 @@ public:
 #ifdef __WIN32__
     WXLRESULT MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam) override;
 #endif
+#ifdef __WXOSX__
+    bool ProcessLeftDown(wxMouseEvent &event) override;
+#endif
 protected:
     virtual void DismissOnOwnerChange();
 
