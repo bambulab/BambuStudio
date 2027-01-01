@@ -203,8 +203,29 @@ inline FullEvalResult full_evaluate_map(const FilamentGroupContext& ctx,
     return result;
 }
 
-inline TestResult run_and_evaluate(const FilamentGroupContext& ctx) {
+// The solvers read nozzle capacity from per_nozzle_capacity and skip the check when it is empty.
+// build_filament_group_context always fills it (ToolOrdering.cpp), but the golden files predate
+// the field and the config builders don't set it, so derive it the way ToolOrdering does for a
+// dual-extruder machine: each installed nozzle may hold its extruder's max_group_size. Production
+// sizes a single-extruder multi-nozzle machine (config C) from its AMS instead; here config C's
+// max_group_size is the filament count, so its nozzles stay unlimited, as they were before.
+inline FilamentGroupContext with_nozzle_capacity(FilamentGroupContext ctx) {
+    auto& caps = ctx.nozzle_info.per_nozzle_capacity;
+    if (!caps.empty())
+        return ctx;
+    const auto& group_size = ctx.machine_info.max_group_size;
+    for (const auto& nz : ctx.nozzle_info.nozzle_list) {
+        if (!nz.installed)
+            caps.push_back(0);
+        else
+            caps.push_back(nz.extruder_id >= 0 && nz.extruder_id < (int)group_size.size() ? std::max(1, group_size[nz.extruder_id]) : 1);
+    }
+    return ctx;
+}
+
+inline TestResult run_and_evaluate(const FilamentGroupContext& ctx_in) {
     TestResult result;
+    const FilamentGroupContext ctx = with_nozzle_capacity(ctx_in);
 
     auto start = std::chrono::high_resolution_clock::now();
     int algo_cost = 0;
