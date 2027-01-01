@@ -661,6 +661,9 @@ private:
     void        _mark_objects_finished(size_t layer_idx);
     void        _precompute_object_last_layers(const std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> &layers_to_print);
     float               m_smooth_coefficient{0.0f};
+    // Region owning the extrusions being exported and the region currently applied to m_config.
+    const PrintRegion  *m_extrusions_region{nullptr};
+    const PrintRegion  *m_applied_region{nullptr};
 
     // 1 << 0: A1 series cannot supprot traditional timelapse when printing by object (cannot turn on timelapse)
     // 1 << 1: A1 series cannot supprot traditional timelapse with spiral vase mode   (cannot turn on timelapse)
@@ -707,6 +710,8 @@ private:
     ExtrusionPaths set_speed_transition(std::vector<ExtrusionPaths> &paths);
     void split_and_mapping_speed(double other_path_v, double final_v, ExtrusionPaths &this_path, double max_smooth_length, ExtrusionPaths &interpolated_paths, bool split_from_left = true);
     bool is_enable_overhang_speed();
+    // Switch m_config to the region the path is to be printed with.
+    void   apply_path_region_config(const ExtrusionPath &path);
     double get_path_speed(const ExtrusionPath &path);
     double get_overhang_degree_corr_speed(float speed, double path_degree);
     double mapping_speed(double dist);

@@ -7,6 +7,7 @@
 #include "BoundingBox.hpp"
 #include "libslic3r/AABBTreeLines.hpp"
 #include "PerimeterGenerator.hpp"
+#include "Algorithm/LineSegmentation/LineSegmentation.hpp"
 #include "libslic3r/Log.hpp"
 static const int Continuitious_length = scale_(0.01);
 static const int dist_scale_threshold = 1.2;
@@ -169,16 +170,41 @@ ExPolygons Layer::merged(float offset_scaled) const
     return out;
 }
 
+// If there is any incompatibility, the walls of the regions have to be generated separately.
+bool Layer::has_compatible_wall_geometry(const PrintRegionConfig &config, const PrintRegionConfig &other_config)
+{
+    if (config.wall_filament != other_config.wall_filament)
+        return false;
+    // Gap fill is only generated if its speed is not zero.
+    const size_t config_idx = get_process_config_idx(config.wall_filament - 1);
+    if ((config.gap_infill_speed.get_at(config_idx) > 0) != (other_config.gap_infill_speed.get_at(config_idx) > 0))
+        return false;
+    return config.wall_loops == other_config.wall_loops
+           && config.wall_sequence == other_config.wall_sequence
+           && config.detect_overhang_wall == other_config.detect_overhang_wall
+           && config.filter_out_gap_fill.value == other_config.filter_out_gap_fill.value
+           && config.opt_serialize("inner_wall_line_width") == other_config.opt_serialize("inner_wall_line_width")
+           && config.opt_serialize("outer_wall_line_width") == other_config.opt_serialize("outer_wall_line_width")
+           && config.detect_thin_wall == other_config.detect_thin_wall
+           // The following options never split the walls alone, but they shall not get lost if the regions differ by speed.
+           && (has_compatible_layer_regions(config, other_config)
+               || (config.enable_overhang_speed == other_config.enable_overhang_speed
+                   && config.bridge_flow == other_config.bridge_flow
+                   && config.precise_outer_wall == other_config.precise_outer_wall
+                   && config.alternate_extra_wall == other_config.alternate_extra_wall
+                   && config.counterbore_hole_bridging == other_config.counterbore_hole_bridging));
+}
+
 // If there is any incompatibility, separate LayerRegions have to be created.
 bool Layer::has_compatible_layer_regions(const PrintRegionConfig &config, const PrintRegionConfig &other_config)
 {
     return config.wall_filament == other_config.wall_filament
            && config.wall_loops == other_config.wall_loops
            && config.wall_sequence == other_config.wall_sequence
-           && config.inner_wall_speed.get_at(get_process_config_idx(config.wall_filament)) == other_config.inner_wall_speed.get_at(get_process_config_idx(config.wall_filament))
-           && config.outer_wall_speed.get_at(get_process_config_idx(config.wall_filament)) == other_config.outer_wall_speed.get_at(get_process_config_idx(config.wall_filament))
-           && config.gap_infill_speed.get_at(get_process_config_idx(config.wall_filament)) == other_config.gap_infill_speed.get_at(get_process_config_idx(config.wall_filament))
-           && config.bridge_speed.get_at(get_process_config_idx(config.wall_filament)) == other_config.bridge_speed.get_at(get_process_config_idx(config.wall_filament))
+           && config.inner_wall_speed.get_at(get_process_config_idx(config.wall_filament - 1)) == other_config.inner_wall_speed.get_at(get_process_config_idx(config.wall_filament - 1))
+           && config.outer_wall_speed.get_at(get_process_config_idx(config.wall_filament - 1)) == other_config.outer_wall_speed.get_at(get_process_config_idx(config.wall_filament - 1))
+           && config.gap_infill_speed.get_at(get_process_config_idx(config.wall_filament - 1)) == other_config.gap_infill_speed.get_at(get_process_config_idx(config.wall_filament - 1))
+           && config.bridge_speed.get_at(get_process_config_idx(config.wall_filament - 1)) == other_config.bridge_speed.get_at(get_process_config_idx(config.wall_filament - 1))
            && config.detect_overhang_wall == other_config.detect_overhang_wall
            && config.filter_out_gap_fill.value == other_config.filter_out_gap_fill.value
            && config.opt_serialize("inner_wall_line_width") == other_config.opt_serialize("inner_wall_line_width")
@@ -195,6 +221,67 @@ bool Layer::has_compatible_layer_regions(const PrintRegionConfig &config, const 
            && config.seam_slope_steps == other_config.seam_slope_steps
            && config.seam_slope_inner_walls == other_config.seam_slope_inner_walls
            && (this->id() != 0 || config.initial_layer_flow_ratio == other_config.initial_layer_flow_ratio);
+}
+
+// Mark the parts of walls or gap fills lying inside of the given regions, so that they are printed with the config of that region.
+static void assign_extrusions_to_regions(ExtrusionEntityCollection &collection, const std::vector<ExPolygons> &areas, const std::vector<int> &region_ids)
+{
+    auto split_paths = [&areas, &region_ids](ExtrusionPaths &paths) {
+        ExtrusionPaths out;
+        for (const ExtrusionPath &path : paths) {
+            // Merge segments shorter than the extrusion width with their neighbor.
+            const double min_length = scale_(path.width);
+            Algorithm::LineSegmentation::PolylineSegments segments;
+            for (auto &segment : Algorithm::LineSegmentation::polyline_segmentation(path.polyline, areas)) {
+                segment.polyline.remove_duplicate_points();
+                if (segment.polyline.size() < 2)
+                    continue;
+                if (! segments.empty()) {
+                    auto        &last        = segments.back();
+                    const double last_length = last.polyline.length();
+                    const double length      = segment.polyline.length();
+                    if (last.clip_idx == segment.clip_idx || last_length < min_length || length < min_length) {
+                        if (length > last_length)
+                            last.clip_idx = segment.clip_idx;
+                        last.polyline.append(std::move(segment.polyline));
+                        continue;
+                    }
+                }
+                segments.emplace_back(std::move(segment));
+            }
+            if (segments.empty())
+                out.emplace_back(path);
+            for (auto &segment : segments) {
+                segment.polyline.remove_duplicate_points();
+                out.emplace_back(std::move(segment.polyline), path);
+                if (segment.clip_idx > 0)
+                    out.back().set_region_id(region_ids[segment.clip_idx - 1]);
+            }
+        }
+        paths = std::move(out);
+    };
+
+    for (ExtrusionEntity *&entity : collection.entities) {
+        if (auto *children = dynamic_cast<ExtrusionEntityCollection*>(entity))
+            assign_extrusions_to_regions(*children, areas, region_ids);
+        else if (auto *loop = dynamic_cast<ExtrusionLoop*>(entity))
+            split_paths(loop->paths);
+        else if (auto *multipath = dynamic_cast<ExtrusionMultiPath*>(entity))
+            split_paths(multipath->paths);
+        else if (auto *path = dynamic_cast<ExtrusionPath*>(entity)) {
+            ExtrusionPaths paths { *path };
+            split_paths(paths);
+            if (paths.size() == 1)
+                path->set_region_id(paths.front().get_region_id());
+            else {
+                auto *split = new ExtrusionMultiPath(paths);
+                if (! path->can_reverse())
+                    split->set_reverse();
+                delete entity;
+                entity = split;
+            }
+        }
+    }
 }
 
 // Here the perimeters are created cummulatively for all layer regions sharing the same parameters influencing the perimeters.
@@ -272,7 +359,7 @@ void Layer::make_perimeters()
                 LayerRegion* other_layerm = *it;
                 const size_t next_region_id = std::distance(m_regions.cbegin(), it);
                 const PrintRegionConfig &other_config = other_layerm->region().config();
-                if (!has_compatible_layer_regions(config, other_config))
+                if (!has_compatible_wall_geometry(config, other_config))
                     continue;
                 if ((*layerm)->region().gradient_volume_id() != other_layerm->region().gradient_volume_id())
                     continue;
@@ -438,6 +525,24 @@ void Layer::make_perimeters()
                 ExPolygons fill_no_overlap;
                 generate_region_perimeters(*layerm, new_slices, &fill_surfaces, &fill_no_overlap);
 
+                // Mark the parts of the shared walls to be printed with settings of the other regions.
+                std::vector<ExPolygons> areas;
+                std::vector<int>        region_ids;
+                for (LayerRegion *l : layerms)
+                    if (!has_compatible_layer_regions(config, l->region().config())) {
+                        // Fuzzy skin may reach out of the slices.
+                        Polygons other_slices;
+                        for (const LayerRegion *other : layerms)
+                            if (other != l)
+                                polygons_append(other_slices, to_polygons(other->slices.surfaces));
+                        areas.emplace_back(diff_ex(offset(l->slices.surfaces, scale_(1.)), other_slices));
+                        region_ids.emplace_back(int(std::find(m_regions.begin(), m_regions.end(), l) - m_regions.begin()));
+                    }
+                if (!areas.empty()) {
+                    assign_extrusions_to_regions((*layerm)->perimeters, areas, region_ids);
+                    assign_extrusions_to_regions((*layerm)->thin_fills, areas, region_ids);
+                }
+
 	            // assign fill_surfaces to each layer
 	            if (!fill_surfaces.surfaces.empty()) {
 	                for (LayerRegionPtrs::iterator l = layerms.begin(); l != layerms.end(); ++l) {
@@ -449,6 +554,18 @@ void Layer::make_perimeters()
                         (*l)->fill_no_overlap_expolygons = intersection_ex((*l)->slices.surfaces, fill_no_overlap);
 	                }
 	            }
+
+                // The infill / wall overlap does not influence the walls, only the area to be filled.
+                for (LayerRegion *l : layerms)
+                    if (l->region().config().infill_wall_overlap != config.infill_wall_overlap && l->adaptive_merge_patches.empty()) {
+                        SurfaceCollection region_fill;
+                        ExPolygons        region_no_overlap;
+                        l->make_perimeters(new_slices, perimeter_regions, &region_fill, &region_no_overlap, this->loop_nodes,
+                                           0., true, nullptr, no_shadow_upper_ptr, true);
+                        l->fill_expolygons = intersection_ex(region_fill.surfaces, l->slices.surfaces);
+                        l->fill_surfaces.set(l->fill_expolygons, stInternal);
+                        l->fill_no_overlap_expolygons = intersection_ex(l->slices.surfaces, region_no_overlap);
+                    }
 	        }
 	    }
     }

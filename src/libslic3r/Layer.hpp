@@ -272,6 +272,8 @@ public:
     coordf_t get_sparse_infill_max_void_area();
 
     bool has_compatible_layer_regions(const PrintRegionConfig &config, const PrintRegionConfig &other_config);
+    // Regions with compatible wall geometry share their walls, even if the walls are printed with different speeds.
+    bool has_compatible_wall_geometry(const PrintRegionConfig &config, const PrintRegionConfig &other_config);
     // FN_HIGHER_EQUAL: the provided object pointer has a Z value >= of an internal threshold.
     // Find the first item with Z value >= of an internal threshold of fn_higher_equal.
     // If no vec item with Z value >= of an internal threshold of fn_higher_equal is found, return vec.size()
