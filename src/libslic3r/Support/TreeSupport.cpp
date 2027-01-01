@@ -1416,16 +1416,12 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                     }
 
                     // 2.2 If sharp tail below, check whether it support this region enough.
-#if 0
-                    // judge by area isn't reliable, failure cases include 45 degree rotated cube
-                    float       supported_area = area(supported_by_lower);
-                    if (supported_area > area_thresh_well_supported) {
-                        is_sharp_tail = false;
-                        break;
-                    }
-#endif
-                    BoundingBox bbox = get_extents(supported_by_lower);
-                    if (bbox.size().x() > length_thresh_well_supported && bbox.size().y() > length_thresh_well_supported) {
+                    // The bed-axis bounds grow on rotation. Require one large contact
+                    // patch that survives the same inset used for thin loops.
+                    if (std::any_of(supported_by_lower.begin(), supported_by_lower.end(), [&](const ExPolygon &patch) {
+                            return patch.area() > area_thresh_well_supported &&
+                                   !offset_ex(patch, -radius_thresh_small_overhang).empty();
+                        })) {
                         is_sharp_tail = false;
                         break;
                     }
