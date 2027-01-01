@@ -102,8 +102,8 @@ then
     exit 0
 fi
 
-DISTRIBUTION=$(awk -F= '/^ID=/ {print $2}' /etc/os-release)
-VERSION=$(awk -F= '/^VERSION_ID=/ {print $2}' /etc/os-release)
+DISTRIBUTION=$(awk -F= '/^ID=/ {print $2}' /etc/os-release | tr -d '"')
+VERSION=$(awk -F= '/^VERSION_ID=/ {print $2}' /etc/os-release | tr -d '"')
 # OSLIKE is a space-delineated list of similar distributions
 OSLIKE=$(awk -F= '/^ID_LIKE=/ {print $2}' /etc/os-release | tr -d '"')
 
@@ -116,7 +116,7 @@ for CANDIDATE in ${DISTRIBUTION} ${OSLIKE}; do
     fi
 done
 
-if [ -z ${TARGET_DISTRO} ]
+if [ -z "${TARGET_DISTRO}" ]
 then
     echo "Your distribution does not appear to be currently supported by these build scripts"
     exit 1
