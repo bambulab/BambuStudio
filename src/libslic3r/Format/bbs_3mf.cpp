@@ -3476,6 +3476,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         if (option.first != "option")
                             continue;
                         std::string opt_key = option.second.get<std::string>("<xmlattr>.opt_key");
+                        if (opt_key == "layer_height" && option.second.get<int>("<xmlattr>.inherited", 0) == 1)
+                            continue;
                         std::string value = option.second.data();
 
                         config.set_deserialize(opt_key, value, config_substitutions);
@@ -6740,7 +6742,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool _add_mesh_to_object_stream(std::function<bool(std::string &, bool)> const &flush, ObjectData const &object_data) const;
         bool _add_build_to_model_stream(std::stringstream& stream, const BuildItemsList& build_items) const;
         bool _add_layer_height_profile_file_to_archive(mz_zip_archive& archive, Model& model);
-        bool _add_layer_config_ranges_file_to_archive(mz_zip_archive& archive, Model& model);
+        bool _add_layer_config_ranges_file_to_archive(mz_zip_archive& archive, Model& model, const DynamicPrintConfig *print_config);
         bool _add_brim_ear_points_file_to_archive(mz_zip_archive& archive, Model& model);
         bool _add_sla_support_points_file_to_archive(mz_zip_archive& archive, Model& model);
         bool _add_sla_drain_holes_file_to_archive(mz_zip_archive& archive, Model& model);
@@ -7155,7 +7157,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             // Adds layer config ranges file ("Metadata/Slic3r_PE_layer_config_ranges.txt").
             // All layer height profiles of all ModelObjects are stored here, indexed by 1 based index of the ModelObject in Model.
             // The index differes from the index of an object ID of an object instance of a 3MF file!
-            if (!_add_layer_config_ranges_file_to_archive(archive, model)) {
+            if (!_add_layer_config_ranges_file_to_archive(archive, model, config)) {
                 close_zip_writer(&archive);
                 return false;
             }
@@ -8337,7 +8339,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         return true;
     }
 
-    bool _BBS_3MF_Exporter::_add_layer_config_ranges_file_to_archive(mz_zip_archive& archive, Model& model)
+    bool _BBS_3MF_Exporter::_add_layer_config_ranges_file_to_archive(mz_zip_archive& archive, Model& model, const DynamicPrintConfig *print_config)
     {
         std::string out = "";
         pt::ptree tree;
@@ -8365,6 +8367,18 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     for (const std::string& opt_key : config.keys()) {
                         pt::ptree& opt_tree = range_tree.add("option", config.opt_serialize(opt_key));
                         opt_tree.put("<xmlattr>.opt_key", opt_key);
+                    }
+                    // Older readers require a numeric layer_height on every range. Mark this fallback
+                    // so that reopening the project does not turn it into an explicit override.
+                    if (!config.has("layer_height")) {
+                        const ConfigOption *height = object->config.option("layer_height");
+                        if (!height && print_config)
+                            height = print_config->option("layer_height");
+                        if (!height)
+                            height = &PrintObjectConfig::defaults().layer_height;
+                        pt::ptree& opt_tree = range_tree.add("option", height->serialize());
+                        opt_tree.put("<xmlattr>.opt_key", "layer_height");
+                        opt_tree.put("<xmlattr>.inherited", 1);
                     }
                 }
             }

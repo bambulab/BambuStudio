@@ -79,3 +79,12 @@ endif()
 set_property(TARGET filament_group_capacity_tests PROPERTY FOLDER "tests")
 # test_data.cpp brings in its own [test_data] cases; run only this target's tests.
 add_test(filament_group_capacity_tests filament_group_capacity_tests "[FilamentGroupCapacity]" ${CATCH_EXTRA_ARGS})
+
+add_executable(layer_height_range_tests fff_print_tests.cpp test_layer_height_ranges.cpp)
+target_link_libraries(layer_height_range_tests PRIVATE test_common libslic3r)
+if (APPLE)
+    # Drop unused libslic3r functions that reference GUI symbols.
+    target_link_options(layer_height_range_tests PRIVATE -Wl,-dead_strip)
+endif()
+set_property(TARGET layer_height_range_tests PROPERTY FOLDER "tests")
+add_test(NAME layer_height_range_tests COMMAND layer_height_range_tests ${CATCH_EXTRA_ARGS})
