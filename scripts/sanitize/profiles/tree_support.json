@@ -1,0 +1,11 @@
+{
+    "type": "process",
+    "name": "sanitize tree_support",
+    "from": "User",
+    "inherits": "0.20mm Standard @BBL X1C",
+    "compatible_printers": [
+        "Bambu Lab X1 Carbon 0.4 nozzle"
+    ],
+    "enable_support": "1",
+    "support_type": "tree(auto)"
+}

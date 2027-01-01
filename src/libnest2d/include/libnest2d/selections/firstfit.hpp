@@ -128,6 +128,13 @@ public:
             // skip unpackable item
             if (it->get().binId() == BIN_ID_UNFIT)
                 continue;
+            // Fewer than 3 vertices has no area, and an empty shape's bounding box is inverted
+            // (max = INT_MIN), which overflows in placeOutsideOfBin(). Arrange.cpp already drops
+            // these; this guards direct callers too.
+            if (it->get().vertexCount() < 3) {
+                it->get().binId(BIN_ID_UNFIT);
+                continue;
+            }
             bool was_packed = false;
             int best_bed_id = -1;
             int bed_id_firstfit = -1;
