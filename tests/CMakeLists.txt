@@ -19,11 +19,18 @@ set(CATCH_EXTRA_ARGS "" CACHE STRING "Extra arguments for catch2 test suites.")
 
 add_library(test_common INTERFACE)
 target_compile_definitions(test_common INTERFACE TEST_DATA_DIR=R"\(${TEST_DATA_DIR}\)" CATCH_CONFIG_FAST_COMPILE)
+target_compile_definitions(test_common INTERFACE TEST_RESOURCES_DIR=R"\(${PROJECT_SOURCE_DIR}/resources\)")
 target_link_libraries(test_common INTERFACE Catch2::Catch2)
 
-# libslic3r references OpenSSL, libcurl and a few GUI-layer symbols (Http, encryption, nanosvg)
-# that are never reached by the tests; let the linker leave those unresolved.
-target_link_libraries(test_common INTERFACE libcurl OpenSSL::SSL OpenSSL::Crypto)
+# libslic3r calls into libslic3r_gui (LogSink -> Http and the log encryption, NSVGUtils ->
+# nanosvg), so any test that reaches logging or 3MF loading needs it to link. Both are static
+# archives, so only the objects a test actually uses are pulled in.
+# GNU ld reads each archive once, left to right, so libslic3r must come before libslic3r_gui
+# and again after it. CMake orders the libraries an INTERFACE target brings in by their declared
+# dependencies, and only libslic3r_gui -> libslic3r is declared, so it puts libslic3r_gui first
+# whatever the order here. So every test that uses libslic3r links it itself, ahead of
+# test_common or test_gui, as the app does: CMake keeps a target's own items in the order written.
+target_link_libraries(test_common INTERFACE libslic3r libslic3r_gui libcurl OpenSSL::SSL OpenSSL::Crypto)
 if (MSVC)
     target_link_options(test_common INTERFACE /FORCE:UNRESOLVED)
 endif()
@@ -54,11 +61,11 @@ add_subdirectory(nozzle_inventory)
 add_subdirectory(libslic3r_utils)
 add_subdirectory(alert_dialog_gallery EXCLUDE_FROM_ALL) # interactive, build explicitly
 
-# These suites were not kept in sync with libslic3r after the fork and no longer compile.
-# They are left out of the default build; build a target explicitly to work on reviving it.
-add_subdirectory(libnest2d EXCLUDE_FROM_ALL)
-add_subdirectory(libslic3r EXCLUDE_FROM_ALL)
-add_subdirectory(sla_print EXCLUDE_FROM_ALL)
+# Suites inherited from PrusaSlicer. Cases that test behavior Bambu changed on purpose are tagged
+# [NotWorking], with the reason beside each, and their ctest runs exclude that tag.
+add_subdirectory(libnest2d)
+add_subdirectory(libslic3r)
+add_subdirectory(sla_print)
 
 add_subdirectory(cpp17 EXCLUDE_FROM_ALL)    # does not have to be built all the time
 # add_subdirectory(example)

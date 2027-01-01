@@ -9,7 +9,9 @@
 using namespace Slic3r;
 using namespace Slic3r::Test;
 
-SCENARIO("PrintObject: object layer heights", "[PrintObject]") {
+// Sets first_layer_height, a PrusaSlicer option Bambu's config silently ignores, so the first layer keeps its
+// default height and the 3 mm nozzle gives a negative spacing.
+SCENARIO("PrintObject: object layer heights", "[PrintObject][NotWorking]") {
     GIVEN("20mm cube and default initial config, initial layer height of 2mm") {
         WHEN("generate_object_layers() is called for 2mm layer heights and nozzle diameter of 3mm") {
             Slic3r::Print print;

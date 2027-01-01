@@ -2,6 +2,7 @@
 
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Format/OBJ.hpp"
@@ -209,7 +210,20 @@ void init_print(std::vector<TriangleMesh> &&meshes, Slic3r::Print &print, Slic3r
 		object->add_volume(std::move(t));
 		object->add_instance();
 	}
-    arrange_objects(model, InfiniteBed{}, ArrangeParams{ scaled(min_object_distance(config))});
+    // Bambu's arrange needs the parameters the app derives from a whole printer profile
+    // (update_arrange_params); with default parameters it places nothing. The tests only need the
+    // objects side by side on the bed, so lay them out in a row across its center.
+    const Vec2d bed_center = unscaled(BoundingBox(get_bed_shape(config)).center());
+    const double gap = min_object_distance(config);
+    double row_width = -gap;
+    for (const ModelObject *mo : model.objects)
+        row_width += mo->instance_bounding_box(0, true).size().x() + gap;
+    double x = bed_center.x() - row_width / 2.;
+    for (ModelObject *mo : model.objects) {
+        const BoundingBoxf3 box = mo->instance_bounding_box(0, true);
+        mo->instances.front()->set_offset(Vec3d(x - box.min.x(), bed_center.y() - box.center().y(), 0.));
+        x += box.size().x() + gap;
+    }
 	for (ModelObject *mo : model.objects) {
         mo->ensure_on_bed();
 		print.auto_assign_extruders(mo);
@@ -282,10 +296,12 @@ void init_and_process_print(std::initializer_list<TriangleMesh> meshes, Slic3r::
 
 std::string gcode(Print & print)
 {
-	boost::filesystem::path temp = boost::filesystem::unique_path();
+	// GCode::do_export creates the parent folder, so it needs one: a bare unique_path() has none.
+	boost::filesystem::path temp = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path();
     print.set_status_silent();
     print.process();
-    print.export_gcode(temp.string(), nullptr, nullptr);
+    GCodeProcessorResult result; // GCode::do_export fills it in, so it can't be null.
+    print.export_gcode(temp.string(), &result, nullptr);
     std::ifstream t(temp.string());
 	std::string str((std::istreambuf_iterator<char>(t)), std::istreambuf_iterator<char>());
 	boost::nowide::remove(temp.string().c_str());

@@ -80,6 +80,23 @@ std::string slice(std::initializer_list<TriangleMesh> meshes, const DynamicPrint
 std::string slice(std::initializer_list<TestMesh> meshes, std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> config_items, bool comments = false);
 std::string slice(std::initializer_list<TriangleMesh> meshes, std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> config_items, bool comments = false);
 
+// Bambu keeps a brim per object (Print::get_brimMap()) where PrusaSlicer had one Print::brim().
+inline size_t brim_items_count(Print &print)
+{
+    size_t count = 0;
+    for (auto &[id, brim] : print.get_brimMap())
+        count += brim.items_count();
+    return count;
+}
+
+inline size_t brim_loops_count(Print &print)
+{
+    size_t count = 0;
+    for (auto &[id, brim] : print.get_brimMap())
+        count += brim.entities.size();
+    return count;
+}
+
 } } // namespace Slic3r::Test
 
 

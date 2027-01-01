@@ -26,6 +26,8 @@ DynamicPrintConfig make_dual_extruder_config(const DualExtruderMachine &machine,
     colours.resize(num_filaments, "#808080");
     config.set_key_value("filament_colour", new ConfigOptionStrings(colours));
     config.set_key_value("filament_type", new ConfigOptionStrings(std::vector<std::string>(num_filaments, "PLA")));
+    // set_num_filaments() does not resize this one, and grouping reads it per filament.
+    config.set_key_value("filament_is_support", new ConfigOptionBools(std::vector<unsigned char>(num_filaments, 0)));
     config.set_key_value("filament_diameter", new ConfigOptionFloats(std::vector<double>(num_filaments, 1.75)));
     config.set_key_value("filament_map", new ConfigOptionInts(std::vector<int>(num_filaments, 1)));
 

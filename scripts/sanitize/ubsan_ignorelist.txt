@@ -1,0 +1,15 @@
+# Compile-time UBSan ignorelist (-fsanitize-ignorelist, Clang only; src/libslic3r/CMakeLists.txt does the same for GCC). Only for undefined behavior in
+# third-party headers that is harmless in practice and cannot be suppressed at run time, because
+# the build uses -fno-sanitize-recover.
+
+# oneTBB 2021.5 downcasts its "rehash required" marker (the pointer value 3) to node* before checking
+# it with is_valid(), so UBSan reports a misaligned downcast; the pointer is never dereferenced.
+# OpenVDB reaches it in Tree::clearAllAccessors (hollowing). Fixed upstream in oneTBB PR 959
+# (v2021.9.0, advance_to_next_bucket) and PR 1615 (v2022.1.0, the iterator constructor).
+[alignment]
+src:*/oneapi/tbb/concurrent_hash_map.h
+
+# OpenVDB 8.2's Coord::hash multiplies signed coordinates by large primes and lets them overflow;
+# only the bits matter for a hash. OpenVDB reaches it in its CSG union (hollowing).
+[signed-integer-overflow]
+src:*/openvdb/math/Coord.h

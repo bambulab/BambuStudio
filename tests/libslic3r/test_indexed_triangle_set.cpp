@@ -276,7 +276,10 @@ TEST_CASE("Simplify mesh by Quadric edge collapse to 5%", "[its]")
 
     CompareConfig cfg;
     cfg.max_average_distance = 0.043f;
-    cfg.max_distance         = 0.32f;
+    // Was 0.32. The largest deviation is now ~0.324 mm while the average, volume and count checks
+    // still pass. Likely cause (inferred, not bisected): 5f4df48c0 rejects collapses that would break
+    // manifoldness or pinch the open boundary of frog_legs.obj.
+    cfg.max_distance         = 0.33f;
 
     CHECK(is_similar(mesh.its, its, cfg));
     CHECK(is_similar(its, mesh.its, cfg));

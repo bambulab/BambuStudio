@@ -1,0 +1,19 @@
+# Bug-finding checks only: memory, lifetime, null and move errors. No style checks, so a
+# finding is worth reading. scripts/sanitize/tidy-diff.sh runs this on changed lines only,
+# so the existing backlog does not block a change.
+Checks: >
+  -*,
+  clang-analyzer-core.*,
+  clang-analyzer-cplusplus.*,
+  clang-analyzer-unix.*,
+  clang-analyzer-deadcode.DeadStores,
+  bugprone-use-after-move,
+  bugprone-dangling-handle,
+  bugprone-undefined-memory-manipulation,
+  bugprone-unhandled-self-assignment,
+  bugprone-infinite-loop,
+  bugprone-move-forwarding-reference,
+  bugprone-string-constructor,
+  bugprone-suspicious-memset-usage
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'src/(libslic3r|slic3r)/'
