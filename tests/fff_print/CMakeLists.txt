@@ -79,3 +79,20 @@ endif()
 set_property(TARGET filament_group_capacity_tests PROPERTY FOLDER "tests")
 # test_data.cpp brings in its own [test_data] cases; run only this target's tests.
 add_test(filament_group_capacity_tests filament_group_capacity_tests "[FilamentGroupCapacity]" ${CATCH_EXTRA_ARGS})
+
+add_executable(floating_vertical_shell_tests
+	fff_print_tests.cpp
+	test_data.cpp
+	test_data.hpp
+	test_floating_vertical_shell.cpp
+	)
+# libslic3r's log sink and SVG loader need GUI-layer symbols (Http, encryption, nanosvg) to link.
+# libslic3r is listed first so GNU ld sees it before libslic3r_gui: through test_gui alone, CMake
+# puts libslic3r_gui first and libslic3r's calls into it stay unresolved.
+target_link_libraries(floating_vertical_shell_tests libslic3r test_gui)
+if (MSVC)
+	target_link_options(floating_vertical_shell_tests PRIVATE /FORCE:UNRESOLVED)
+endif()
+set_property(TARGET floating_vertical_shell_tests PROPERTY FOLDER "tests")
+# test_data.cpp brings in its own [test_data] cases; run only this target's tests.
+add_test(NAME floating_vertical_shell_tests COMMAND floating_vertical_shell_tests "[FloatingVerticalShell]" ${CATCH_EXTRA_ARGS})

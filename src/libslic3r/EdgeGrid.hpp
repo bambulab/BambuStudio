@@ -111,6 +111,15 @@ public:
 	void create(const std::vector<Points> &polygons, coord_t resolution) { this->create(polygons, resolution, false); }
 	void create(const ExPolygon &expoly, coord_t resolution);
 	void create(const ExPolygons &expolygons, coord_t resolution);
+	// The grid keeps pointers into its input, so the input must outlive the grid: refuse temporaries.
+	void create(std::vector<Points> &&, coord_t, bool) = delete;
+	void create(Polygons &&, const Polylines &, coord_t) = delete;
+	void create(const Polygons &, Polylines &&, coord_t) = delete;
+	void create(Polygons &&, coord_t) = delete;
+	void create(std::vector<const Polygon*> &&, coord_t) = delete;
+	void create(std::vector<Points> &&, coord_t) = delete;
+	void create(ExPolygon &&, coord_t) = delete;
+	void create(ExPolygons &&, coord_t) = delete;
 
 	const std::vector<Contour>& contours() const { return m_contours; }
 

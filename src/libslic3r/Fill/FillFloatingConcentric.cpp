@@ -690,12 +690,16 @@ FloatingThickPolylines FillFloatingConcentric::resplit_order_loops(Point curr_po
         bool is_self_intersect = false;
         if(print_object_config->detect_floating_vertical_shell.value)
         {
-            Polyline polyline = thick_polyline;
-            auto bbox_line = get_extents(polyline);
+            // The grid keeps pointers into the points, so they must outlive it: a braced temporary here left
+            // has_intersecting_edges() reading freed memory and reporting most loops as self-intersecting,
+            // which switched floating detection off for them. With open polylines, create() treats a line that
+            // ends on its first point (as closed Arachne lines do) as a closed contour.
+            const std::vector<Points> lines{ thick_polyline.points };
+            auto bbox_line = get_extents(lines.front());
 
             EdgeGrid::Grid grid;
             grid.set_bbox(bbox_line);
-            grid.create({ polyline.points }, scaled<coord_t>(10.), !all_extrusions[idx]->is_closed);
+            grid.create(lines, scaled<coord_t>(10.), true);
             if (grid.has_intersecting_edges())
                 is_self_intersect = true;
         }
