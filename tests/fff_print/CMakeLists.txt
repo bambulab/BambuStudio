@@ -79,3 +79,18 @@ endif()
 set_property(TARGET filament_group_capacity_tests PROPERTY FOLDER "tests")
 # test_data.cpp brings in its own [test_data] cases; run only this target's tests.
 add_test(filament_group_capacity_tests filament_group_capacity_tests "[FilamentGroupCapacity]" ${CATCH_EXTRA_ARGS})
+
+add_executable(island_patch_order_tests
+	fff_print_tests.cpp
+	test_island_patch_order.cpp
+	)
+# Exporting G-code reaches logging, which libslic3r implements on top of libslic3r_gui (LogSink -> Http).
+target_link_libraries(island_patch_order_tests libslic3r libslic3r_gui test_common
+	libcurl
+	OpenSSL::SSL OpenSSL::Crypto
+)
+if (MSVC)
+	target_link_options(island_patch_order_tests PRIVATE /FORCE:UNRESOLVED)
+endif()
+set_property(TARGET island_patch_order_tests PROPERTY FOLDER "tests")
+add_test(island_patch_order_tests island_patch_order_tests ${CATCH_EXTRA_ARGS})

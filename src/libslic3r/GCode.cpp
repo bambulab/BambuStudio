@@ -5854,51 +5854,53 @@ GCode::LayerResult GCode::process_layer(
                         return false;
                     };
 
-                    //BBS: for first layer, we always print wall firstly to get better bed adhesive force
-                    //This behaviour is same with cura
-                    if (is_infill_first && !first_layer) {
-                        if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
-                            && !has_insert_timelapse_gcode && has_infill(by_region_specific)) {
-                            gcode += this->retract(false, false, auto_lift_type, true);
-                            if (!temp_start_str.empty() && m_writer.empty_object_start_str()) {
-                                std::string end_str = std::string("; stop printing object, unique label id: ") + std::to_string(instance_to_print.label_object_id) + "\n";
-                                if (print.is_BBL_Printer())
-                                    end_str += "M625\n";
-                                gcode += end_str;
+                    for (const auto &patch : this->split_island_into_patches(*layer_to_print.object_layer, &island - instance_to_print.object_by_extruder.islands.data(), by_region_specific)) {
+                        //BBS: for first layer, we always print wall firstly to get better bed adhesive force
+                        //This behaviour is same with cura
+                        if (is_infill_first && !first_layer) {
+                            if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
+                                && !has_insert_timelapse_gcode && has_infill(patch)) {
+                                gcode += this->retract(false, false, auto_lift_type, true);
+                                if (!temp_start_str.empty() && m_writer.empty_object_start_str()) {
+                                    std::string end_str = std::string("; stop printing object, unique label id: ") + std::to_string(instance_to_print.label_object_id) + "\n";
+                                    if (print.is_BBL_Printer())
+                                        end_str += "M625\n";
+                                    gcode += end_str;
+                                }
+
+                                gcode += insert_timelapse_gcode();
+
+                                if (!temp_start_str.empty() && m_writer.empty_object_start_str())
+                                    gcode += temp_start_str;
+                                temp_start_str.clear();
+                                has_insert_timelapse_gcode = true;
                             }
+                            gcode += this->extrude_infill(print, patch, false);
+                            gcode += this->extrude_perimeters(print, patch);
+                        } else {
+                            gcode += this->extrude_perimeters(print, patch);
+                            if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
+                                && !has_insert_timelapse_gcode && has_infill(patch)) {
+                                gcode += this->retract(false, false, auto_lift_type, true);
+                                if (!temp_start_str.empty() && m_writer.empty_object_start_str()) {
+                                    std::string end_str = std::string("; stop printing object, unique label id: ") + std::to_string(instance_to_print.label_object_id) + "\n";
+                                    if (print.is_BBL_Printer())
+                                        end_str += "M625\n";
+                                    gcode += end_str;
+                                }
 
-                            gcode += insert_timelapse_gcode();
+                                gcode += insert_timelapse_gcode();
 
-                            if (!temp_start_str.empty() && m_writer.empty_object_start_str())
-                                gcode += temp_start_str;
-                            temp_start_str.clear();
-                            has_insert_timelapse_gcode = true;
-                        }
-                        gcode += this->extrude_infill(print, by_region_specific, false);
-                        gcode += this->extrude_perimeters(print, by_region_specific);
-                    } else {
-                        gcode += this->extrude_perimeters(print, by_region_specific);
-                        if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
-                            && !has_insert_timelapse_gcode && has_infill(by_region_specific)) {
-                            gcode += this->retract(false, false, auto_lift_type, true);
-                            if (!temp_start_str.empty() && m_writer.empty_object_start_str()) {
-                                std::string end_str = std::string("; stop printing object, unique label id: ") + std::to_string(instance_to_print.label_object_id) + "\n";
-                                if (print.is_BBL_Printer())
-                                    end_str += "M625\n";
-                                gcode += end_str;
+                                if (!temp_start_str.empty() && m_writer.empty_object_start_str())
+                                    gcode += temp_start_str;
+                                temp_start_str.clear();
+                                has_insert_timelapse_gcode = true;
                             }
-
-                            gcode += insert_timelapse_gcode();
-
-                            if (!temp_start_str.empty() && m_writer.empty_object_start_str())
-                                gcode += temp_start_str;
-                            temp_start_str.clear();
-                            has_insert_timelapse_gcode = true;
+                            gcode += this->extrude_infill(print, patch, false);
                         }
-                        gcode += this->extrude_infill(print,by_region_specific, false);
+                        // ironing
+                        gcode += this->extrude_infill(print, patch, true);
                     }
-                    // ironing
-                    gcode += this->extrude_infill(print,by_region_specific, true);
                     if (!filament_info.use_for_object)
                         filament_info.use_for_object = true;
                 }
@@ -6152,28 +6154,30 @@ GCode::LayerResult GCode::process_layer(
                         }
                         const auto &by_region_specific = entry.region_filter ? subset_storage : src;
 
-                        if (is_infill_first && !first_layer) {
-                            if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional
-                                && printer_structure == PrinterStructure::psI3
-                                && !has_insert_timelapse_gcode && has_infill(by_region_specific)) {
-                                gcode += this->retract(false, false, auto_lift_type, true);
-                                gcode += insert_timelapse_gcode();
-                                has_insert_timelapse_gcode = true;
+                        for (const auto &patch : this->split_island_into_patches(*layer_to_print.object_layer, &island - instance_to_print.object_by_extruder.islands.data(), by_region_specific)) {
+                            if (is_infill_first && !first_layer) {
+                                if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional
+                                    && printer_structure == PrinterStructure::psI3
+                                    && !has_insert_timelapse_gcode && has_infill(patch)) {
+                                    gcode += this->retract(false, false, auto_lift_type, true);
+                                    gcode += insert_timelapse_gcode();
+                                    has_insert_timelapse_gcode = true;
+                                }
+                                gcode += this->extrude_infill(print, patch, false);
+                                gcode += this->extrude_perimeters(print, patch);
+                            } else {
+                                gcode += this->extrude_perimeters(print, patch);
+                                if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional
+                                    && printer_structure == PrinterStructure::psI3
+                                    && !has_insert_timelapse_gcode && has_infill(patch)) {
+                                    gcode += this->retract(false, false, auto_lift_type, true);
+                                    gcode += insert_timelapse_gcode();
+                                    has_insert_timelapse_gcode = true;
+                                }
+                                gcode += this->extrude_infill(print, patch, false);
                             }
-                            gcode += this->extrude_infill(print, by_region_specific, false);
-                            gcode += this->extrude_perimeters(print, by_region_specific);
-                        } else {
-                            gcode += this->extrude_perimeters(print, by_region_specific);
-                            if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional
-                                && printer_structure == PrinterStructure::psI3
-                                && !has_insert_timelapse_gcode && has_infill(by_region_specific)) {
-                                gcode += this->retract(false, false, auto_lift_type, true);
-                                gcode += insert_timelapse_gcode();
-                                has_insert_timelapse_gcode = true;
-                            }
-                            gcode += this->extrude_infill(print, by_region_specific, false);
+                            gcode += this->extrude_infill(print, patch, true);
                         }
-                        gcode += this->extrude_infill(print, by_region_specific, true);
                     }
                 }
 
@@ -6854,6 +6858,88 @@ std::string GCode::extrude_path(ExtrusionPath path, std::string description, dou
             gcode += m_writer.set_jerk_xy(m_config.default_jerk.value);
     }
     return gcode;
+}
+
+// An island is an outline of the whole object, so one filament may print several patches of it that do not touch, such as
+// two painted feet joined by a body of another color. Walls are printed before infill, thus without splitting the island
+// the nozzle would print the walls of all the patches and then return to each of them for the infill.
+std::vector<std::vector<GCode::ObjectByExtruder::Island::Region>> GCode::split_island_into_patches(const Layer &layer, size_t island_idx, const std::vector<ObjectByExtruder::Island::Region> &by_region) const
+{
+    using Regions = std::vector<ObjectByExtruder::Island::Region>;
+
+    size_t num_perimeters = 0;
+    for (const ObjectByExtruder::Island::Region &region : by_region)
+        num_perimeters += region.perimeters.size();
+    // Infill alone is already chained by extrude_infill().
+    if (num_perimeters < 2)
+        return {by_region};
+
+    // Touching regions printed with the same filament make a single patch. Merging the whole layer for each of its islands
+    // would be slow, so only merge around this island. Keep the slices without any extrusion of their own, they may connect
+    // the others.
+    Polygons slices;
+    for (const LayerRegion *layerm : layer.regions()) {
+        const size_t region_id = layerm->region().print_region_id();
+        if (region_id >= by_region.size() || (by_region[region_id].perimeters.empty() && by_region[region_id].infills.empty()))
+            continue;
+        for (const Surface &surface : layerm->slices.surfaces)
+            // The last island collects the extrusions outside of all the layer's slices, it has no bounding box.
+            if (island_idx >= layer.lslices_bboxes.size() || layer.lslices_bboxes[island_idx].overlap(get_extents(surface.expolygon)))
+                polygons_append(slices, to_polygons(surface.expolygon));
+    }
+    const ExPolygons outlines = union_safety_offset_ex(slices);
+    if (outlines.size() < 2)
+        return {by_region};
+
+    std::vector<BoundingBox> bboxes;
+    bboxes.reserve(outlines.size());
+    for (const ExPolygon &outline : outlines)
+        bboxes.emplace_back(get_extents(outline));
+
+    // The last patch collects the extrusions starting outside of all the outlines.
+    std::vector<Regions> patches(outlines.size() + 1);
+    // Match by position, not by region: fills of equal parameters are merged into one of their regions.
+    auto patch_at = [&](const ExtrusionEntity &ee) -> Regions & {
+        const Point pt  = ee.first_point();
+        size_t      idx = 0;
+        while (idx < outlines.size() && !(bboxes[idx].contains(pt) && outlines[idx].contains(pt)))
+            ++idx;
+        if (patches[idx].empty())
+            patches[idx].resize(by_region.size());
+        return patches[idx];
+    };
+    for (size_t region_id = 0; region_id < by_region.size(); ++region_id) {
+        for (ExtrusionEntity *ee : by_region[region_id].perimeters)
+            patch_at(*ee)[region_id].perimeters.emplace_back(ee);
+        for (ExtrusionEntity *ee : by_region[region_id].infills)
+            patch_at(*ee)[region_id].infills.emplace_back(ee);
+    }
+
+    Regions unmatched = std::move(patches.back());
+    patches.pop_back();
+    patches.erase(std::remove_if(patches.begin(), patches.end(), [](const Regions &patch) { return patch.empty(); }), patches.end());
+
+    Points start_points;
+    start_points.reserve(patches.size());
+    for (const Regions &patch : patches) {
+        const ExtrusionEntity *first = nullptr;
+        for (const ObjectByExtruder::Island::Region &region : patch)
+            if (!region.perimeters.empty()) {
+                first = region.perimeters.front();
+                break;
+            } else if (first == nullptr && !region.infills.empty())
+                first = region.infills.front();
+        start_points.emplace_back(first->first_point());
+    }
+
+    std::vector<Regions> out;
+    out.reserve(patches.size() + 1);
+    Point start_near = m_last_pos;
+    for (size_t idx : chain_points(start_points, &start_near))
+        out.emplace_back(std::move(patches[idx]));
+    if (!unmatched.empty())
+        out.emplace_back(std::move(unmatched));
+    return out;
 }
 
 // Extrude perimeters: Decide where to put seams (hide or align seams).
