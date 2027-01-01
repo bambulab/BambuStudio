@@ -1,0 +1,12 @@
+# ThreadSanitizer suppressions for the tsan-* presets (env.sh points TSAN_OPTIONS here).
+#
+# oneTBB on macOS puts a sleeping thread's wait node on that thread's stack and wakes it with a
+# Mach semaphore (binary_semaphore in src/tbb/semaphore.h). TSan does not intercept Mach
+# semaphore_signal/semaphore_wait, so it never learns that the waker's last touch of the node
+# happens before the sleeper returns. When the sleeper later reuses those stack bytes, TSan
+# reports a race against the waker's accesses, attributed to whatever code reused the stack
+# (Clipper, config options, vectors...). The node is not reused until the wait returns, so the
+# reports are false. Rebuilding TBB with TBB_SANITIZE=thread does not help: it adds no
+# annotation for these semaphores.
+race:tbb::detail::r1::concurrent_monitor_base
+race:tbb::detail::r1::binary_semaphore
