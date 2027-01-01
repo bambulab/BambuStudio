@@ -1,0 +1,85 @@
+# Build with ASan + UBSan + standard library hardening, run the tests and CLI slices, and
+# run clang-tidy on the lines a pull request changes. See doc/Sanitizers and static analysis.md.
+name: Sanitizers
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: sanitize-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sanitize:
+    name: ASan, UBSan and clang-tidy (Linux)
+    runs-on: ubuntu-24.04
+    # Not a required check until it is green on master, so a red run reports without blocking.
+    # (continue-on-error would turn a failed run green and hide it.)
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          lfs: 'true'
+          # tidy-diff.sh diffs against the merge base with the target branch.
+          fetch-depth: 0
+
+      # An instrumented build of the app and tests needs more disk than the runner has free.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install packages
+        run: |
+          sudo ./BuildLinux.sh -ur
+          sudo chown "$USER" -R ./
+          sudo apt-get install -y xvfb xauth clang-tidy gdb
+          # Let run.sh attach gdb to a slice that hangs, to print its threads' stacks.
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+
+      # Same key and path as build_check_cache.yml, so a pull request reuses the deps that
+      # the build workflow cached for its target branch.
+      # Restore and save are separate steps so that the deps are cached as soon as they are
+      # built, even when a later step fails.
+      # The app itself is built from scratch each run, as in build_all.yml: an instrumented
+      # build is larger than ccache's default 5 GB, so a compiler cache would mostly miss.
+      - name: Restore deps
+        id: deps
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ github.workspace }}/deps/build/destdir
+          key: ubuntu-24.04-cache-bambustudio_deps-build-${{ hashFiles('deps/**') }}
+
+      - name: Build deps
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: ./BuildLinux.sh -dfr
+
+      - name: Save deps
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ github.workspace }}/deps/build/destdir
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      # Instrumented compiles and links need a lot of memory, and the runner has 16 GB. At
+      # ninja's default of 6 jobs the out-of-memory killer stopped the build. Each test binary
+      # pulls in libslic3r_gui, and oneTBB's LTO objects are compiled again at every link,
+      # so links run one at a time.
+      - name: Configure
+        run: >
+          cmake --preset asan-linux
+          "-DCMAKE_JOB_POOLS=compile=3;link=1"
+          -DCMAKE_JOB_POOL_COMPILE=compile
+          -DCMAKE_JOB_POOL_LINK=link
+
+      - name: Build
+        run: cmake --build build/linux-asan
+
+      - name: Tests and CLI slices
+        run: xvfb-run -a scripts/sanitize/run.sh
+
+      - name: clang-tidy on changed lines
+        if: github.event_name == 'pull_request'
+        run: scripts/sanitize/tidy-diff.sh "origin/${{ github.base_ref }}"

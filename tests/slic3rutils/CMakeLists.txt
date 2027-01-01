@@ -7,7 +7,7 @@ add_executable(${_TEST_NAME}_tests
     webview_security_tests.cpp
     )
 
-target_link_libraries(${_TEST_NAME}_tests test_gui)
+target_link_libraries(${_TEST_NAME}_tests libslic3r test_gui)
 set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
 
 if (WIN32)
@@ -17,4 +17,4 @@ if (WIN32)
 endif()
 
 # catch_discover_tests(${_TEST_NAME}_tests TEST_PREFIX "${_TEST_NAME}: ")
-add_test(${_TEST_NAME}_tests ${_TEST_NAME}_tests "${CATCH_EXTRA_ARGS} exclude:[NotWorking]")
+add_test(NAME ${_TEST_NAME}_tests COMMAND ${_TEST_NAME}_tests "${CATCH_EXTRA_ARGS} exclude:[NotWorking]")
