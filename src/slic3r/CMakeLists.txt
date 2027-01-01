@@ -258,6 +258,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/IMToolbar.cpp
     GUI/GCodeViewer.hpp
     GUI/GCodeViewer.cpp
+    GUI/FilamentUsage.hpp
+    GUI/FilamentUsage.cpp
+    GUI/FilamentUsageDialog.hpp
+    GUI/FilamentUsageDialog.cpp
     GUI/ImageDPIFrame.cpp
     GUI/ImageDPIFrame.hpp
     GUI/Preferences.cpp

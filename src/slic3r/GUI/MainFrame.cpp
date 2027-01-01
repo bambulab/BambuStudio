@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "FilamentUsageDialog.hpp"
 #include "GLToolbar.hpp"
 #include <wx/panel.h>
 #include <wx/notebook.h>
@@ -3161,6 +3162,9 @@ static void add_common_view_menu_items(wxMenu* view_menu, MainFrame* mainFrame, 
     append_menu_item(view_menu, wxID_ANY, _L("Fit Camera") + "\t" "Z", _L("Fit camera to scene or selected object."),
         [mainFrame](wxCommandEvent &) { mainFrame->view_zoom_to_fit(); }, "", nullptr, [can_change_view]() { return can_change_view(); }, mainFrame);
 #endif
+    view_menu->AppendSeparator();
+    append_menu_item(view_menu, wxID_ANY, _L("Filament Usage") + dots, _L("Print history with the filament used and what is left on each spool"),
+        [mainFrame](wxCommandEvent &) { FilamentUsageDialog(mainFrame).ShowModal(); }, "", nullptr, []() { return true; }, mainFrame);
 }
 
 void MainFrame::init_menubar_as_editor()
