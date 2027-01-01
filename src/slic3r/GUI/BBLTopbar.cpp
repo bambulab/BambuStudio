@@ -13,9 +13,96 @@
 #include "ReleaseNote.hpp"
 #include "libslic3r/Log.hpp"
 
+#ifdef __WXGTK3__
+#include <gtk/gtk.h>
+#include <gio/gio.h>
+#endif
+
 #define TOPBAR_ICON_SIZE  18
 
 using namespace Slic3r;
+
+namespace {
+
+struct TopbarWindowButtons {
+    bool show_minimize{true};
+    bool show_maximize{true};
+    bool show_close{true};
+};
+
+#ifdef __WXGTK3__
+static bool decoration_layout_has_token(const std::string& layout, const char* token)
+{
+    const size_t token_len = std::strlen(token);
+    size_t start = 0;
+    while (start <= layout.size()) {
+        size_t end = layout.find_first_of(",:", start);
+        if (end == std::string::npos)
+            end = layout.size();
+        if (end - start == token_len && layout.compare(start, token_len, token) == 0)
+            return true;
+        if (end == layout.size())
+            break;
+        start = end + 1;
+    }
+    return false;
+}
+
+static TopbarWindowButtons get_topbar_window_buttons()
+{
+    std::string layout;
+    bool have_layout = false;
+
+    // Under Wayland/XWayland (GDK_BACKEND=x11), GtkSettings queries XSETTINGS
+    // rather than GSettings, missing explicit desktop overrides such as
+    // button-layout=':' on tiling compositors. Check an explicit user/distro
+    // GSettings value first, then fall back to gtk-decoration-layout.
+    if (GSettingsSchemaSource* source = g_settings_schema_source_get_default()) {
+        if (GSettingsSchema* schema = g_settings_schema_source_lookup(source, "org.gnome.desktop.wm.preferences", TRUE)) {
+            if (g_settings_schema_has_key(schema, "button-layout")) {
+                if (GSettings* settings = g_settings_new("org.gnome.desktop.wm.preferences")) {
+                    if (GVariant* val = g_settings_get_user_value(settings, "button-layout")) {
+                        if (g_variant_is_of_type(val, G_VARIANT_TYPE_STRING)) {
+                            layout = g_variant_get_string(val, nullptr);
+                            have_layout = true;
+                        }
+                        g_variant_unref(val);
+                    }
+                    g_object_unref(settings);
+                }
+            }
+            g_settings_schema_unref(schema);
+        }
+    }
+
+    if (!have_layout) {
+        if (GtkSettings* gtk_settings = gtk_settings_get_default()) {
+            gchar* gtk_layout = nullptr;
+            g_object_get(gtk_settings, "gtk-decoration-layout", &gtk_layout, nullptr);
+            if (gtk_layout) {
+                layout = gtk_layout;
+                have_layout = true;
+                g_free(gtk_layout);
+            }
+        }
+    }
+
+    TopbarWindowButtons buttons;
+    if (have_layout) {
+        buttons.show_minimize = decoration_layout_has_token(layout, "minimize");
+        buttons.show_maximize = decoration_layout_has_token(layout, "maximize");
+        buttons.show_close    = decoration_layout_has_token(layout, "close");
+    }
+    return buttons;
+}
+#else
+static TopbarWindowButtons get_topbar_window_buttons()
+{
+    return {};
+}
+#endif
+
+} // namespace
 
 enum CUSTOM_ID
 {
@@ -283,24 +370,33 @@ void BBLTopbar::Init(wxFrame* parent)
     this->AddSpacer(12);
     */
 
-    wxBitmap iconize_bitmap = create_scaled_bitmap("topbar_min", nullptr, TOPBAR_ICON_SIZE);
-    wxAuiToolBarItem* iconize_btn = this->AddTool(wxID_ICONIZE_FRAME, "", iconize_bitmap);
-
-    AddDipSpacer(4);
-
+    maximize_btn = nullptr;
     maximize_bitmap = create_scaled_bitmap("topbar_max", nullptr, TOPBAR_ICON_SIZE);
     window_bitmap = create_scaled_bitmap("topbar_win", nullptr, TOPBAR_ICON_SIZE);
-    if (m_frame->IsMaximized()) {
-        maximize_btn = this->AddTool(wxID_MAXIMIZE_FRAME, "", window_bitmap);
-    }
-    else {
-        maximize_btn = this->AddTool(wxID_MAXIMIZE_FRAME, "", maximize_bitmap);
+
+    const TopbarWindowButtons win_buttons = get_topbar_window_buttons();
+    if (win_buttons.show_minimize) {
+        wxBitmap iconize_bitmap = create_scaled_bitmap("topbar_min", nullptr, TOPBAR_ICON_SIZE);
+        this->AddTool(wxID_ICONIZE_FRAME, "", iconize_bitmap);
+        if (win_buttons.show_maximize || win_buttons.show_close)
+            AddDipSpacer(4);
     }
 
-    AddDipSpacer(4);
+    if (win_buttons.show_maximize) {
+        if (m_frame->IsMaximized()) {
+            maximize_btn = this->AddTool(wxID_MAXIMIZE_FRAME, "", window_bitmap);
+        }
+        else {
+            maximize_btn = this->AddTool(wxID_MAXIMIZE_FRAME, "", maximize_bitmap);
+        }
+        if (win_buttons.show_close)
+            AddDipSpacer(4);
+    }
 
-    wxBitmap close_bitmap = create_scaled_bitmap("topbar_close", nullptr, TOPBAR_ICON_SIZE);
-    wxAuiToolBarItem* close_btn = this->AddTool(wxID_CLOSE_FRAME, "", close_bitmap);
+    if (win_buttons.show_close) {
+        wxBitmap close_bitmap = create_scaled_bitmap("topbar_close", nullptr, TOPBAR_ICON_SIZE);
+        this->AddTool(wxID_CLOSE_FRAME, "", close_bitmap);
+    }
 
     Realize();
     // m_toolbar_h = this->GetSize().GetHeight();
@@ -492,12 +588,14 @@ void BBLTopbar::SetTitle(wxString title)
 
 void BBLTopbar::SetMaximizedSize()
 {
-    maximize_btn->SetBitmap(maximize_bitmap);
+    if (maximize_btn)
+        maximize_btn->SetBitmap(maximize_bitmap);
 }
 
 void BBLTopbar::SetWindowSize()
 {
-    maximize_btn->SetBitmap(window_bitmap);
+    if (maximize_btn)
+        maximize_btn->SetBitmap(window_bitmap);
 }
 
 void BBLTopbar::UpdateToolbarWidth(int width)
@@ -547,21 +645,22 @@ void BBLTopbar::Rescale() {
     item->SetBitmap(create_scaled_bitmap("topbar_store", this, TOPBAR_ICON_SIZE));
     */
 
-    item = this->FindTool(wxID_ICONIZE_FRAME);
-    item->SetBitmap(create_scaled_bitmap("topbar_min", this, TOPBAR_ICON_SIZE));
+    if ((item = this->FindTool(wxID_ICONIZE_FRAME)))
+        item->SetBitmap(create_scaled_bitmap("topbar_min", this, TOPBAR_ICON_SIZE));
 
-    item = this->FindTool(wxID_MAXIMIZE_FRAME);
     maximize_bitmap = create_scaled_bitmap("topbar_max", this, TOPBAR_ICON_SIZE);
     window_bitmap   = create_scaled_bitmap("topbar_win", this, TOPBAR_ICON_SIZE);
-    if (m_frame->IsMaximized()) {
-        item->SetBitmap(window_bitmap);
-    }
-    else {
-        item->SetBitmap(maximize_bitmap);
+    if ((item = this->FindTool(wxID_MAXIMIZE_FRAME))) {
+        if (m_frame->IsMaximized()) {
+            item->SetBitmap(window_bitmap);
+        }
+        else {
+            item->SetBitmap(maximize_bitmap);
+        }
     }
 
-    item = this->FindTool(wxID_CLOSE_FRAME);
-    item->SetBitmap(create_scaled_bitmap("topbar_close", this, TOPBAR_ICON_SIZE));
+    if ((item = this->FindTool(wxID_CLOSE_FRAME)))
+        item->SetBitmap(create_scaled_bitmap("topbar_close", this, TOPBAR_ICON_SIZE));
 
     // Pixel widths fixed at creation keep the old monitor's scale; left stale, the toolbar's
     // minimum width can exceed the frame and push the window buttons out of view.
