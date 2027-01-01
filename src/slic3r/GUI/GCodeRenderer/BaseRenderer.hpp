@@ -117,6 +117,10 @@ namespace Slic3r {
                 const std::array<unsigned int, 2>& get_layers_z_range() const;
                 void toggle_gcode_window_visibility();
                 const std::shared_ptr<SequentialView>& get_sequential_view() const;
+                // "Follow printer": draw only the top layer in color and the layers below it in
+                // neutral grey, as already happens while the moves slider is being scrubbed.
+                void set_highlight_top_layer(bool highlight);
+                bool is_highlight_top_layer() const { return m_highlight_top_layer; }
                 void on_change_color_mode(bool is_dark);
                 void set_scale(float scale = 1.0);
                 virtual void update_marker_curr_move();
@@ -209,6 +213,7 @@ namespace Slic3r {
 
             protected:
                 bool m_legend_enabled{ true };
+                bool m_highlight_top_layer{ false };
                 struct ObjectPreviewRow
                 {
                     int label_id;

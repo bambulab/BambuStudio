@@ -57,6 +57,7 @@ namespace Slic3r {
                     const std::vector<BoundingBoxf3>& exclude_bounding_box, bool initialized, ConfigOptionMode mode, bool only_gcode = false);
                 void refresh(const GCodeProcessorResult& gcode_result, const std::vector<std::string>& str_tool_colors);
                 void refresh_render_paths();
+                void set_highlight_top_layer(bool highlight);
                 void toggle_gcode_window_visibility();
                 bool can_export_toolpaths() const;
                 void export_toolpaths_to_obj(const char* filename) const;

@@ -1083,7 +1083,7 @@ namespace Slic3r
                     std::swap(t_opaque_list[1], t_opaque_list[t_opaque_list.size() - 1]);
                 }
 
-                const bool b_top_layer_only = show_sequential_view();
+                const bool b_top_layer_only = show_sequential_view() || m_highlight_top_layer;
 
                 // render EMoveType::Tool_change && EMoveType::Color_change && EMoveType::Pause_Print && EMoveType::Custom_GCode && EMoveType::Retract && EMoveType::Unretract && EMoveType::Seam:
                 initialize_diamond();

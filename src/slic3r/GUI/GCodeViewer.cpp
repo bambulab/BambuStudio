@@ -229,6 +229,13 @@ namespace Slic3r {
                     p_renderer->refresh_render_paths();
                 }
             }
+            void GCodeViewer::set_highlight_top_layer(bool highlight)
+            {
+                const auto& p_renderer = get_renderer();
+                if (p_renderer) {
+                    p_renderer->set_highlight_top_layer(highlight);
+                }
+            }
             void GCodeViewer::toggle_gcode_window_visibility()
             {
                 const auto& p_renderer = get_renderer();
