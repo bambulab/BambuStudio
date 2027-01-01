@@ -1,0 +1,55 @@
+FOUND_GTK3=$(pacman -Q gtk3 2>/dev/null || true)
+
+# Arch Linux and derivatives (ID_LIKE=arch, e.g. Omarchy, EndeavourOS, Manjaro).
+# Arch packages ship headers, so there are no separate -dev/-devel packages.
+REQUIRED_DEV_PACKAGES=(
+    autoconf
+    automake
+    bzip2
+    cmake
+    curl
+    dbus
+    eglexternalplatform
+    extra-cmake-modules
+    file
+    gcc
+    gettext
+    git
+    glu
+    gst-plugins-base
+    gstreamer
+    gtk3
+    libmspack
+    libsecret
+    libtool
+    libxkbcommon
+    m4
+    mesa
+    nasm
+    ninja
+    openssl
+    perl
+    texinfo
+    wayland
+    wayland-protocols
+    wget
+    x264
+    yasm
+)
+
+if [[ -n "$UPDATE_LIB" ]]
+then
+    REQUIRED_DEV_PACKAGES+=(webkit2gtk-4.1)
+    NEEDED_PKGS=""
+    for PKG in ${REQUIRED_DEV_PACKAGES[@]}; do
+        pacman -Q ${PKG} > /dev/null 2>&1 || NEEDED_PKGS+=" ${PKG}"
+    done
+
+    if [ -n "${NEEDED_PKGS}" ]; then
+        sudo pacman -S --needed --noconfirm ${NEEDED_PKGS}
+    fi
+    echo -e "done\n"
+    exit 0
+fi
+
+FOUND_GTK3_DEV=$(pacman -Q gtk3 webkit2gtk-4.1 > /dev/null 2>&1 && echo yes || true)
