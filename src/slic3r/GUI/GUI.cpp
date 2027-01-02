@@ -4,6 +4,7 @@
 #include "I18N.hpp"
 
 #include "libslic3r/LocalesUtils.hpp"
+#include "slic3r/Utils/Browsers.hpp"
 #ifdef __APPLE__
 #include "slic3r/Utils/MacDarkMode.hpp"
 #endif
@@ -606,6 +607,9 @@ void desktop_open_any_folder( const std::string& path )
 
 void desktop_open_url(const std::string& url, const std::string& browser)
 {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (!browser.empty() && open_in_desktop_entry(browser, url)) return;
+#endif
     // The chosen browser may have been removed since.
     boost::system::error_code ec;
     if (browser.empty() || !boost::filesystem::exists(browser, ec)) {

@@ -23,6 +23,7 @@
 #include "OG_CustomCtrl.hpp"
 #include "fila_manager/wgtFilaManagerFeature.h"
 #include "slic3r/GUI/Widgets/Label.hpp"
+#include "slic3r/Utils/Browsers.hpp"
 #include "slic3r/GUI/Widgets/TextTabbar.hpp"
 #include "wx/graphics.h"
 
@@ -515,25 +516,34 @@ wxBoxSizer *PreferencesDialog::create_item_browser_combobox(wxString title, wxWi
     combobox->GetDropDown().SetUseContentWidth(true, true);
     sizer->Add(combobox, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(ITEM_RIGHT_PADDING)));
 
-    // The system default, the chosen application if there is one, and an entry to choose another.
-    auto fill = [this, combobox, param]() {
-        const wxString browser = from_u8(app_config->get(param));
-        combobox->Clear();
-        combobox->Append(_L("System default"));
-        if (!browser.empty()) combobox->Append(wxFileName(browser).GetName());
-        combobox->Append(_L("Choose an app..."));
-        combobox->SetSelection(browser.empty() ? 0 : 1);
-    };
-    fill();
+    // The system default, the installed browsers, another chosen application if there is one, and an entry to choose one.
+    auto fill = [this, combobox, param, installed = installed_browsers()]() {
+        std::vector<Browser> entries = installed;
+        const std::string    chosen  = app_config->get(param);
+        entries.insert(entries.begin(), {into_u8(_L("System default")), ""});
+        const std::string name  = into_u8(wxFileName(from_u8(chosen)).GetName());
+        auto              entry = std::find_if(entries.begin(), entries.end(), [&](const Browser &b) { return b.id == chosen || b.name == name; });
+        boost::system::error_code ec;
+        if (entry == entries.end() && boost::filesystem::exists(chosen, ec)) entry = entries.insert(entry, {name, chosen});
+        // Links open in the default browser when the chosen one was removed.
+        const int selected = entry == entries.end() ? 0 : int(entry - entries.begin());
 
-    combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, combobox, param, fill](wxCommandEvent &e) {
+        combobox->Clear();
+        for (const Browser &b : entries) combobox->Append(from_u8(b.name));
+        combobox->Append(_L("Choose an app..."));
+        combobox->SetSelection(selected);
+        return entries;
+    };
+    auto entries = std::make_shared<std::vector<Browser>>(fill());
+
+    combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, combobox, param, fill, entries](wxCommandEvent &e) {
         const int selected = e.GetSelection();
         e.Skip();
         // After the combobox has closed and taken over the selection.
-        combobox->CallAfter([this, combobox, param, fill, selected]() {
-            if (selected == 0) {
-                app_config->set(param, "");
-            } else if (selected == int(combobox->GetCount()) - 1) {
+        combobox->CallAfter([this, param, fill, entries, selected]() {
+            if (selected < int(entries->size())) {
+                app_config->set(param, (*entries)[selected].id);
+            } else {
 #ifdef _WIN32
                 const wxString folder = wxGetenv("ProgramFiles"), filter = "*.exe|*.exe";
 #elif __APPLE__
@@ -545,7 +555,7 @@ wxBoxSizer *PreferencesDialog::create_item_browser_combobox(wxString title, wxWi
                 if (dialog.ShowModal() == wxID_OK) app_config->set(param, into_u8(dialog.GetPath()));
             }
             app_config->save();
-            fill();
+            *entries = fill();
         });
     });
     return sizer;

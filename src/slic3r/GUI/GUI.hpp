@@ -86,7 +86,7 @@ extern void desktop_open_datadir_folder();
 extern void desktop_open_log_folder();
 // Ask the destop to open one folder
 extern void desktop_open_any_folder(const std::string& path);
-// Opens a web page in the given browser, or in the system's default browser when that is empty or gone.
+// Opens a web page in a browser (see Browser::id, or any application's path), or in the system's default browser when that is empty or gone.
 extern void desktop_open_url(const std::string& url, const std::string& browser);
 } // namespace GUI
 } // namespace Slic3r
