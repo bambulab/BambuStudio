@@ -121,7 +121,7 @@ msgid "This OBJ file couldn't be read because it's empty."
 msgstr "Nie można odczytać tego pliku OBJ, ponieważ jest pusty."
 
 msgid "The following object(s) have empty initial layer and can't be printed. Please cut the bottom or enable supports."
-msgstr "Następujące obiekty mają pustą pierwszą warstwe i nie mogą zostać wydrukowane. Proszę obciąć dół lub włączyć podpory."
+msgstr "Następujące obiekty mają pustą pierwszą warstwę i nie mogą zostać wydrukowane. Proszę obciąć dół lub włączyć podpory."
 
 #, boost-format
 msgid "Object can't be printed for empty layer between %1% and %2%."
@@ -168,10 +168,10 @@ msgid "Filament end G-code"
 msgstr "G-code końcowy dla filamentu"
 
 msgid "When the infill pattern is 3D Honeycomb, Honeycomb, or Gyroid, the printer produces significant vibration and noise when printing at high acceleration. It is recommended to reduce the infill acceleration."
-msgstr ""
+msgstr "Przy wzorze wypełnienia 3D plaster miodu, plaster miodu lub gyroid drukarka generuje znaczne wibracje i hałas podczas druku z dużym przyspieszeniem. Zaleca się zmniejszenie przyspieszenia wypełnienia."
 
 msgid "Flush volumes matrix do not match to the correct size!"
-msgstr ""
+msgstr "Macierz objętości płukania nie ma prawidłowego rozmiaru!"
 
 msgid "No object can be printed. Maybe too small"
 msgstr "Nie można wydrukować żadnego obiektu. Być może jest zbyt mały"
@@ -264,7 +264,7 @@ msgid "Filament assigned to a nozzle of incompatible diameter. Please regroup so
 msgstr "Filament przypisany do dyszy o nieodpowiedniej średnicy. Zmień grupowanie tak, aby każdy filament był przypisany do dyszy o zgodnej z nim średnicy."
 
 msgid "Nozzle assignment error: no compatible fixed nozzle is available for the fixed filament group. Please check the nozzle setup or regroup."
-msgstr "Błąd przypisania dyszy: dla grupy stałych włókien nie jest dostępna żadna zgodna stała dysza. Sprawdź konfigurację dysz lub je przegrupuj."
+msgstr "Błąd przypisania dyszy: dla grupy stałych filamentów nie jest dostępna żadna zgodna stała dysza. Sprawdź konfigurację dysz lub je przegrupuj."
 
 msgid "Nozzle assignment error: no nozzle matches the diameter and flow selected for one of the filaments. Please check the nozzle setup."
 msgstr "Błąd przypisania dyszy: żadna dysza nie odpowiada średnicy i przepływowi wybranym dla jednego z filamentów. Sprawdź konfigurację dyszy."
@@ -426,10 +426,10 @@ msgid "The prime tower requires that all objects have the same layer heights"
 msgstr "Wieża czyszcząca wymaga, aby wszystkie obiekty miały tę samą wysokość warstwy"
 
 msgid "The support ring requires that all objects are printed over the same number of raft layers"
-msgstr "Pierścień podporowy wymaga, aby wszystkie obiekty były drukowane na tej samej liczbie warstw tratwy"
+msgstr "Pierścień podporowy wymaga, aby wszystkie obiekty były drukowane na tej samej liczbie warstw raftu"
 
 msgid "The prime tower requires that all objects are printed over the same number of raft layers"
-msgstr "Wieża czyszcząca wymaga, aby wszystkie obiekty były drukowane na tej samej liczbie warstw tratwy."
+msgstr "Wieża czyszcząca wymaga, aby wszystkie obiekty były drukowane na tej samej liczbie warstw raftu."
 
 msgid "The support ring requires that all objects are sliced with the same layer heights."
 msgstr "Pierścień podporowy wymaga, aby wszystkie obiekty były dzielone na warstwy o takich samych wysokościach."
@@ -484,7 +484,7 @@ msgid "Generating G-code"
 msgstr "Generowanie G-code"
 
 msgid "The relative position of the model and the prime tower does not meet the requirements of the \"No sparse layers\" feature. Please adjust their relative positions, lower the model height, or turn off \"No sparse layers\"."
-msgstr "Względne położenie modelu i wieży przygotowawczej nie spełnia wymagań funkcji „Bez warstw o małym wypełnieniu”. Dostosuj ich względne położenie, zmniejsz wysokość modelu lub wyłącz funkcję „Bez warstw o małym wypełnieniu”."
+msgstr "Względne położenie modelu i wieży czyszczącej nie spełnia wymagań funkcji „Bez pustych warstw”. Dostosuj ich względne położenie, zmniejsz wysokość modelu lub wyłącz funkcję „Bez pustych warstw”."
 
 msgid "Failed to assign filaments to nozzles for the support ring."
 msgstr "Nie udało się przypisać filamentów do dysz pierścienia podporowego."
@@ -589,7 +589,7 @@ msgid "Ignore HTTPS certificate revocation checks in case of missing or offline 
 msgstr "Ignoruj sprawdzanie unieważnienia certyfikatu HTTPS w przypadku braku lub wyłączonych punktów dystrybucji. Można chcieć włączyć tę opcję dla certyfikatów podpisanych własnoręcznie, jeśli połączenie nie powiedzie się."
 
 msgid "Names of presets related to the physical printer"
-msgstr "Nazwy predefiniowanych ustawień związanych z fizyczną drukarką"
+msgstr "Nazwy profili związanych z fizyczną drukarką"
 
 msgid "Authorization Type"
 msgstr "Typ autoryzacji"
@@ -691,7 +691,7 @@ msgid "Textured PEI Plate"
 msgstr "Textured PEI Plate"
 
 msgid "Bambu Cool Plate SuperTack"
-msgstr ""
+msgstr "Bambu Cool Plate SuperTack"
 
 msgid "3D Effect Plate"
 msgstr "Płytka z efektem 3D"
@@ -700,7 +700,7 @@ msgid "First layer print sequence"
 msgstr "Sekwencja druku pierwszej warstwy"
 
 msgid "Other layers print sequence"
-msgstr "Inna kolejność druku warstw"
+msgstr "Kolejność druku pozostałych warstw"
 
 msgid "The number of other layers print sequence"
 msgstr "Ilość warstw ze zmienioną kolejnością drukowania"
@@ -715,7 +715,7 @@ msgid "Customize"
 msgstr "Dostosuj"
 
 msgid "Other layers filament sequence"
-msgstr "Sekwencja filamentu pierwszej warstwy"
+msgstr "Sekwencja filamentów pozostałych warstw"
 
 msgid "This G-code is inserted at every layer change before lifting z"
 msgstr "Ten G-code jest wstawiany przy każdej zmianie warstwy przed podniesieniem z"
@@ -727,7 +727,7 @@ msgid "Strength"
 msgstr "Struktura"
 
 msgid "This is the number of solid layers of bottom shell, including the bottom surface layer. When the thickness calculated by this value is thinner than bottom shell thickness, the bottom shell layers will be increased"
-msgstr "To jest liczba warstw dolnej powłoki, włączając w to dolną powierzchnie. Jeżeli grubość obliczona na podstawie tej wartości jest mniejsza niż grubość dolnej powłoki, liczba warstw dolnej powłoki zostanie zwiększona"
+msgstr "To jest liczba warstw dolnej powłoki, włączając w to dolną powierzchnię. Jeżeli grubość obliczona na podstawie tej wartości jest mniejsza niż grubość dolnej powłoki, liczba warstw dolnej powłoki zostanie zwiększona"
 
 msgid "Bottom shell thickness"
 msgstr "Grubość dolnej powłoki"
@@ -774,7 +774,7 @@ msgstr "Próg nawisu dla aktywnego chłodzenia"
 
 #, no-c-format, no-boost-format
 msgid "Decide which overhang part join the cooling function to slow down the speed.Expressed as percentage which indicides how much width of the line without support from lower layer. 100% means forcing cooling for all outer wall no matter how much overhang degree"
-msgstr "Zdecyduj, która część nawisu łączy się z funkcją chłodzenia, aby spowolnić prędkość. Wyrażone jest to w procentach, które wskazują szerokość linii bez podparcia z niższej warstwy. 100%% oznacza wymuszenie chłodzenia dla całej zewnętrznej ściany, niezależnie od stopnia nawisu."
+msgstr "Określa, które fragmenty nawisu są objęte funkcją chłodzenia i drukowane wolniej. Wartość procentowa wskazuje, jaka część szerokości linii nie ma podparcia w niższej warstwie. 100% oznacza wymuszone chłodzenie wszystkich ścian zewnętrznych, niezależnie od stopnia nawisu."
 
 msgid "Bridge direction"
 msgstr "Kierunek wypełnienia mostu"
@@ -870,7 +870,7 @@ msgstr "100%"
 
 #, no-c-format, no-boost-format
 msgid "Speed of 100% overhang wall which has 0 overlap with the lower layer."
-msgstr "Prędkość 100% dla ściany nawisowej, która nie ma żadnego nachodzenia na niższą warstwę."
+msgstr "Prędkość dla ściany o 100% nawisie, która w ogóle nie nachodzi na niższą warstwę."
 
 msgid "Slow down by height"
 msgstr "Zwolnij zależnie od wysokości"
@@ -1144,7 +1144,7 @@ msgid "End G-code when finish the whole printing"
 msgstr "Ten G-code zostanie dodany na końcu procesu drukowania"
 
 msgid "Between Object Gcode"
-msgstr "G-code miedzy obiektami"
+msgstr "G-code między obiektami"
 
 msgid "Insert Gcode between objects. This parameter will only come into effect when you print your models object by object"
 msgstr "Wstaw G-code między obiektami. Ten parametr będzie działał tylko wtedy, gdy drukujesz swoje modele obiekt po obiekcie"
@@ -1219,7 +1219,7 @@ msgid "Archimedean Chords"
 msgstr "Akordy Archimedesa"
 
 msgid "Octagram Spiral"
-msgstr "Ośmiornica Spiralna"
+msgstr "Spirala oktagramowa"
 
 msgid "Top surface density"
 msgstr "Gęstość górnej powierzchni"
@@ -1310,7 +1310,7 @@ msgid "Height to rod"
 msgstr "Odległość od prowadnicy"
 
 msgid "Distance of the nozzle tip to the lower rod. Used for collision avoidance in by-object printing."
-msgstr "Odległość od końcówki dyszy do dolnej części prowadnicy. Używane do unikania kolizji w druku według obiektu."
+msgstr "Odległość od końcówki dyszy do dolnego pręta. Używane do unikania kolizji w druku według obiektu."
 
 msgid "Height to lid"
 msgstr "Odległość od pokrywy"
@@ -1421,7 +1421,7 @@ msgid "Required nozzle HRC"
 msgstr "Wymagana dysza HRC"
 
 msgid "Minimum HRC of nozzle required to print the filament. Zero means no checking of nozzle's HRC."
-msgstr "Dysza HRC jest wymagana do drukowania. Wybór \"0\" oznacza brak sprawdzania obecności HRC."
+msgstr "Minimalna twardość HRC dyszy wymagana do drukowania tym filamentem. Zero oznacza brak sprawdzania twardości dyszy."
 
 msgid "Filament map to extruder"
 msgstr "Przypisanie filamentu do ekstrudera"
@@ -1436,10 +1436,10 @@ msgid "Auto For Match"
 msgstr "Automatyczne dopasowanie"
 
 msgid "Manual"
-msgstr "Podręcznik"
+msgstr "Ręcznie"
 
 msgid "Nozzle Manual"
-msgstr "Instrukcja dyszy"
+msgstr "Ręczny (dysza)"
 
 msgid "Flush temperature"
 msgstr "Temperatura spłukiwania"
@@ -1478,7 +1478,7 @@ msgid "The maximum volumetric speed for ramming before a hotend change, where -1
 msgstr "Maksymalna prędkość przepływu dla wyciskania przed zmianą hotendu, gdzie -1 oznacza użycie prędkości maksymalnej."
 
 msgid "Minimal purge on wipe tower"
-msgstr "Minimalna objętość czyszczenia na wierzy czyszczącej"
+msgstr "Minimalna objętość czyszczenia na wieży czyszczącej"
 
 msgid "mm³"
 msgstr "mm³"
@@ -1705,7 +1705,7 @@ msgid "Mixed filament sublayer ratios"
 msgstr "Proporcje sub-warstw w mieszanym filamencie"
 
 msgid "Comma-separated ratio values summing to 1.0, e.g. \"0.7,0.3\""
-msgstr "Wartości proporcji oddzielone przecinkami, których suma wyniesie 1,0, np. „0,7,0,3”"
+msgstr "Wartości proporcji oddzielone przecinkami, których suma wynosi 1.0, np. „0.7,0.3”"
 
 msgid "Mixed filament gradient"
 msgstr "Gradient mieszanego filamentu"
@@ -1723,7 +1723,7 @@ msgid "Mixed filament gradient range"
 msgstr "Zakres gradientu mieszanego filamentu"
 
 msgid "Start and end ratios for the first component in gradient mode. Comma-separated pair, e.g. \"0.10,0.90\" means 10% to 90%."
-msgstr "Początkowy i końcowy udział pierwszego komponentu w trybie gradientu. Para wartości oddzielona przecinkiem, np. „0,10,0,90” oznacza 10%–90%."
+msgstr "Początkowy i końcowy udział pierwszego komponentu w trybie gradientu. Para wartości oddzielona przecinkiem, np. „0.10,0.90” oznacza od 10% do 90%."
 
 msgid "Mixed filament gradient curve"
 msgstr "Krzywa gradientu filamentu mieszanego"
@@ -1744,7 +1744,7 @@ msgid "The filament is printable in extruder"
 msgstr "Filament można wydrukować w ekstruderze"
 
 msgid "Filament-extruder compatibility"
-msgstr "Kompatybilność filamentu z wytłaczarką"
+msgstr "Kompatybilność filamentu z ekstruderem"
 
 msgid "A single 32-bit int encoding the compatibility level of a filament across all extruders (up to 10). Every 3 bits represent one extruder (bits [3*i, 3*i+2] for extruder i). 0: printable, 1: error, 2: critical warning, 3: warning, 4-7: reserved"
 msgstr ""
@@ -1819,10 +1819,10 @@ msgid "°C"
 msgstr "°C"
 
 msgid "Enable tower interface features"
-msgstr "Włącz funkcje warstwy łączącej wierzy"
+msgstr "Włącz funkcje warstwy łączącej wieży"
 
 msgid "When enabled, use dedicated temperature, pre-extrusion and purge settings for prime tower interface layers (where different materials meet), to improve multi-material tool change quality."
-msgstr "Po włączeniu funkcji używane są dedykowane ustawienia temperatury, wstępnej ekstruzji i płukania dla warstw łączących wierzy czyszczącej (gdzie spotykają się różne materiały), co poprawia jakość zmiany narzędzi w druku wielomateriałowym."
+msgstr "Po włączeniu używane są dedykowane ustawienia temperatury, wstępnej ekstruzji i płukania dla warstw łączących wieży czyszczącej (gdzie spotykają się różne materiały), co poprawia jakość zmiany narzędzi w druku wielomateriałowym."
 
 msgid "Softening temperature"
 msgstr "Temperatura zmiękczania"
@@ -1901,7 +1901,7 @@ msgid "Triangles"
 msgstr "Trójkąty"
 
 msgid "Tri-hexagon"
-msgstr "Trójkatny heksagon"
+msgstr "Trójkątny heksagon"
 
 msgid "Gyroid"
 msgstr "Gyroidalny"
@@ -1925,7 +1925,7 @@ msgid "Cross Hatch"
 msgstr "Krzyżowy podparty"
 
 msgid "Zig Zag"
-msgstr ""
+msgstr "Zygzak"
 
 msgid "Cross Zag"
 msgstr "Wypełnienie krzyżowe"
@@ -1964,7 +1964,7 @@ msgid "mm/s² or %"
 msgstr "mm/s² lub %"
 
 msgid "Acceleration of initial layer. Using a lower value can improve build plate adhensive"
-msgstr "Przyspieszenie dla pierwszej warstwy. Użycie niższej wartości może poprawić przyczepność do stołu"
+msgstr "Przyspieszenie dla pierwszej warstwy. Użycie niższej wartości może poprawić przyczepność do płyty roboczej"
 
 msgid "Enable accel_to_decel"
 msgstr "Włącz accel_to_decel"
@@ -2018,7 +2018,7 @@ msgid "Initial layer height"
 msgstr "Wysokość pierwszej warstwy"
 
 msgid "Height of initial layer. Making initial layer height thick slightly can improve build plate adhension"
-msgstr "Wysokość pierwszej warstwy. Niewielkie zwiększenie wysokości pierwszej warstwy może poprawić przyczepność do stołu"
+msgstr "Wysokość pierwszej warstwy. Niewielkie zwiększenie wysokości pierwszej warstwy może poprawić przyczepność do płyty roboczej"
 
 msgid "Speed of initial layer except the solid infill part"
 msgstr "Prędkość pierwszej warstwy z wyjątkiem pełnego wypełnienia"
@@ -2033,13 +2033,13 @@ msgid "Nozzle temperature to print initial layer when using this filament"
 msgstr "Temperatura dyszy do drukowania pierwszej warstwy przy użyciu tego filamentu"
 
 msgid "Fuzzy Skin"
-msgstr "Skóra Fuzzy"
+msgstr "Fuzzy skin"
 
 msgid "Others"
 msgstr "Inne"
 
 msgid "Randomly jitter while printing the wall, so that the surface has a rough look. This setting controls the fuzzy position"
-msgstr "Losowe wibracje podczas drukowania ścian, aby nadać powierzchni chropowaty wygląd.To ustawienie reguluje \"chropowatość\""
+msgstr "Losowe wibracje podczas drukowania ścian, aby nadać powierzchni chropowaty wygląd. To ustawienie określa położenie efektu fuzzy skin"
 
 msgid "None(allow paint)"
 msgstr "Brak (zezwól na malowanie)"
@@ -2048,25 +2048,25 @@ msgid "All walls"
 msgstr "Wszystkie ściany"
 
 msgid "Fuzzy skin thickness"
-msgstr "Grubość skóry fuzzy"
+msgstr "Grubość fuzzy skin"
 
 msgid "The width within which to jitter. It's adversed to be below outer wall line width"
 msgstr "Szerokość wibracji: Zaleca utrzymanie jej poniżej szerokości linii zewnętrznej ściany."
 
 msgid "Fuzzy skin point distance"
-msgstr "Odległość między punktami skóry fuzzy"
+msgstr "Odległość między punktami fuzzy skin"
 
 msgid "The average distance between the random points introduced on each line segment"
 msgstr "Średnia odległość między losowymi punktami wprowadzanymi na każdym segmencie linii"
 
 msgid "Apply fuzzy skin to first layer"
-msgstr "Zastosuj skórę fuzzy od pierwszej warstwy"
+msgstr "Zastosuj fuzzy skin od pierwszej warstwy"
 
 msgid "Whether to apply fuzzy skin on the first layer."
-msgstr "Czy zastosować skórę fuzzy na pierwszej warstwie."
+msgstr "Czy zastosować fuzzy skin na pierwszej warstwie."
 
 msgid "Fuzzy skin noise type"
-msgstr "Rodzaj szumu skóry fuzzy"
+msgstr "Rodzaj szumu fuzzy skin"
 
 msgid ""
 "Noise type to use for fuzzy skin generation:\n"
@@ -2076,7 +2076,7 @@ msgid ""
 "Ridged Multifractal: Ridged noise with sharp, jagged features. Creates marble-like textures.\n"
 "Voronoi: Divides the surface into voronoi cells, and displaces each one by a random amount. Creates a patchwork texture."
 msgstr ""
-"Rodzaj szumu przy generowania powierzchni skóry fuzzy:\n"
+"Rodzaj szumu przy generowania powierzchni fuzzy skin:\n"
 "Klasyczny: Klasyczny jednolity szum losowy.\n"
 "Perlin: Szum Perlina, który zapewnia bardziej spójną teksturę.\n"
 "Billow: Podobny do szumu Perlina, ale bardziej skupiony.\n"
@@ -2087,25 +2087,25 @@ msgid "Classic"
 msgstr "Klasyczny"
 
 msgid "Fuzzy skin feature size"
-msgstr "Rozmiar cech szumu skóry fuzzy"
+msgstr "Rozmiar cech szumu fuzzy skin"
 
 msgid "The base size of the coherent noise features, in mm. Higher values will result in larger features."
 msgstr "Rozmiar podstawowy cech szumu koherentnego w mm. Wyższe wartości zwiększają ich wielkość."
 
 msgid "Fuzzy skin noise octaves"
-msgstr "Oktawy szumu skóry fuzzy"
+msgstr "Oktawy szumu fuzzy skin"
 
 msgid "The number of octaves of coherent noise to use. Higher values increase the detail of the noise, but also increase computation time."
 msgstr "Liczba oktaw szumu koherentnego, które mają być użyte. Wyższe wartości zwiększają szczegółowość szumu, ale także wydłużają czas obliczeń."
 
 msgid "Fuzzy skin noise persistence"
-msgstr "Trwałość szumu skóry fuzzy"
+msgstr "Trwałość szumu fuzzy skin"
 
 msgid "The decay rate for higher octaves of the coherent noise. Lower values will result in smoother noise."
 msgstr "Szybkość zaniku wyższych oktaw spójnego szumu. Niższe wartości dają gładszy, bardziej jednolity szum."
 
 msgid "Fuzzy skin generator mode"
-msgstr "Tryb generatora skóry fuzzy"
+msgstr "Tryb generatora fuzzy skin"
 
 msgid ""
 "Displacement: Pattern is formed by shifting the nozzle sideways from the original path.\n"
@@ -2116,7 +2116,7 @@ msgstr ""
 "Przesunięcie: Wzór jest tworzony przez przesunięcie dyszy w bok od pierwotnej ścieżki.\n"
 "Ekstruzja: Wzór jest tworzony przez zmianę ilości wytłaczanego plastiku (ścieżka dyszy pozostaje prosta).\n"
 "Kombinacja: Przesunięcie + Ekstruzja. Wygląda podobnie do przesunięcia, ale wypełnia luki między obwodami.\n"
-"Uwaga: Ekstruzja i Kombinacja działają tylko wtedy, gdy grubość skóry fuzzy nie jest większa niż szerokość drukowanej linii."
+"Uwaga: Ekstruzja i Kombinacja działają tylko wtedy, gdy grubość fuzzy skin nie jest większa niż szerokość drukowanej linii."
 
 msgid "Displacement"
 msgstr "Przesunięcie"
@@ -2203,7 +2203,7 @@ msgid "Printer structure"
 msgstr "Struktura drukarki"
 
 msgid "The physical arrangement and components of a printing device"
-msgstr "Fizyczne układ i komponenty urządzenia do druku"
+msgstr "Fizyczny układ i komponenty urządzenia do druku"
 
 msgid "Undefine"
 msgstr "Nieokreślone"
@@ -2353,7 +2353,7 @@ msgid "Layer stagger"
 msgstr "Ułożenie warstw"
 
 msgid "How neighboring layers are offset. Off stacks the same layout. Alternate keeps the same line directions but connects each line to the neighboring one on the opposite side, which improves interlayer bonding."
-msgstr "W jaki sposób są przesunięte sąsiednie warstwy. Stosy mają ten sam układ. Metoda naprzemienna zachowuje te same kierunki linii, ale łączy każdą linię z sąsiednią po przeciwnej stronie, co poprawia wiązanie międzywarstwowe."
+msgstr "W jaki sposób przesunięte są sąsiednie warstwy. Po wyłączeniu warstwy są układane identycznie. Metoda naprzemienna zachowuje te same kierunki linii, ale łączy każdą linię z sąsiednią po przeciwnej stronie, co poprawia wiązanie międzywarstwowe."
 
 msgid "Off"
 msgstr "Wył."
@@ -2362,7 +2362,7 @@ msgid "Alternate"
 msgstr "Naprzemiennie"
 
 msgid "Forward layers"
-msgstr "Warstwy przednie"
+msgstr "Warstwy w przód"
 
 msgid "Conformal forward layers"
 msgstr "Warstwy równokątne przednie"
@@ -2854,7 +2854,7 @@ msgid "Number of consecutive layers on which this modifier is not applied. 0 mea
 msgstr "Liczba kolejnych warstw, na których nie zastosowano tego modyfikatora. 0 oznacza, że modyfikator jest stosowany do każdej warstwy."
 
 msgid "Apply for"
-msgstr "Złóż wniosek"
+msgstr "Zastosuj na"
 
 msgid "Periodic modifier apply layers"
 msgstr "Okresowy modyfikator stosuje warstwy"
@@ -2872,28 +2872,28 @@ msgid "Do not apply this modifier's infill settings (pattern, density, conformal
 msgstr "Nie należy stosować ustawień wypełnienia tego modyfikatora (wzór, gęstość, wypełnienie równokątne i powiązane opcje). Ściany i inne ograniczenia nadal obowiązują. Wypełnienie pobierane jest z regionu nadrzędnego."
 
 msgid "Post-processing Scripts"
-msgstr "Skrypty po procesie"
+msgstr "Skrypty post-processingu"
 
 msgid "If you want to process the output G-code through custom scripts, just list their absolute paths here. Separate multiple scripts with a semicolon. Scripts will be passed the absolute path to the G-code file as the first argument, and variables of settings also can be read"
-msgstr "Jeśli chcesz przetworzyć wynikowy G-code za pomocą niestandardowych skryptów, po prostu wyszczególnij ich pełne ścieżki tutaj. Oddziel poszczególne skrypty średnikiem. Skrypty te otrzymają pełną ścieżkę do pliku G-code z wyższym priorytetem, a także będą mogły odczytywać zmienne ustawień"
+msgstr "Jeśli chcesz przetworzyć wynikowy G-code za pomocą niestandardowych skryptów, po prostu wyszczególnij ich pełne ścieżki tutaj. Oddziel poszczególne skrypty średnikiem. Skrypty te otrzymają pełną ścieżkę do pliku G-code jako pierwszy argument, a także będą mogły odczytywać zmienne ustawień"
 
 msgid "Raft contact Z distance"
-msgstr "Odległość Z kontaktu z tratwą"
+msgstr "Odległość Z kontaktu z raftem"
 
 msgid "Z gap between object and raft. Ignored for soluble interface"
-msgstr "Dystans między modelem, a raftem, mierzony w poziomie. Ignorowany dla rozpuszczalnych warstw łączących"
+msgstr "Odstęp w osi Z między modelem a raftem. Ignorowany dla rozpuszczalnych warstw łączących"
 
 msgid "Raft expansion"
-msgstr "Rozszerzenie tratwy"
+msgstr "Rozszerzenie raftu"
 
 msgid "Expand all raft layers in XY plane"
-msgstr "Rozszerz wszystkie warstwy tratwy w płaszczyźnie XY"
+msgstr "Rozszerz wszystkie warstwy raftu w płaszczyźnie XY"
 
 msgid "Initial layer density"
 msgstr "Gęstość pierwszej warstwy"
 
 msgid "Density of the first raft or support layer"
-msgstr "Gęstość pierwszej warstwy tratwy lub podpory"
+msgstr "Gęstość pierwszej warstwy raftu lub podpory"
 
 msgid "Initial layer expansion"
 msgstr "Rozszerzenie pierwszej warstwy"
@@ -2902,7 +2902,7 @@ msgid "Expand the first raft or support layer to improve bed plate adhesion, -1 
 msgstr "Rozszerz pierwszą warstwę raftu lub podpory, aby poprawić przyczepność do płyty roboczej, -1 oznacza ustawienie automatyczne."
 
 msgid "Raft layers"
-msgstr "Ilość warstw tratwy"
+msgstr "Liczba warstw raftu"
 
 msgid "Object will be raised by this number of support layers. Use this function to avoid warping when print ABS"
 msgstr "Obiekt zostanie podniesiony o tę liczbę warstw podporowych. Użyj tej funkcji, aby uniknąć zniekształceń podczas drukowania z ABS."
@@ -2914,13 +2914,13 @@ msgid "G-code path is generated after simplifying the contour of model to avoid 
 msgstr "Ścieżka G-code jest generowana po uproszczeniu konturu modeli, aby uniknąć zbyt wielu punktów i linii G-code. Mniejsze wartości oznaczają wyższą rozdzielczość i więcej czasu potrzebnego do cięcia"
 
 msgid "Travel distance threshold"
-msgstr "Minimalna odległość"
+msgstr "Minimalna odległość ruchu jałowego"
 
 msgid "Only trigger retraction when the travel distance is longer than this threshold"
 msgstr "Wywołaj retrakcję tylko wtedy, gdy dystans ruchu jałowego jest dłuższy niż ta wartość."
 
 msgid "Retract amount before wipe"
-msgstr "Długość retrakcji przed czyszczącym"
+msgstr "Długość retrakcji przed czyszczeniem"
 
 msgid "The length of fast retraction before wipe, relative to retraction length"
 msgstr "Długość szybkiej retrakcji przed czyszczeniem, w stosunku do długości retrakcji."
@@ -2968,13 +2968,13 @@ msgid "Z hop lower boundary"
 msgstr "Dolna granica Z-hop"
 
 msgid "Z hop will only come into effect when Z is above this value and is below the parameter: \"Z hop upper boundary\""
-msgstr "Jeśli podana jest dodatnia wartość, oś Z będzie podnosić się tylko poniżej ustawionej tutaj granicy. W ten sposób możesz zablokować podnoszenie się osi Z powyżej ustawionej wysokości."
+msgstr "Z-hop działa tylko wtedy, gdy Z jest powyżej tej wartości i poniżej parametru „Górna granica Z-hop”"
 
 msgid "Z hop upper boundary"
 msgstr "Górna granica Z-hop"
 
 msgid "If this value is positive, Z hop will only come into effect when Z is above the parameter: \"Z hop lower boundary\" and is below this value"
-msgstr "Jeśli podano wartość dodatnią, oś Z będzie podnosić się tylko powyżej określonej tutaj wysokości. Dzięki temu możesz wyłączyć podnoszenie osi Z podczas drukowania pierwszych warstw (na początku drukowania)"
+msgstr "Jeśli wartość jest dodatnia, Z-hop działa tylko wtedy, gdy Z jest powyżej parametru „Dolna granica Z-hop” i poniżej tej wartości"
 
 msgid "Z Hop Type"
 msgstr "Typ Z-hop"
@@ -3028,13 +3028,13 @@ msgid "Top Z distance"
 msgstr "Odstęp góry w osi Z"
 
 msgid "The z gap between the top support interface and object. -1 means auto: the gap follows the support nozzle, and is 0 for a support material combination."
-msgstr ""
+msgstr "Odstęp Z między górną warstwą łączącą podpory a obiektem. -1 oznacza tryb automatyczny: odstęp zależy od dyszy drukującej podpory i wynosi 0 dla kombinacji z materiałem podporowym."
 
 msgid "Bottom Z distance"
 msgstr "Odstęp spodu w osi Z"
 
 msgid "The z gap between the bottom support interface and object. -1 means auto: the gap follows the support nozzle, and is 0 for a support material combination."
-msgstr ""
+msgstr "Odstęp Z między dolną warstwą łączącą podpory a obiektem. -1 oznacza tryb automatyczny: odstęp zależy od dyszy drukującej podpory i wynosi 0 dla kombinacji z materiałem podporowym."
 
 msgid "length when change hotend"
 msgstr "długość przy zmianie hotendu"
@@ -3088,10 +3088,10 @@ msgid "Ensure seam placement away from overhangs for alignment and backing modes
 msgstr "Upewnij się, że szew w trybach wyrównania jest umieszczony z dala od nawisów."
 
 msgid "Embedded seam headroom"
-msgstr ""
+msgstr "Zapas dla ukrytego szwu"
 
 msgid "When a seam can be hidden inside the print (e.g. at the joint of two materials), prefer the seam position that leaves at least this much hidden wall in the printing direction before the wall becomes visible. This hides extrusion defects caused by unstable nozzle pressure after a filament change. Set to 0 to disable."
-msgstr ""
+msgstr "Gdy szew można ukryć wewnątrz wydruku (np. na styku dwóch materiałów), preferowana jest pozycja szwu, która pozostawia co najmniej taką długość ukrytej ściany w kierunku druku, zanim ściana stanie się widoczna. Ukrywa to wady wytłaczania spowodowane niestabilnym ciśnieniem w dyszy po zmianie filamentu. Ustaw 0, aby wyłączyć."
 
 msgid "Seam gap"
 msgstr "Szczelina szwu"
@@ -3219,7 +3219,7 @@ msgid "Maximum distance to move points in XY to try to achieve a smooth spiralIf
 msgstr "Maksymalna odległość, o którą można przesunąć punkty w płaszczyźnie XY, aby spróbować uzyskać gładką spiralę. Jeśli wyrażone jako %, będzie obliczane względem średnicy dyszy."
 
 msgid "Timelapse"
-msgstr "Timelaps"
+msgstr "Timelapse"
 
 msgid "If smooth or instant mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the chamber camera. All of these snapshots are composed into a timelapse video when printing completes. If smooth mode is selected, the toolhead will move to the excess chute after each layer is printed and then take a snapshot. Since the melt filament may leak from the nozzle during the process of taking a snapshot, prime tower is required for smooth mode to wipe nozzle."
 msgstr "Jeśli wybierzesz tryb płynny lub natychmiastowy, dla każdego wydruku zostanie wygenerowany film timelapse. Po wydrukowaniu każdej warstwy wykonuje się zdjęcie za pomocą kamery w komorze. Wszystkie te migawki są łączone w timelapse po zakończeniu drukowania. Jeżeli wybrany zostanie tryb płynny, głowica narzędzia przesunie się do kanału nadmiaru po wydrukowaniu każdej warstwy i wykona migawkę. Ponieważ w trakcie robienia zdjęcia roztopiony filament może wyciec z dyszy, w celu wyczyszczenia dyszy w trybie płynnym wymagana jest wieża czyszcząca."
@@ -3228,7 +3228,7 @@ msgid "Instant"
 msgstr "Natychmiastowy"
 
 msgid "Smooth"
-msgstr "Wygładź"
+msgstr "Płynny"
 
 msgid "Farthest point timelapse"
 msgstr "Najdalszy punkt – timelapse"
@@ -3249,7 +3249,7 @@ msgid "Start G-code when start the printing of this filament"
 msgstr "Ten G-code zostanie dodawany, gdy drukarka zaczyna korzystać z tego filamentu"
 
 msgid "No sparse layers (experimental)"
-msgstr "Brak warstw przerzedzonych (funkcja eksperymentalna)"
+msgstr "Bez pustych warstw (funkcja eksperymentalna)"
 
 msgid "If enabled, the wipe tower will not be printed on layers with no toolchanges. On layers with a toolchange, extruder will travel downward to print the wipe tower. User is responsible for ensuring there is no collision with the print."
 msgstr "W przypadku włączenia tej opcji wieża czyszcząca nie zostanie wydrukowana na warstwach, w przypadku których nie następuje zmiana narzędzia. Na warstwach, w przypadku których następuje zmiana narzędzia, ekstruder przesunie się w dół, aby wydrukować wieżę czyszczącą. Użytkownik jest odpowiedzialny za zapewnienie, że nie dojdzie do kolizji z wydrukiem."
@@ -3294,10 +3294,10 @@ msgid "tree(auto)"
 msgstr "drzewo(auto)"
 
 msgid "normal(manual)"
-msgstr "normalny(recznie)"
+msgstr "normalny(ręcznie)"
 
 msgid "tree(manual)"
-msgstr "drzewo(recznie)"
+msgstr "drzewo(ręcznie)"
 
 msgid "Support/object xy distance"
 msgstr "Odległość XY między podporą a obiektem"
@@ -3342,10 +3342,10 @@ msgid "The z gap between the bottom support interface and object"
 msgstr "Odległość w osi Z między dolną warstwą łączącą a obiektem"
 
 msgid "Support/raft base"
-msgstr "Podstawa podpory/tratwy"
+msgstr "Podstawa podpory/raftu"
 
 msgid "Filament to print support base and raft. \"Default\" means no specific filament for support and current filament is used"
-msgstr "Filament do drukowania podstawy podpór i tratw (raftu). „Domyślne” oznacza brak wyboru konkretnego filamentu dla ich podstawy, i zostanie użyty aktualny filament"
+msgstr "Filament do drukowania podstawy podpór i raftu. „Domyślne” oznacza brak wyboru konkretnego filamentu dla ich podstawy, i zostanie użyty aktualny filament"
 
 msgid "Avoid interface filament for base"
 msgstr "Zredukuj ilość materiału warstwy łączącej dla podstawy"
@@ -3363,7 +3363,7 @@ msgid "Cover the top contact layer of the supports with loops. Disabled by defau
 msgstr "Przykrywa górną warstwę stykową podpór pętlami. Domyślnie wyłączone."
 
 msgid "Support/raft interface"
-msgstr "Warstwy łączące podpory/tratwy"
+msgstr "Warstwy łączące podpory/raftu"
 
 msgid "Filament to print support interface. \"Default\" means no specific filament for support interface and current filament is used"
 msgstr "Filament do drukowania warstw łączących podpory z modelem. „Domyślne” oznacza brak konkretnego filamentu i używany będzie obecny filament"
@@ -3544,7 +3544,7 @@ msgid "Chamber temperature"
 msgstr "Temperatura komory"
 
 msgid "Higher chamber temperature can help suppress or reduce warping and potentially lead to higher interlayer bonding strength for high temperature materials like ABS, ASA, PC, PA and so on.At the same time, the air filtration of ABS and ASA will get worse.While for PLA, PETG, TPU, PVA and other low temperature materials,the actual chamber temperature should not be high to avoid cloggings, so 0 which stands for turning off is highly recommended"
-msgstr "Wyższa temperatura komory może pomóc w redukcji wypaczania i potencjalnie prowadzić do większej siły wiązania międzywarstwowego w przypadku materiałów wysokotemperaturowych, takich jak ABS, ASA, PC, PA itp. Dla filametów PLA, PETG, TPU, PVA i innych materiałów niskotemperaturowych temperatura komory nie powinna być wysoka. Aby uniknąć zatykania sie dyszy zaleca się ustawienia na wartość 0 (wyłączone)."
+msgstr "Wyższa temperatura komory może pomóc w redukcji wypaczania i potencjalnie prowadzić do większej siły wiązania międzywarstwowego w przypadku materiałów wysokotemperaturowych, takich jak ABS, ASA, PC, PA itp. Jednocześnie pogorszy się filtracja powietrza dla ABS i ASA. Dla filamentów PLA, PETG, TPU, PVA i innych materiałów niskotemperaturowych temperatura komory nie powinna być wysoka. Aby uniknąć zatykania się dyszy, zaleca się wartość 0 (wyłączone)."
 
 msgid "Nozzle temperature for layers after the initial one"
 msgstr "Temperatura dyszy dla następnych warstw powyżej pierwszej"
@@ -3583,7 +3583,7 @@ msgid "Top shell thickness"
 msgstr "Grubość górnej powłoki"
 
 msgid "The number of top solid layers is increased when slicing if the thickness calculated by top shell layers is thinner than this value. This can avoid having too thin shell when layer height is small. 0 means that this setting is disabled and thickness of top shell is absolutely determained by top shell layers"
-msgstr "Liczba górnych warstw jest zwiększana podczas cięcia, jeśli grubość obliczona przez górną warstwe powłoki jest cieńsza niż ta wartość. Można w ten sposób uniknąć zbyt cienkiej powłoki, gdy wysokość warstwy jest mała. 0 oznacza, że to ustawienie jest wyłączone, a grubość górnej powłoki jest absolutnie określona przez górne warstwy powłoki"
+msgstr "Liczba górnych warstw jest zwiększana podczas cięcia, jeśli grubość obliczona na podstawie liczby warstw górnej powłoki jest mniejsza niż ta wartość. Można w ten sposób uniknąć zbyt cienkiej powłoki, gdy wysokość warstwy jest mała. 0 oznacza, że to ustawienie jest wyłączone, a grubość górnej powłoki zależy wyłącznie od liczby warstw"
 
 msgid "Top paint penetration layers"
 msgstr "Przenikanie malowania górnych warstw"
@@ -3598,10 +3598,10 @@ msgid "This is the number of layers of bottom paint penetration."
 msgstr "Jest to liczba warstw penetracji malowania dolnej warstwy."
 
 msgid "Cross-part color penetration"
-msgstr ""
+msgstr "Przenikanie koloru między częściami"
 
 msgid "Allow top and bottom surface color penetration from a part to cross into adjacent parts. When disabled, color penetration is kept inside the part itself."
-msgstr ""
+msgstr "Pozwala, aby kolor górnej i dolnej powierzchni jednej części przenikał do sąsiednich części. Po wyłączeniu przenikanie koloru pozostaje w obrębie danej części."
 
 msgid "Use infill instead of top and bottom surfaces"
 msgstr "Zastosuj wypełnienie zamiast górnych i dolnych powierzchni"
@@ -3703,7 +3703,7 @@ msgid "circle_compensation_speed"
 msgstr ""
 
 msgid "Counter Coef 1"
-msgstr "Współczynnik kompensacji 1"
+msgstr "Współczynnik konturu 1"
 
 msgid "counter_coef_1"
 msgstr ""
@@ -3751,7 +3751,7 @@ msgid "counter_limit_max"
 msgstr ""
 
 msgid "Hole limit min"
-msgstr "Minimalny rozmiar otworu"
+msgstr "Dolna granica otworu"
 
 msgid "hole_limit_min"
 msgstr ""
@@ -4126,7 +4126,7 @@ msgstr ""
 "Model „%1%” ma %2% obszarów nawisu, dla których nie można wygenerować podpór. Spróbuj dostosować ustawienia podpór lub zmienić orientację obiektu."
 
 msgid "Slicing mesh"
-msgstr "Dzielenie siatki na warstwy"
+msgstr "Cięcie siatki"
 
 msgid "Empty layers around bottom are replaced by nearest normal layers."
 msgstr "Puste warstwy wokół dolnej części są zastępowane najbliższymi normalnymi warstwami."
@@ -4154,8 +4154,8 @@ msgid ""
 "An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\n"
 "XY Size compensation cannot be combined with fuzzy skin painting."
 msgstr ""
-"Obiekt ma włączoną kompensację rozmiaru XY, która nie będzie używana, ponieważ jest również włączona skóra fuzzy.\n"
-"Kompensacji rozmiaru XY nie można łączyć ze skórą fuzzy."
+"Obiekt ma włączoną kompensację rozmiaru XY, która nie będzie używana, ponieważ jest również włączone malowanie fuzzy skin.\n"
+"Kompensacji rozmiaru XY nie można łączyć z fuzzy skin."
 
 msgid "Object name"
 msgstr "Nazwa obiektu"
@@ -4335,7 +4335,7 @@ msgid "Abort"
 msgstr "Przerwij"
 
 msgid "Drying Module"
-msgstr ""
+msgstr "Moduł suszący"
 
 msgid "AMS Dryness Control"
 msgstr "Kontrola wilgotności w AMS"
@@ -4383,11 +4383,11 @@ msgid "Rotate spool when drying"
 msgstr "Obróć szpulę podczas suszenia"
 
 msgid "After turning on, the AMS automatically rotates slots where filament ends are stowed on the spool, for better drying"
-msgstr "Po włączeniu AMS automatycznie obraca szczeliny, w których znajdują się końcówki filamentu na szpuli, co zapewnia lepsze suszenie"
+msgstr "Po włączeniu AMS automatycznie obraca gniazda, w których końcówki filamentu są schowane na szpuli, co zapewnia lepsze suszenie"
 
 msgctxt "amsdrying"
 msgid "Back"
-msgstr "Tył"
+msgstr "Wstecz"
 
 msgid "Drying"
 msgstr "Suszenie"
@@ -4896,7 +4896,7 @@ msgid ""
 "*Identical filament: same brand, type and color."
 msgstr ""
 "Gdy bieżący materiał się skończy, drukarka użyje identycznego filamentu, aby kontynuować drukowanie.\n"
-"* Identyczny filamet: filament tej samej marki, rodzaju i koloru."
+"* Identyczny filament: filament tej samej marki, rodzaju i koloru."
 
 msgid "DRY"
 msgstr "SUCHY"
@@ -4921,19 +4921,19 @@ msgid "External spools is not supported since Filament Track Switch has been ins
 msgstr "Zewnętrzne szpule nie są obsługiwane, ponieważ zainstalowano przełącznik ścieżki filamentu. Jeśli chcesz korzystać z zewnętrznej szpuli, odinstaluj go."
 
 msgid "Ext"
-msgstr ""
+msgstr "Zewn."
 
 msgid "Add File"
 msgstr "Dodaj plik"
 
 msgid "Set as cover"
-msgstr "Ustaw jako osłonę"
+msgstr "Ustaw jako okładkę"
 
 msgid "Rename"
 msgstr "Zmień nazwę"
 
 msgid "Cover"
-msgstr "Osłona"
+msgstr "Okładka"
 
 msgid "Name is invalid;"
 msgstr "Nazwa jest nieprawidłowa;"
@@ -5015,7 +5015,7 @@ msgid "Processing G-Code from Previous file..."
 msgstr "Przetwarzanie G-code z poprzedniego pliku..."
 
 msgid "Slicing complete"
-msgstr "Zakończono dzielenie warstw"
+msgstr "Zakończono cięcie"
 
 msgid "Access violation"
 msgstr "Naruszenie dostępu"
@@ -5080,7 +5080,7 @@ msgid "Size in X and Y of the rectangular plate."
 msgstr "Rozmiar w osi X i Y prostokątnej płyty."
 
 msgid "Distance of the 0,0 G-code coordinate from the front left corner of the rectangle."
-msgstr "Odległość współrzędnych G-kodu 0,0 od lewego górnego rogu prostokąta."
+msgstr "Odległość współrzędnych G-kodu 0,0 od lewego przedniego rogu prostokąta."
 
 msgid "Diameter of the print bed. It is assumed that origin (0,0) is located in the center."
 msgstr "Średnica stołu drukarki. Zakłada się, że punkt początkowy (0,0) znajduje się w środku."
@@ -5229,7 +5229,7 @@ msgid "Pin Code"
 msgstr "Kod PIN"
 
 msgid "Binding..."
-msgstr "Wiązanie.."
+msgstr "Wiązanie..."
 
 msgid "Please confirm on the printer screen"
 msgstr "Proszę potwierdzić na ekranie drukarki"
@@ -5320,7 +5320,7 @@ msgid "Searching for devices"
 msgstr "Szukanie urządzeń"
 
 msgid "Finished"
-msgstr "Zakończ"
+msgstr "Zakończono"
 
 msgid "Flow Dynamics Calibration Result"
 msgstr "Wynik kalibracji dynamiki przepływu"
@@ -5335,7 +5335,7 @@ msgid "No History Result"
 msgstr "Brak historii wyników"
 
 msgid "Success to get history result"
-msgstr "Pomyślnie załadowano historie wyników"
+msgstr "Pomyślnie załadowano historię wyników"
 
 msgid "Refreshing the historical Flow Dynamics Calibration records"
 msgstr "Odświeżanie listy kalibracji dynamiki przepływu"
@@ -5392,7 +5392,7 @@ msgstr "Należy wybrać dyszę."
 
 #, c-format, boost-format
 msgid "There is already a historical calibration result with the same name: %s. Only one of the results with the same name is saved. Are you sure you want to override the historical result?"
-msgstr "Istnieje już historja wyników kalibracji o tej samej nazwie: %s. Tylko jeden z wyników o tej samej nazwie zostanie zapisany. Czy na pewno chcesz zastąpić ten wynik?"
+msgstr "Istnieje już historia wyników kalibracji o tej samej nazwie: %s. Tylko jeden z wyników o tej samej nazwie zostanie zapisany. Czy na pewno chcesz zastąpić ten wynik?"
 
 #, c-format, boost-format
 msgid ""
@@ -5492,16 +5492,16 @@ msgstr "Nazwa nie może być pusta."
 
 #, c-format, boost-format
 msgid "The selected preset: %s is not found."
-msgstr "Nie znaleziono wybranej wcześniej konfiguracji: %s."
+msgstr "Nie znaleziono wybranego profilu: %s."
 
 msgid "The name cannot be the same as the system preset name."
 msgstr "Nazwa nie może być taka sama jak nazwa profilu systemowego."
 
 msgid "The name is the same as another existing preset name"
-msgstr "Nazwa jest taka sama jak inna istniejąca konfiguracja"
+msgstr "Nazwa jest taka sama jak nazwa innego istniejącego profilu"
 
 msgid "create new preset failed."
-msgstr "utworzenie nowej konfiguracji nie powiodło się."
+msgstr "Utworzenie nowego profilu nie powiodło się."
 
 #, c-format, boost-format
 msgid "Could not find parameter: %s."
@@ -5585,7 +5585,7 @@ msgstr "Cięcie w chmurze..."
 
 #, c-format, boost-format
 msgid "In Cloud Slicing Queue, there are %s tasks ahead."
-msgstr "W kolejce do przetwarzania w chmurze jest %s zadań przed tobą."
+msgstr "W kolejce do cięcia w chmurze jest %s zadań przed tobą."
 
 #, c-format, boost-format
 msgid "Layer: %s"
@@ -5596,7 +5596,7 @@ msgid "Layer: %d/%d"
 msgstr "Warstwa: %d/%d"
 
 msgid "0min"
-msgstr ""
+msgstr "0 min"
 
 msgid "Calibration1"
 msgstr "Kalibracja1"
@@ -5675,7 +5675,7 @@ msgid "Extra info"
 msgstr "Dodatkowe informacje"
 
 msgid "Calibration Type"
-msgstr "Typ Kalibraji"
+msgstr "Typ kalibracji"
 
 msgid "Complete Calibration"
 msgstr "Pełna Kalibracja"
@@ -5684,13 +5684,13 @@ msgid "Fine Calibration based on flow ratio"
 msgstr "Dokładna kalibracja na podstawie współczynnika przepływu"
 
 msgid "Please input a valid value (0.0 < flow ratio < 2.0)"
-msgstr "Proszę wprowadzić poprawną wartość (0,0 < flow ratio < 2,0"
+msgstr "Proszę wprowadzić poprawną wartość (0,0 < współczynnik przepływu < 2,0)"
 
 msgid "Title"
 msgstr "Tytuł"
 
 msgid "A test model will be printed. Please clear the build plate and place it back to the hot bed before calibration."
-msgstr "Będzie przeprowadzony test drukowania modelu testowego. Przed kalibracją proszę wyczyścić płyte i umieścić ją z powrotem na podgrzanym podłożu."
+msgstr "Zostanie wydrukowany model testowy. Przed kalibracją wyczyść płytę roboczą i umieść ją z powrotem na podgrzewanym stole."
 
 msgid "Printing Parameters"
 msgstr "Parametry Druku"
@@ -5728,8 +5728,8 @@ msgid ""
 "- Materials that can share same hot bed temperature\n"
 "- Different filament brand and family(Brand = Bambu, Family = Basic, Matte)\n"
 msgstr ""
-"Porady dotyczące kalibracji materiału: \n"
-"- Materiały, które wymagają tę samą temperaturę stołu\n"
+"Porady dotyczące materiału do kalibracji: \n"
+"- Materiały, które wymagają tej samej temperatury stołu\n"
 "- Różne marki i rodziny filamentów (Marka = Bambu, Rodzina = Basic, Matte)\n"
 
 msgid "(Aux) does not support automatic flow calibration."
@@ -5743,8 +5743,8 @@ msgid ""
 "- Materials that can share same hot bed temperature\n"
 "- Different filament brand and family(Brand = Bambu, Family = Basic, Matte)"
 msgstr ""
-"Porady dotyczące kalibracji materiału: \n"
-"- Materiały, które wymagają tą samą temperaturę stołu\n"
+"Porady dotyczące materiału do kalibracji: \n"
+"- Materiały, które wymagają tej samej temperatury stołu\n"
 "- Różne marki i rodziny filamentów (Marka = Bambu, Rodzina = Basic, Matte)"
 
 msgid "Pattern"
@@ -5905,7 +5905,7 @@ msgid "Fill in the value above the block with smoothest top surface"
 msgstr "Wypełnij wartość nad blokiem z najgładszą górną powierzchnią"
 
 msgid "Skip Calibration2"
-msgstr "Pomiń Kalibracje2"
+msgstr "Pomiń kalibrację 2"
 
 #, c-format, boost-format
 msgid "flow ratio : %s "
@@ -5971,7 +5971,7 @@ msgstr ""
 "4. Słaba trwałość strukturalna: Wydruki łatwo się łamią lub nie są tak wytrzymałe, jak powinny."
 
 msgid "In addition, Flow Rate Calibration is crucial for foaming materials like LW-PLA used in RC planes. These materials expand greatly when heated, and calibration provides a useful reference flow rate."
-msgstr "Dodatkowo, kalibracja natężenie przepływu jest kluczowa dla materiałów piankowych, takich jak LW-PLA używane w samolotach RC. Te filamenty znacząco się rozprężają pod wpływem temperatury, a kalibracja zapewnia przydatną referencyjną prędkość przepływu."
+msgstr "Dodatkowo kalibracja natężenia przepływu jest kluczowa dla materiałów piankowych, takich jak LW-PLA używane w samolotach RC. Te filamenty znacząco się rozprężają pod wpływem temperatury, a kalibracja zapewnia przydatne referencyjne natężenie przepływu."
 
 msgid "Flow Rate Calibration measures the ratio of expected to actual extrusion volumes. The default setting works well in Bambu Lab printers and official filaments as they were pre-calibrated and fine-tuned. For a regular filament, you usually won't need to perform a Flow Rate Calibration unless you still see the listed defects after you have done other calibrations. For more details, please check out the wiki article."
 msgstr "Kalibracja natężenia przepływu mierzy stosunek oczekiwanej do rzeczywistej objętości wytłaczania. Domyślne ustawienia działają dobrze w drukarkach Bambu Lab i oficjalnych filamentach, ponieważ zostały one wcześniej skalibrowane i dostrojone. Dla standardowego filamentu, zazwyczaj nie będzie konieczne przeprowadzenie kalibracji natężenia przepływu, chyba że nadal widzisz wymienione wady po wykonaniu innych kalibracji. Więcej informacji znajdziesz w artykule na Wiki."
@@ -5996,7 +5996,7 @@ msgid "Over-extrusion or under extrusion"
 msgstr "Nadmierna ekstruzja lub niedostateczna ekstruzja"
 
 msgid "Max Volumetric Speed calibration is recommended when you print with:"
-msgstr "Wynik kalibracji maksymalnego przepływu został zapisany do ustawień wstępnych:"
+msgstr "Kalibracja maksymalnego przepływu jest zalecana, gdy drukujesz:"
 
 msgid "material with significant thermal shrinkage/expansion, such as..."
 msgstr "filamentem z istotnym skurczem termicznym/rozszerzeniem, takim jak..."
@@ -6161,7 +6161,7 @@ msgid ""
 "Yes - Enable Arachne wall generator\n"
 "No - Keep current wall generator and set fuzzy skin to [Displacement] mode"
 msgstr ""
-"Skóra fuzzy [Ekstruzja] i [Kombinacja] wymagają generatora ścian Arachne.\n"
+"Tryby fuzzy skin [Ekstruzja] i [Kombinacja] wymagają generatora ścian Arachne.\n"
 "\n"
 "Czy chcesz automatycznie zmienić te ustawienia?\n"
 "Tak - Włącz generator ścian Arachne\n"
@@ -6226,7 +6226,7 @@ msgid ""
 "Reset to 50% of skin depth"
 msgstr ""
 "Głębokość blokady powinna być mniejsza od głębokości skóry.\n"
-"Zresetuj do 50% głębokości skóry"
+"Przywrócono 50% głębokości skóry"
 
 msgid "Alternate extra wall is incompatible with spiral vase mode. To enable alternate extra wall, the following adjustments are recommended:"
 msgstr "Dodatkowa ścianka naprzemienna nie jest kompatybilna z trybem spiralnej wazy. Aby włączyć dodatkową ściankę naprzemienną, zaleca się następujące modyfikacje:"
@@ -6357,7 +6357,7 @@ msgid "All installed printers are compatible with the selected %1%."
 msgstr "Wszystkie zainstalowane drukarki są kompatybilne z wybraną opcją: %1%."
 
 msgid "filament"
-msgstr ""
+msgstr "filament"
 
 msgid "SLA material"
 msgstr "Materiał SLA"
@@ -6384,7 +6384,7 @@ msgid "Firmware Type"
 msgstr "Typ firmware"
 
 msgid "Firmware"
-msgstr ""
+msgstr "Firmware"
 
 msgid "Choose the type of firmware used by your printer."
 msgstr "Wybierz typ firmware używanego przez Twoją drukarkę."
@@ -6473,13 +6473,13 @@ msgid "Configuration is edited in ConfigWizard"
 msgstr "Konfigurację edytuje się w ConfigWizard"
 
 msgid "All user presets will be deleted."
-msgstr "Wszystkie ustawienia użytkownika zostaną usunięte."
+msgstr "Wszystkie profile użytkownika zostaną usunięte."
 
 msgid "A new vendor was installed and one of its printers will be activated"
 msgid_plural "New vendors were installed and one of theirs printers will be activated"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Zainstalowano nowego dostawcę i jedna z jego drukarek zostanie aktywowana"
+msgstr[1] "Zainstalowano nowych dostawców i po jednej z ich drukarek zostanie aktywowane"
+msgstr[2] "Zainstalowano nowych dostawców i po jednej z ich drukarek zostanie aktywowane"
 
 msgid "A new Printer was installed and it will be activated."
 msgstr "Zainstalowano nową drukarkę i zostanie ona aktywowana."
@@ -6560,15 +6560,15 @@ msgid ""
 "The Filament name %s you created already exists. \n"
 "If you continue, the new preset will be saved alongside the existing custom filaments and shown with its full name to distinguish it. Do you want to continue?"
 msgstr ""
-"Nazwa filamentu %s, którą stworzono już istnieje. \n"
-"Jeśli kontynuujesz, nowy zestaw ustawień zostanie zapisany obok istniejących, niestandardowych filamentów i będzie wyświetlany z pełną nazwą, aby można go było odróżnić. Czy chcesz kontynuować?"
+"Nazwa filamentu %s, którą utworzono, już istnieje. \n"
+"Jeśli kontynuujesz, nowy profil zostanie zapisany obok istniejących, niestandardowych filamentów i będzie wyświetlany z pełną nazwą, aby można go było odróżnić. Czy chcesz kontynuować?"
 
 #, c-format, boost-format
 msgid "Preset \"%s\" already exists. Overwrite?"
-msgstr "Ustawienie wstępne „%s” już istnieje. Nadpisać?"
+msgstr "Profil „%s” już istnieje. Nadpisać?"
 
 msgid "Select filament preset"
-msgstr "Wybierz pofil filamentu"
+msgstr "Wybierz profil filamentu"
 
 msgid "Create Filament"
 msgstr "Utwórz Filament"
@@ -6577,22 +6577,22 @@ msgid "Create Based on Current Filament"
 msgstr "Utwórz na podstawie obecnego Filamentu"
 
 msgid "Copy Current Filament Preset "
-msgstr "Skopiuj obecne ustawienia Filamentu "
+msgstr "Skopiuj obecny profil filamentu "
 
 msgid "Basic Information"
 msgstr "Podstawowe informacje"
 
 msgid "Add Filament Preset under this filament"
-msgstr "Dodaj pofil filamentu"
+msgstr "Dodaj profil filamentu"
 
 msgid "We could create the filament presets for your following printer:"
 msgstr "Możemy utworzyć profil filamentu dla Twojej następującej drukarki:"
 
 msgid "Select Vendor"
-msgstr "Wybierz Dostawce"
+msgstr "Wybierz dostawcę"
 
 msgid "Input Custom Vendor"
-msgstr "Wprowadź Niestandardowego Dostawce"
+msgstr "Wprowadź niestandardowego dostawcę"
 
 msgid "Can't find vendor I want"
 msgstr "Nie mogę znaleźć potrzebnego producenta"
@@ -6619,7 +6619,7 @@ msgid "Vendor is not selected, please reselect vendor."
 msgstr "Producent nie jest wybrany, proszę ponownie wybrać producenta."
 
 msgid "Custom vendor is not input, please input custom vendor."
-msgstr "Nie wprowadzono dostawcy, proszę wprowadzić niestandardowego dostawce."
+msgstr "Nie wprowadzono dostawcy, proszę wprowadzić niestandardowego dostawcę."
 
 msgid "Filament type is not selected, please reselect type."
 msgstr "Typ filamentu nie jest wybrany, proszę ponownie wybrać typ."
@@ -6637,7 +6637,7 @@ msgid "You have not selected a printer or preset yet. Please select at least one
 msgstr "Nie wybrałeś jeszcze drukarki ani profilu. Proszę wybrać przynajmniej jedno."
 
 msgid "Some existing presets have failed to be created, as follows:\n"
-msgstr "Niektóre istniejące pofile nie zostały utworzone:\n"
+msgstr "Nie udało się utworzyć niektórych istniejących profili:\n"
 
 msgid ""
 "\n"
@@ -6672,7 +6672,7 @@ msgid "wiki"
 msgstr "Wiki"
 
 msgid "Import Preset"
-msgstr "Wynik importu"
+msgstr "Importuj profil"
 
 msgid "Create Type"
 msgstr "Utwórz Typ"
@@ -6690,7 +6690,7 @@ msgid "Input Custom Model"
 msgstr "Wprowadź Własny Model"
 
 msgid "Can't find my printer model"
-msgstr "Nie możesz znaleźć swoich urządzeń"
+msgstr "Nie mogę znaleźć mojego modelu drukarki"
 
 msgid "Input Custom Nozzle Diameter"
 msgstr "Wprowadź niestandardową średnicę dyszy"
@@ -6723,7 +6723,7 @@ msgid "Max Print Height"
 msgstr "Maksymalna wysokość druku"
 
 msgid "Preset path is not found, please reselect vendor."
-msgstr "Ścieżka ustawień wstępnych nie została znaleziona, proszę wybrać dostawcę ponownie."
+msgstr "Nie znaleziono ścieżki profilu, proszę ponownie wybrać dostawcę."
 
 msgid "The printer model was not found, please reselect."
 msgstr "Model drukarki nie został znaleziony, proszę wybrać ponownie."
@@ -6735,7 +6735,7 @@ msgid "The printer preset is not fond, place reselect."
 msgstr "Profil drukarki nie został znaleziony, proszę wybrać ponownie."
 
 msgid "Printer Preset"
-msgstr "Nazwy pofili drukarki"
+msgstr "Profil drukarki"
 
 msgid "Presets"
 msgstr "Profile"
@@ -6768,21 +6768,21 @@ msgid ""
 "\tCancel: Do not create a preset, return to the creation interface."
 msgstr ""
 "Profil drukarki o tej nazwie już istnieje. Czy chcesz go zastąpić?\n"
-"\tTak: zastąp ustawienia drukarki o tej samej nazwie.\n"
-"Profile filamentu i procesu bez tej samej nazwy zostaną zarezerwowane.\n"
+"\tTak: zastąp profil drukarki o tej samej nazwie.\n"
+"Profile filamentu i procesu bez tej samej nazwy zostaną zachowane.\n"
 "\tAnuluj: nie twórz profilu i wróć do ekranu tworzenia."
 
 msgid "You need to select at least one filament preset."
-msgstr "Musisz wybrać przynajmniej jeden pofil filamentu."
+msgstr "Musisz wybrać przynajmniej jeden profil filamentu."
 
 msgid "You need to select at least one process preset."
 msgstr "Należy wybrać co najmniej jeden profil procesu."
 
 msgid "Create filament presets failed. As follows:\n"
-msgstr "Tworzenie ustawień filamentu nie powiodło się. Oto szczegóły:\n"
+msgstr "Tworzenie profili filamentu nie powiodło się. Oto szczegóły:\n"
 
 msgid "Create process presets failed. As follows:\n"
-msgstr "Tworzenie ustawień procesu nie powiodło się. Oto szczegóły:\n"
+msgstr "Tworzenie profili procesu nie powiodło się. Oto szczegóły:\n"
 
 msgid "Vendor is not found, please reselect."
 msgstr "Dostawca nie został znaleziony, proszę wybrać ponownie."
@@ -6803,7 +6803,7 @@ msgid "Please check bed printable shape and origin input."
 msgstr "Proszę sprawdzić kształt stołu do druku oraz dane dotyczące jego położenia początkowego."
 
 msgid "You have not yet selected the printer to replace the nozzle, please choose."
-msgstr "Nie wybrałeś jeszcze drukarki, do której chcesz zamienić dyszę, proszę dokonaj wyboru."
+msgstr "Nie wybrano jeszcze drukarki, w której chcesz wymienić dyszę. Wybierz ją."
 
 msgid "The entered nozzle diameter is invalid, please re-enter:\n"
 msgstr "Wprowadzona średnica dyszy jest nieprawidłowa, wprowadź ją ponownie:\n"
@@ -6848,16 +6848,16 @@ msgid "Printer Setting"
 msgstr "Ustawienia drukarki"
 
 msgid "Sync user presets"
-msgstr "Synchronizacja ustawień użytkownika"
+msgstr "Synchronizacja profili użytkownika"
 
 msgid "Export Preset Bundle"
-msgstr "Eksport zestawu ustawień"
+msgstr "Eksport pakietu profili"
 
 msgid "Printer preset bundle(.bbscfg)"
-msgstr "Pakiet ustawień drukarki (.bbscfg)"
+msgstr "Pakiet profili drukarki (.bbscfg)"
 
 msgid "Filament preset bundle(.bbsflmt)"
-msgstr "Pakiet ustawień filamentu (.bbsflmt)"
+msgstr "Pakiet profili filamentu (.bbsflmt)"
 
 msgid "Printer presets(.zip)"
 msgstr "Profile drukarki (.zip)"
@@ -6891,14 +6891,14 @@ msgid ""
 "The '%s' folder already exists in the current directory. Do you want to clear it and rebuild it.\n"
 "If not, a time suffix will be added, and you can modify the name after creation."
 msgstr ""
-"Plik '%s' już istnieje w bieżącym katalogu. Czy chcesz go nadpisać? \n"
-"Jeśli nie, zostanie dodany sufiks czasowy do nazwy pliku."
+"Folder '%s' już istnieje w bieżącym katalogu. Czy chcesz go wyczyścić i utworzyć ponownie?\n"
+"Jeśli nie, do nazwy zostanie dodany znacznik czasu, a nazwę można zmienić po utworzeniu."
 
 msgid ""
 "Printer and all the filament&process presets that belong to the printer. \n"
 "Can be shared with others."
 msgstr ""
-"Profil drukarki oraz wszystkie ustawienia filamentu i procesu, które do niej należą. \n"
+"Profil drukarki oraz wszystkie profile filamentu i procesu, które do niej należą. \n"
 "Można je udostępniać innym osobom."
 
 msgid ""
@@ -6909,28 +6909,28 @@ msgstr ""
 "Można je udostępniać innym osobom."
 
 msgid "Only display printer names with changes to printer, filament, and process presets."
-msgstr "Wyświetlone są jedynie nazwy drukarek, które miały zmienione ustawienia filamentu lub procesu."
+msgstr "Wyświetlone są jedynie nazwy drukarek, które miały zmienione profile drukarki, filamentu lub procesu."
 
 msgid "Only display the filament names with changes to filament presets."
-msgstr "Wyświetlone są jedynie nazwy filamentów, które zostały zmodyfikowane w ustawieniach."
+msgstr "Wyświetlone są jedynie nazwy filamentów, które zostały zmodyfikowane w profilach."
 
 msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a zip."
-msgstr "Wyświetlane są tylko nazwy drukarek z ustawieniami użytkownika, wybrany profil zostanie wyeksportowany jako plik zip."
+msgstr "Wyświetlane są tylko nazwy drukarek z profilami użytkownika, wybrany profil zostanie wyeksportowany jako plik zip."
 
 msgid ""
 "Only the filament names with user filament presets will be displayed, \n"
 "and all user filament presets in each filament name you select will be exported as a zip."
 msgstr ""
-"Na liście widoczne są tylko nazwy filamentów ze zmodyfikowanymi ustawieniami, \n"
-"a dla każdej wybranej nazwy filamentu zostaną wyeksportowane wszystkie ustawienia jako archiwum zip."
+"Na liście widoczne są tylko nazwy filamentów z profilami użytkownika, \n"
+"a dla każdej wybranej nazwy filamentu zostaną wyeksportowane wszystkie profile jako archiwum zip."
 
 msgid ""
 "Only printer names with changed process presets will be displayed, \n"
 "and all user process presets in each printer name you select will be exported as a zip."
 msgstr ""
-"Na liście widoczne są tylko nazwy drukarek ze zmodyfikowanymi ustawieniami procesu, \n"
+"Na liście widoczne są tylko nazwy drukarek ze zmodyfikowanymi profilami procesu, \n"
 "a dla każdej wybranej nazwy drukarki zostaną wyeksportowane wszystkie \n"
-"ustawienia procesu jako archiwum zip."
+"profile procesu jako archiwum zip."
 
 msgid "Please select at least one printer or filament."
 msgstr "Proszę wybrać przynajmniej jedną drukarkę lub filament."
@@ -6939,7 +6939,7 @@ msgid "Choose a directory"
 msgstr "Wybierz katalog"
 
 msgid "Please select a type you want to export"
-msgstr "Proszę wybierz co chcesz wyeksportować"
+msgstr "Wybierz, co chcesz wyeksportować"
 
 msgid "Failed to create temporary folder, please try Export Configs again."
 msgstr "Nie udało się utworzyć folderu tymczasowego. Spróbuj ponownie wyeksportować konfiguracje."
@@ -6948,19 +6948,19 @@ msgid "Edit Filament"
 msgstr "Edytuj Filament"
 
 msgid "Filament presets under this filament"
-msgstr "Dodaj profile filamentu"
+msgstr "Profile filamentu dla tego filamentu"
 
 msgid "Note: If the only preset under this filament is deleted, the filament will be deleted after exiting the dialog."
-msgstr "Uwaga: Jeśli ostatni pofil tego filamentu zostanie usunięty, zostanie on skasowany po wyjściu z okna dialogowego."
+msgstr "Uwaga: Jeśli jedyny profil tego filamentu zostanie usunięty, filament zostanie usunięty po wyjściu z okna dialogowego."
 
 msgid "Presets inherited by other presets can not be deleted"
 msgstr "Profile dziedziczone przez inne profile nie mogą być usunięte"
 
 msgid "The following presets inherits this preset."
 msgid_plural "The following preset inherits this preset."
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Następujący profil dziedziczy po tym profilu."
+msgstr[1] "Następujące profile dziedziczą po tym profilu."
+msgstr[2] "Następujące profile dziedziczą po tym profilu."
 
 msgid "Delete Preset"
 msgstr "Usuń Profil"
@@ -6969,11 +6969,11 @@ msgid ""
 "Are you sure to delete the selected preset? \n"
 "If the preset corresponds to a filament currently in use on your printer, please reset the filament information for that slot."
 msgstr ""
-"Czy na pewno chcesz usunąć wybrane ustawienia? \n"
-"Jeśli ustawienia odpowiadają obecnie używanemu w drukarce filamentowi, zresetuj informacje o filamencie dla tego slotu."
+"Czy na pewno chcesz usunąć wybrany profil? \n"
+"Jeśli profil odpowiada filamentowi używanemu obecnie w drukarce, zresetuj informacje o filamencie dla tego gniazda."
 
 msgid "Are you sure to delete the selected preset?"
-msgstr "Czy na pewno chcesz usunąć wybrane ustawienia?"
+msgstr "Czy na pewno chcesz usunąć wybrany profil?"
 
 msgid "Delete preset"
 msgstr "Usuń profil"
@@ -6988,8 +6988,8 @@ msgid ""
 "All the filament presets belong to this filament would be deleted. \n"
 "If you are using this filament on your printer, please reset the filament information for that slot."
 msgstr ""
-"Czy na pewno chcesz usunąć wybrane ustawienia? \n"
-"Jeśli używasz tego filamentu w swojej drukarce, proszę zresetuj informacje o filamencie dla tego gniazda."
+"Wszystkie profile należące do tego filamentu zostaną usunięte. \n"
+"Jeśli używasz tego filamentu w drukarce, zresetuj informacje o filamencie dla tego gniazda."
 
 msgid "Delete filament"
 msgstr "Usuń filament"
@@ -6998,16 +6998,16 @@ msgid "Add Preset"
 msgstr "Dodaj Profil"
 
 msgid "Add preset for new printer"
-msgstr "Dodaj ustawienia dla nowej drukarki"
+msgstr "Dodaj profil dla nowej drukarki"
 
 msgid "Copy preset from filament"
-msgstr "Skopiuj ustawienie z filamentu"
+msgstr "Skopiuj profil z filamentu"
 
 msgid "The filament choice not find filament preset, please reselect it"
 msgstr "Nie znaleziono profilu dla wybranego filamentu, proszę dokonać ponownego wyboru"
 
 msgid "[Delete Required]"
-msgstr "[Usuń Wymagane]"
+msgstr "[Wymagane usunięcie]"
 
 msgid "Edit Preset"
 msgstr "Edytuj Profile"
@@ -7217,7 +7217,7 @@ msgid "%s is not supported by the current 2.85 mm TPU hotend. Please confirm the
 msgstr "%s nie jest obsługiwany przez bieżący hotend TPU 2,85 mm. Potwierdź rodzaj filamentu i spróbuj ponownie."
 
 msgid "PPA-CF does not support AMS feeding. Use an external spool instead."
-msgstr ""
+msgstr "PPA-CF nie obsługuje podawania z AMS. Użyj zamiast tego zewnętrznej szpuli."
 
 #, c-format, boost-format
 msgid "%s does not support %s printing, as filament may break in the bent PTFE tube above the toolhead."
@@ -7462,10 +7462,10 @@ msgid "Stop Printing"
 msgstr "Zatrzymaj Drukowanie"
 
 msgid "Check Assistant"
-msgstr "Sprawdź Asystenta"
+msgstr "Asystent sprawdzania"
 
 msgid "Filament Extruded, Continue"
-msgstr "Wytłaczanie filamentu, kontynuuj"
+msgstr "Filament wytłoczony, kontynuuj"
 
 msgid "Not Extruded Yet, Retry"
 msgstr "Jeszcze nie wytłoczono, ponów"
@@ -7624,7 +7624,7 @@ msgid "Pause (AMS offline)"
 msgstr "Wstrzymano (AMS offline)"
 
 msgid "Pause (low speed of the heatbreak fan)"
-msgstr "Wstrzymano (niska prędkość wentylatora bloku grzejnego)"
+msgstr "Wstrzymano (niska prędkość wentylatora radiatora)"
 
 msgid "Pause (chamber temperature control problem)"
 msgstr "Wstrzymano (problem z kontrolą temperatury w komorze)"
@@ -7812,10 +7812,10 @@ msgid "Failed to start printing job"
 msgstr "Nie udało się rozpocząć zadania drukowania"
 
 msgid "Continue taking"
-msgstr ""
+msgstr "Kontynuuj pobieranie"
 
 msgid "Continue loading"
-msgstr ""
+msgstr "Kontynuuj ładowanie"
 
 msgid "Active operations"
 msgstr "Aktywne operacje"
@@ -7909,7 +7909,7 @@ msgstr "?"
 
 #, c-format, boost-format
 msgid "%d ℃"
-msgstr ""
+msgstr "%d ℃"
 
 msgid "Model:"
 msgstr "Model:"
@@ -7921,16 +7921,16 @@ msgid "Version:"
 msgstr "Wersja:"
 
 msgid "Filament Buffer"
-msgstr ""
+msgstr "Bufor filamentu"
 
 msgid "E1 Air Purifier"
-msgstr ""
+msgstr "Oczyszczacz powietrza E1"
 
 msgid "Optional Drying Module"
-msgstr ""
+msgstr "Opcjonalny moduł suszący"
 
 msgid "Dry Module"
-msgstr ""
+msgstr "Moduł suszący"
 
 msgid "Latest version"
 msgstr "Najnowsza wersja"
@@ -7963,7 +7963,7 @@ msgid "Please wait"
 msgstr "Proszę czekać"
 
 msgid "Running..."
-msgstr "Uruchamianie..."
+msgstr "Działa..."
 
 msgid "The hotend is in an abnormal state and currently unavailable. Please go to 'Device -> Upgrade' to upgrade firmware."
 msgstr "Hotend jest w nieprawidłowym stanie i jest obecnie niedostępny. Przejdź do „Urządzenie -> Aktualizacja” w celu aktualizacji firmware"
@@ -7985,7 +7985,7 @@ msgid "Used Time: %s"
 msgstr "Czas użycia: %s"
 
 msgid "Dynamic nozzles are allocated on the current plate. Picking hotend is not supported."
-msgstr "Dysze dynamiczne zostały przydzielane do bieżącej płyty. Wybór hotendu nie jest obsługiwany."
+msgstr "Na bieżącej płycie przydzielono dysze dynamiczne. Wybór hotendu nie jest obsługiwany."
 
 msgid "ToolHead"
 msgstr "Głowica"
@@ -8003,7 +8003,7 @@ msgid "Cutter"
 msgstr "Nóż"
 
 msgid "Laser"
-msgstr ""
+msgstr "Laser"
 
 msgid "Fan"
 msgstr "Wentylator"
@@ -8082,13 +8082,13 @@ msgid "Pull back current filament"
 msgstr "Wycofuje obecny filament"
 
 msgid "Push new filament into extruder"
-msgstr "Podaje nowy filament do ekstrudera"
+msgstr "Wsuwanie nowego filamentu do ekstrudera"
 
 msgid "Grab new filament"
-msgstr "Weź nowy filament"
+msgstr "Pobieranie nowego filamentu"
 
 msgid "Purge old filament"
-msgstr "Usuwam poprzedni filament"
+msgstr "Płukanie starego filamentu"
 
 msgid "Check filament location"
 msgstr "Sprawdź położenie filamentu"
@@ -8097,7 +8097,7 @@ msgid "Switch extruder"
 msgstr "Przełącz ekstruder"
 
 msgid "Switch PrintTool"
-msgstr ""
+msgstr "Przełącz narzędzie drukujące"
 
 msgid "Wait for AMS cooling"
 msgstr "Poczekaj na schłodzenie AMS"
@@ -8121,7 +8121,7 @@ msgid "Purge filament"
 msgstr "Wypłukaj filament"
 
 msgid "Purge Residual Filament"
-msgstr ""
+msgstr "Wypłucz pozostały filament"
 
 #, boost-format
 msgid "Please manually pull out the filament from slot %1%."
@@ -8137,7 +8137,7 @@ msgstr "Ręcznie włóż filament do portu ładowania hotendu %1% na głowicy a�
 
 #, boost-format
 msgid "Please manually insert the filament from slot %1% into the extruder loading port until it cannot be pushed any further."
-msgstr "Ręcznie włóż filament z gniazda %1% do portu załadunkowego wytłaczarki aż do oporu."
+msgstr "Ręcznie włóż filament z gniazda %1% do portu załadunkowego ekstrudera aż do oporu."
 
 #, boost-format
 msgid "Slot %1% filament loading in progress"
@@ -8424,7 +8424,7 @@ msgid "Chamber temperature cannot be changed in cooling mode while printing."
 msgstr "W trybie chłodzenia nie można zmienić temperatury komory podczas druku."
 
 msgid "If the chamber temperature exceeds 40℃, the system will automatically switch to heating mode. Please confirm whether to switch."
-msgstr "Jeżeli temperatura komory spadnie poniżej 40℃, system automatycznie włączy tryb ogrzewania. Proszę potwierdzić, czy przełączyć."
+msgstr "Jeżeli temperatura komory przekroczy 40℃, system automatycznie włączy tryb ogrzewania. Proszę potwierdzić, czy przełączyć."
 
 msgid "Turning off the lights during the task will cause the failure of AI monitoring, like spaghetti detection. Please choose carefully."
 msgstr "Wyłączenie oświetlenia podczas realizacji zadania może prowadzić do obniżenia wydajności monitorowania AI, jak np. wykrywanie spaghetti. Wybierz ostrożnie."
@@ -8479,7 +8479,7 @@ msgid "Switch"
 msgstr "Przełącz"
 
 msgid "hotend"
-msgstr ""
+msgstr "hotend"
 
 msgid "Confirm extruded"
 msgstr "Potwierdź ekstruzje"
@@ -8518,16 +8518,16 @@ msgid "AMS"
 msgstr "AMS"
 
 msgid "This side has no nozzle. Click Edit to add one."
-msgstr ""
+msgstr "Po tej stronie nie ma dyszy. Kliknij „Edytuj”, aby ją dodać."
 
 msgid "This nozzle has another diameter. Select it above to use it."
-msgstr ""
+msgstr "Ta dysza ma inną średnicę. Wybierz ją powyżej, aby jej użyć."
 
 msgid "Filament switcher"
-msgstr ""
+msgstr "Przełącznik filamentu"
 
 msgid "The filament switcher is not ready."
-msgstr ""
+msgstr "Przełącznik filamentu nie jest gotowy."
 
 msgid "Filament switcher detected. All AMS filaments are now available for both extruders. The slicer will auto-assign for optimal printing. "
 msgstr "Wykryto przełącznik filamentu. Wszystkie filamenty w AMS są teraz dostępne dla obu ekstruderów. Slicer automatycznie przypisze je w celu optymalizacji druku. "
@@ -8568,7 +8568,7 @@ msgid "Dynamic flow calibration"
 msgstr "Kalibracja dynamiki przepływu"
 
 msgid "The nozzle temp and max volumetric speed will affect the calibration results. Please fill in the same values as the actual printing. They can be auto-filled by selecting a filament preset."
-msgstr "Temperatura dyszy i maksymalna prędkość przepływu, wpłyną na wyniki kalibracji. Proszę podać takie same wartości jak podczas rzeczywistego drukowania. Mogą być automatycznie wypełnione przez wybór ustawień wstępnych filamentu."
+msgstr "Temperatura dyszy i maksymalna prędkość przepływu wpłyną na wyniki kalibracji. Proszę podać takie same wartości jak podczas rzeczywistego drukowania. Mogą być automatycznie wypełnione przez wybór profilu filamentu."
 
 msgid "Bed Type"
 msgstr "Typ Płyty"
@@ -8642,7 +8642,7 @@ msgid "Clear color"
 msgstr "Wyczyść kolor"
 
 msgid "L"
-msgstr ""
+msgstr "L"
 
 msgid "R"
 msgstr "P"
@@ -8652,13 +8652,13 @@ msgid "%s %s:"
 msgstr ""
 
 msgid "Std"
-msgstr ""
+msgstr "Std"
 
 msgid "HF"
-msgstr ""
+msgstr "HF"
 
 msgid "L:"
-msgstr ""
+msgstr "L:"
 
 msgid "R:"
 msgstr "P:"
@@ -8798,14 +8798,14 @@ msgstr "Więcej kolorów"
 
 #, c-format, boost-format
 msgid "External Spool %d"
-msgstr ""
+msgstr "Zewnętrzna szpula %d"
 
 msgid "External Spool"
 msgstr "Zewnętrzna Szpula"
 
 #, c-format, boost-format
 msgid "Slot %d"
-msgstr ""
+msgstr "Gniazdo %d"
 
 msgid "Filament Manager"
 msgstr "Zarządzanie filamentem"
@@ -8827,7 +8827,7 @@ msgstr "Brak filamentów"
 
 #, c-format, boost-format
 msgid "Note: %s"
-msgstr ""
+msgstr "Uwaga: %s"
 
 msgid "Loading G-codes"
 msgstr "Ładowanie G-code"
@@ -8911,7 +8911,7 @@ msgid "Time Estimation"
 msgstr "Szacowany czas"
 
 msgid "up to"
-msgstr "przejdź do"
+msgstr "do"
 
 msgid "above"
 msgstr "powyżej"
@@ -8929,13 +8929,13 @@ msgid "Color Scheme"
 msgstr "Schemat kolorów"
 
 msgid "Less"
-msgstr ""
+msgstr "Mniej"
 
 msgid "Details"
 msgstr "Szczegóły"
 
 msgid "Total usage"
-msgstr ""
+msgstr "Łączne zużycie"
 
 msgid "Percent"
 msgstr "Procent"
@@ -9037,34 +9037,34 @@ msgid "Switch to normal mode"
 msgstr "Przełącz na tryb normalny"
 
 msgid "Tips: Current grouping of slice result is not optimal. With the optimal grouping, "
-msgstr ""
+msgstr "Wskazówka: obecne grupowanie w wyniku cięcia nie jest optymalne. Przy optymalnym grupowaniu "
 
 #, boost-format
 msgid "save %1%g more filament and %2% more filament changes"
-msgstr ""
+msgstr "zaoszczędzisz %1% g filamentu i %2% zmian filamentu"
 
 #, boost-format
 msgid "save %1%g more filament but add %2% filament changes"
-msgstr ""
+msgstr "zaoszczędzisz %1% g filamentu, ale dojdzie %2% zmian filamentu"
 
 #, boost-format
 msgid "save %2% more filament changes but use %1%g more filament"
-msgstr ""
+msgstr "zaoszczędzisz %2% zmian filamentu, ale zużyjesz %1% g filamentu więcej"
 
 msgid "Compared to a printer with one nozzle, "
-msgstr ""
+msgstr "W porównaniu z drukarką z jedną dyszą "
 
 #, boost-format
 msgid "save %1%g filament and %2% filament changes."
-msgstr ""
+msgstr "zaoszczędzisz %1% g filamentu i %2% zmian filamentu."
 
 #, boost-format
 msgid "save %1%g filament but add %2% filament changes."
-msgstr ""
+msgstr "zaoszczędzisz %1% g filamentu, ale dojdzie %2% zmian filamentu."
 
 #, boost-format
 msgid "save %2% filament changes but use %1%g more filament."
-msgstr ""
+msgstr "zaoszczędzisz %2% zmian filamentu, ale zużyjesz %1% g filamentu więcej."
 
 msgid "Automatically re-slice according to the optimal filament grouping, and the grouping results will be displayed after slicing."
 msgstr "Automatyczne ponowne cięcie zgodnie z optymalnym grupowaniem filamentu, wyniki grupowania będą wyświetlane po cięciu."
@@ -9115,7 +9115,7 @@ msgid "Thermal Index"
 msgstr "Wskaźnik termiczny"
 
 msgid "Min: "
-msgstr ""
+msgstr "Min.: "
 
 msgid "Max: "
 msgstr "Maks: "
@@ -9295,7 +9295,7 @@ msgid "Add"
 msgstr "Dodaj"
 
 msgid "Add plate"
-msgstr "Dodaj plytę"
+msgstr "Dodaj płytę"
 
 msgid "Auto orient"
 msgstr "Auto orientacja"
@@ -9336,7 +9336,7 @@ msgstr "Płyta %1%: pierścień podporowy %2% wystaje poza granicę płyty."
 
 #, boost-format
 msgid "Plate %1%: the support ring of %2% overlaps %3%."
-msgstr "Płyta %1%: pierścień podporowy %2% nakładki %3%."
+msgstr "Płyta %1%: pierścień podporowy %2% nachodzi na %3%."
 
 #, boost-format
 msgid "Plate %1%: the support rings of %2% and %3% overlap."
@@ -9455,7 +9455,7 @@ msgid "Conflicts of gcode paths have been found at layer %d. Please separate the
 msgstr "Wykryto konflikty ścieżek G-code na warstwie %d. Proszę oddalić od siebie obiekty będące w konflikcie (%s <-> %s)."
 
 msgid "An object is layed over the boundary of plate."
-msgstr "Obiekt jest położony na granicy płyty."
+msgstr "Obiekt wykracza poza krawędź płyty."
 
 msgid "A G-code path goes beyond the max print height."
 msgstr "Ścieżka G-code wychodzi poza maksymalną wysokość druku."
@@ -9475,7 +9475,7 @@ msgstr "Filament %s jest umieszczony w %s, ale wygenerowana w G-code ścieżka p
 
 #, c-format, boost-format
 msgid "Filaments %s is placed in the %s, but the generated G-code path exceeds the printable range of the %s."
-msgstr "Filament %s jest umieszczony w %s, ale wygenerowana w G-code ścieżka przekracza zakres drukowania %s."
+msgstr "Filamenty %s są umieszczone w %s, ale wygenerowana w G-code ścieżka przekracza zakres drukowania %s."
 
 #, c-format, boost-format
 msgid "Filament %s is placed in the %s, but the generated G-code path exceeds the printable height of the %s."
@@ -9483,7 +9483,7 @@ msgstr "Filament %s jest umieszczony w %s, ale wygenerowana w G-code ścieżka p
 
 #, c-format, boost-format
 msgid "Filaments %s is placed in the %s, but the generated G-code path exceeds the printable height of the %s."
-msgstr "Filament %s jest umieszczony w %s, ale wygenerowana w G-code ścieżka przekracza wysokość drukowania %s."
+msgstr "Filamenty %s są umieszczone w %s, ale wygenerowana w G-code ścieżka przekracza wysokość drukowania %s."
 
 msgid "Open wiki for more information."
 msgstr "Otwórz wiki, aby uzyskać więcej informacji."
@@ -9558,7 +9558,7 @@ msgid "V"
 msgstr "V"
 
 msgid "BambuStudio will terminate because of running out of memory.It may be a bug. It will be appreciated if you report the issue to our team."
-msgstr "BambuStudio nie będzie działać z powodu braku pamięci. To może być błąd. Będziemy wdzięczni za zgłoszenie tego problemu naszemu zespołowi."
+msgstr "BambuStudio zostanie zamknięte z powodu braku pamięci. To może być błąd. Będziemy wdzięczni za zgłoszenie tego problemu naszemu zespołowi."
 
 msgid "Fatal error"
 msgstr "Błąd krytyczny"
@@ -9648,7 +9648,7 @@ msgid "Rebuild"
 msgstr "Przebuduj"
 
 msgid "Loading current presets"
-msgstr "Ładowanie bieżących ustawień"
+msgstr "Ładowanie bieżących profili"
 
 msgid "Loading a mode view"
 msgstr "Ładowanie widoku trybu"
@@ -9666,10 +9666,10 @@ msgid "Choose one file (gcode/.gco/.g/.ngc/ngc):"
 msgstr "Wybierz jeden plik (.gcode/.gco/.g/.ngc/ngc):"
 
 msgid "Some presets are modified."
-msgstr "Niektóre ustawienia zostały zmodyfikowane."
+msgstr "Niektóre profile zostały zmodyfikowane."
 
 msgid "You can keep the modified presets for the new project, discard or save changes as new presets."
-msgstr "Możesz zachować zmodyfikowane ustawienia w nowym projekcie, odrzucić je lub zapisać jako nowe ustawienia."
+msgstr "Możesz zachować zmodyfikowane profile w nowym projekcie, odrzucić je lub zapisać jako nowe profile."
 
 msgid "User logged out"
 msgstr "Użytkownik wylogowany"
@@ -9720,13 +9720,13 @@ msgid "Privacy Policy Update"
 msgstr "Aktualizacja polityki prywatności"
 
 msgid "The number of user presets cached in the cloud has exceeded the upper limit, newly created user presets can only be used locally."
-msgstr "Liczba zapisanych w chmurze ustawień użytkownika przekroczyła maksymalny limit. Nowo utworzone ustawienia użytkownika mogą być używane tylko lokalnie."
+msgstr "Liczba zapisanych w chmurze profili użytkownika przekroczyła maksymalny limit. Nowo utworzone profile użytkownika mogą być używane tylko lokalnie."
 
 msgid "Loading"
 msgstr "Ładowanie"
 
 msgid "Loading user preset"
-msgstr "Ładowanie ustawień użytkownika"
+msgstr "Ładowanie profilu użytkownika"
 
 msgid "Switching application language"
 msgstr "Przełącz język aplikacji"
@@ -9861,7 +9861,7 @@ msgid "Torus"
 msgstr "Torus"
 
 msgid "Rounded Rectangle"
-msgstr "Sześcian (zaokrąglone rogi)"
+msgstr "Zaokrąglony prostokąt"
 
 msgid "TearDrop"
 msgstr "Kropla"
@@ -9933,7 +9933,7 @@ msgid "Replace with STL"
 msgstr "Zamień na STL"
 
 msgid "Replace the selected part with new STL"
-msgstr "Zamień wybraną  na nowy plik STL"
+msgstr "Zamień wybraną część na nowy plik STL"
 
 msgid "Change filament"
 msgstr "Zmień filament"
@@ -10028,7 +10028,7 @@ msgid "Add New Plate"
 msgstr "Dodaj nową płytę"
 
 msgid "Add a new plate"
-msgstr "Dodaj nowy płytę"
+msgstr "Dodaj nową płytę"
 
 msgid "To objects"
 msgstr "Do obiektów"
@@ -10139,7 +10139,7 @@ msgid "Align front"
 msgstr "Wyrównaj do przodu"
 
 msgid "Align front-back center"
-msgstr "Wyrównaj środek pionowo"
+msgstr "Wyrównaj środek przód-tył"
 
 msgid "Align back"
 msgstr "Wyrównanie do tyłu"
@@ -10148,7 +10148,7 @@ msgid "Align bottom"
 msgstr "Wyrównaj do dołu"
 
 msgid "Align top-bottom center"
-msgstr "Wyrównaj środek w poziomie"
+msgstr "Wyrównaj środek góra-dół"
 
 msgid "Align top"
 msgstr "Wyrównaj do góry"
@@ -10225,7 +10225,7 @@ msgid "%1$d error repaired"
 msgid_plural "%1$d errors repaired"
 msgstr[0] "%1$d błąd naprawiony"
 msgstr[1] "%1$d błędy naprawione"
-msgstr[2] "%1$d błąd naprawiony"
+msgstr[2] "%1$d błędów naprawionych"
 
 #, c-format, boost-format
 msgid "Error: %1$d non-manifold edges, %2$d non-manifold vertices"
@@ -10234,16 +10234,16 @@ msgstr "Błąd: %1$d krawędzi niebędących rozmaitością, %2$d wierzchołków
 #, c-format, boost-format
 msgid "Error: %1$d non-manifold edge"
 msgid_plural "Error: %1$d non-manifold edges"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Błąd: %1$d krawędź non-manifold"
+msgstr[1] "Błąd: %1$d krawędzie non-manifold"
+msgstr[2] "Błąd: %1$d krawędzi non-manifold"
 
 #, c-format, boost-format
 msgid "Error: %1$d non-manifold vertex"
 msgid_plural "Error: %1$d non-manifold vertices"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Błąd: %1$d wierzchołek non-manifold"
+msgstr[1] "Błąd: %1$d wierzchołki non-manifold"
+msgstr[2] "Błąd: %1$d wierzchołków non-manifold"
 
 msgid "Error: reversed faces detected, which may affect rendering"
 msgstr "Błąd: wykryto odwrócone ściany, co może wpłynąć na renderowanie"
@@ -10251,9 +10251,9 @@ msgstr "Błąd: wykryto odwrócone ściany, co może wpłynąć na renderowanie"
 #, c-format, boost-format
 msgid "Info: %1$d open edge"
 msgid_plural "Info: %1$d open edges"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Informacja: %1$d otwarta krawędź"
+msgstr[1] "Informacja: %1$d otwarte krawędzie"
+msgstr[2] "Informacja: %1$d otwartych krawędzi"
 
 msgid "Right click the icon to fix model object"
 msgstr "Kliknij prawym przyciskiem myszy ikonę, aby naprawić obiekt modelu"
@@ -10274,7 +10274,7 @@ msgid "Click the icon to edit support painting of the object"
 msgstr "Kliknij ikonę, aby edytować malowanie podpory obiektu"
 
 msgid "Click the icon to edit fuzzy skin painting of the object"
-msgstr "Kliknij ikonę, aby edytować malowanie skóry fuzzy obiektu"
+msgstr "Kliknij ikonę, aby edytować malowanie fuzzy skin obiektu"
 
 msgid "Click the icon to edit color painting of the object"
 msgstr "Kliknij ikonę, aby edytować kolory obiektu"
@@ -10333,10 +10333,10 @@ msgid "Delete all connectors"
 msgstr "Usuń wszystkie łączniki"
 
 msgid "The target object contains only one part and can not be split."
-msgstr "Obiekt docelowy zawiera tylko jedną  i nie może zostać podzielony."
+msgstr "Obiekt docelowy zawiera tylko jedną część i nie może zostać podzielony."
 
 msgid "Cut Connectors information"
-msgstr "Usuń informacje o łącznikach"
+msgstr "Informacje o łącznikach cięcia"
 
 msgid "Object manipulation"
 msgstr "Manipulacja obiektem"
@@ -10399,21 +10399,21 @@ msgstr "Naprawa obiektu modelu"
 msgid "Following model object has been repaired"
 msgid_plural "Following model objects have been repaired"
 msgstr[0] "Następujący obiekt modelu został naprawiony"
-msgstr[1] "Następujące obiekty modelu został naprawione"
-msgstr[2] ""
+msgstr[1] "Następujące obiekty modelu zostały naprawione"
+msgstr[2] "Następujące obiekty modelu zostały naprawione"
 
 msgid "Failed to repair the following model object"
 msgid_plural "Failed to repair the following model object"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Nie udało się naprawić następującego obiektu modelu"
+msgstr[1] "Nie udało się naprawić następujących obiektów modelu"
+msgstr[2] "Nie udało się naprawić następujących obiektów modelu"
 
 msgid "Repairing was canceled"
 msgstr "Naprawianie zostało anulowane"
 
 #, c-format, boost-format
 msgid "\"%s\" will exceed 1 million faces after this subdivision, which may increase slicing time. Do you want to continue?"
-msgstr "\"%s\" przekroczy 1 milion ścian po tym podziale, co może wydłużyć czas dzielenia na warstwy. Czy chcesz kontynuować?"
+msgstr "\"%s\" przekroczy 1 milion ścian po tym podziale, co może wydłużyć czas cięcia. Czy chcesz kontynuować?"
 
 msgid "BambuStudio warning"
 msgstr "Ostrzeżenie BambuStudio"
@@ -10460,7 +10460,7 @@ msgstr "Druk wielobarwny"
 
 #, c-format, boost-format
 msgid "Bambu Lab %s"
-msgstr ""
+msgstr "Bambu Lab %s"
 
 msgid "in"
 msgstr "w"
@@ -10508,10 +10508,10 @@ msgid "right click"
 msgstr "prawy przycisk"
 
 msgid "Assign the part to the other side"
-msgstr "Przypisz  do drugiej strony"
+msgstr "Przypisz część do drugiej strony"
 
 msgid "Cut"
-msgstr "Przeciąć"
+msgstr "Przetnij"
 
 msgid "Cutting model object"
 msgstr "Cięcie obiektu modelu"
@@ -10583,13 +10583,13 @@ msgid "Depth"
 msgstr "Głębokość"
 
 msgid "Flap Angle"
-msgstr "Kąt freza"
+msgstr "Kąt skrzydełka"
 
 msgid "Keep orientation"
 msgstr "Zachowaj orientację"
 
 msgid "Place on cut"
-msgstr "Pozostaw w mięjscu cięcia"
+msgstr "Pozostaw w miejscu cięcia"
 
 msgid "Flip"
 msgstr "Obróć"
@@ -10776,7 +10776,7 @@ msgid "Rotate lower part upwards"
 msgstr "Obróć dolną część do góry"
 
 msgid "Face recognition"
-msgstr "Rozpoznawanie twarzy"
+msgstr "Rozpoznawanie ścian"
 
 msgid "Perform Recognition"
 msgstr "Przeprowadź rozpoznawanie"
@@ -10870,13 +10870,13 @@ msgid "Lay on face"
 msgstr "Połóż na powierzchni"
 
 msgid "Fuzzy skin Painting"
-msgstr "Malowanie skóry fuzzy"
+msgstr "Malowanie fuzzy skin"
 
 msgid "Add fuzzy skin"
-msgstr "Dodaj skórę fuzzy"
+msgstr "Dodaj fuzzy skin"
 
 msgid "Remove fuzzy skin"
-msgstr "Usuń skórę fuzzy"
+msgstr "Usuń fuzzy skin"
 
 msgid "Hollow this object"
 msgstr "Wydrąż ten obiekt"
@@ -11012,7 +11012,7 @@ msgid "Warning: Please select a Point or Circle feature."
 msgstr "Ostrzeżenie: wybierz element Punkt lub Okrąg."
 
 msgid "Warning: Please select two different meshes."
-msgstr "Ostrzeżenie: wybierz dwa różne rozmiary oczek."
+msgstr "Ostrzeżenie: wybierz dwie różne siatki."
 
 msgid "Copy to clipboard"
 msgstr "Kopiuj do schowka"
@@ -11111,23 +11111,23 @@ msgid "Another mesh boolean operation is running. Please try again after it fini
 msgstr "Trwa kolejna operacja logiczna siatki. Spróbuj ponownie po zakończeniu."
 
 msgid "The selected part changed before repair could be applied."
-msgstr ""
+msgstr "Wybrana część zmieniła się, zanim można było zastosować naprawę."
 
 msgid "Repair failed."
 msgstr "Naprawa nieudana."
 
 msgid "The repaired mesh is empty."
-msgstr ""
+msgstr "Naprawiona siatka jest pusta."
 
 msgid "The repaired mesh still has open or non-manifold edges."
-msgstr ""
+msgstr "Naprawiona siatka nadal ma otwarte krawędzie lub krawędzie non-manifold."
 
 msgid "Unable to perform boolean operation on model meshes. You may fix the meshes and try again."
 msgstr "Nie można wykonać operacji boole'owskich na siatkach modelu. Możesz naprawić siatki i spróbować ponownie."
 
 #, boost-format
 msgid "Reason: part \"%1%\" does not bound a volume."
-msgstr "Przyczyna:  \"%1%\" nie ogranicza objętości."
+msgstr "Przyczyna: część \"%1%\" nie ogranicza objętości."
 
 msgid "Computing..."
 msgstr "Obliczanie..."
@@ -11489,7 +11489,7 @@ msgid "Colors and painting will be remapped to the new mesh, which may cause dev
 msgstr "Kolory i malowanie zostaną ponownie zmapowane na nową siatkę, co może spowodować odchylenia lub utratę danych."
 
 msgid "All painting (color, seam, support and fuzzy skin) will be removed from the simplified model. Check \"Keep all painting\" to keep it."
-msgstr "Całe malowanie (kolor, szew, podpora i rozmyta skóra) zostanie usunięte z uproszczonego modelu. Zaznacz opcję „Zachowaj całe malowanie”, aby je zachować."
+msgstr "Całe malowanie (kolor, szew, podpora i fuzzy skin) zostanie usunięte z uproszczonego modelu. Zaznacz opcję „Zachowaj całe malowanie”, aby je zachować."
 
 #, boost-format
 msgid "Triangles after simplification: %1%"
@@ -11882,7 +11882,7 @@ msgid "Volume Operations"
 msgstr "Operacje na objętości"
 
 msgid "Translate"
-msgstr "Przetłumacz"
+msgstr "Przesuń"
 
 msgid "Group Operations"
 msgstr "Operacje grupowe"
@@ -11955,10 +11955,10 @@ msgid "Network error"
 msgstr "Błąd sieci"
 
 msgid "No details available"
-msgstr ""
+msgstr "Brak dostępnych szczegółów"
 
 msgid "Failed to load more details"
-msgstr ""
+msgstr "Nie udało się wczytać więcej szczegółów"
 
 msgid "Recent Helio Runs"
 msgstr "Ostatnie uruchomienia Helio"
@@ -12073,7 +12073,7 @@ msgid "Print Outcome: LIKELY_FAIL"
 msgstr "Rezultat wydruku: LIKELY_FAIL"
 
 msgid "Print Outcome: "
-msgstr "Rezultat wydruku:"
+msgstr "Rezultat wydruku: "
 
 msgid "Legal & Activation Terms"
 msgstr "Informacje prawne i warunki aktywacji"
@@ -12094,7 +12094,7 @@ msgid "^"
 msgstr ""
 
 msgid "Helio Additive"
-msgstr ""
+msgstr "Helio Additive"
 
 msgid "Helio Additive Privacy Agreement"
 msgstr "Umowa o ochronie prywatności Helio Additive"
@@ -12409,16 +12409,16 @@ msgstr ""
 "Zamiast tego stosowana jest standardowa metoda optymalizacji (taka sama jak przed funkcją priorytetu druku)."
 
 msgid "Failed to obtain Helio PAT. The number of issued PATs has reached the upper limit. Please pay attention to the information on the Helio official website. Click Refresh to get it again once it is available."
-msgstr "Nie udało się uzyskać Helio PAT. Liczba wydanych PAT osiągnęła górny limit. Proszę sprawdzać informacje na oficjalnej stronie Helio. Proszę śledzić informacje na stronie Helio i kliknąć \"Odśwież\",  gdy będzie dostępny."
+msgstr "Nie udało się uzyskać Helio PAT. Liczba wydanych PAT osiągnęła górny limit. Śledź informacje na oficjalnej stronie Helio i kliknij \"Odśwież\", aby uzyskać go ponownie, gdy będzie dostępny."
 
 msgid "HELIO ADDITIVE"
-msgstr ""
+msgstr "HELIO ADDITIVE"
 
 msgid "Print Time Improvement"
 msgstr "Poprawa czasu druku"
 
 msgid "Average Improvement"
-msgstr "Średnia poprawy"
+msgstr "Średnia poprawa"
 
 msgid "Consistency Improvement"
 msgstr "Poprawa spójności"
@@ -12451,7 +12451,7 @@ msgid "Verify Print Success Results"
 msgstr "Zweryfikuj wyniki druku"
 
 msgid "Simulates the thermal process to confirm your part will print without failure."
-msgstr "Przeprowadza symulację termiczną w celu potwierdzenia, że część wydrukują się poprawnie."
+msgstr "Przeprowadza symulację termiczną w celu potwierdzenia, że część wydrukuje się bez błędów."
 
 msgid "Now referred to as 'Assess' or 'Assessment'"
 msgstr "Obecnie określane jako „Ocena” lub „Oceń”"
@@ -12556,7 +12556,7 @@ msgid "Pause:"
 msgstr "Pauza:"
 
 msgid "Does not take effect in multi-diameter mode."
-msgstr ""
+msgstr "Nie działa w trybie wielu średnic."
 
 msgid "Custom Template:"
 msgstr "Niestandardowy szablon:"
@@ -12761,7 +12761,7 @@ msgid "An unexpected error occurred"
 msgstr "Wystąpił nieoczekiwany błąd"
 
 msgid "Abnormal print file data. Please slice again."
-msgstr "Nienormalne dane pliku druku. Proszę ponownie przetłumaczyć."
+msgstr "Nieprawidłowe dane pliku druku. Proszę ponownie pociąć."
 
 msgid "Task canceled."
 msgstr "Zadanie anulowane."
@@ -12776,7 +12776,7 @@ msgid "Print file not found. please slice again."
 msgstr "Plik druku nie znaleziony. Proszę powtórzyć cięcie."
 
 msgid "The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again."
-msgstr "Plik druku przekracza maksymalny dopuszczalny rozmiar (1 GB). Proszę uprościć model i ponownie przetłumaczyć."
+msgstr "Plik druku przekracza maksymalny dopuszczalny rozmiar (1 GB). Proszę uprościć model i ponownie pociąć."
 
 msgid "Failed to send the print job. Please try again."
 msgstr "Nie udało się wysłać zadania druku. Proszę spróbować ponownie."
@@ -12885,7 +12885,7 @@ msgid "Importing SLA archive"
 msgstr "Importowanie archiwum SLA"
 
 msgid "The SLA archive doesn't contain any presets. Please activate some SLA printer preset first before importing that SLA archive."
-msgstr "Archiwum SLA nie zawiera żadnych ustawień. Przed zaimportowaniem tego archiwum SLA, aktywuj profil drukarki SLA."
+msgstr "Archiwum SLA nie zawiera żadnych profili. Przed zaimportowaniem tego archiwum SLA, aktywuj profil drukarki SLA."
 
 msgid "Importing canceled."
 msgstr "Importowanie anulowane."
@@ -12894,7 +12894,7 @@ msgid "Importing done."
 msgstr "Importowanie zakończone."
 
 msgid "The imported SLA archive did not contain any presets. The current SLA presets were used as fallback."
-msgstr "Zaimportowane archiwum SLA nie zawierało żadnych ustawień profilu. Aktualne ustawienia SLA zostały użyte jako alternatywa."
+msgstr "Zaimportowane archiwum SLA nie zawierało żadnych profili. Aktualne profile SLA zostały użyte jako alternatywa."
 
 msgid "You cannot load SLA project with a multi-part object on the bed"
 msgstr "Nie możesz wczytać projektu SLA mając na stole wieloczęściowy model"
@@ -13054,7 +13054,7 @@ msgid "Move selection 10 mm in positive X direction"
 msgstr "Przesuń zaznaczenie o 10 mm w kierunku dodatniego X"
 
 msgid "Shift+Any arrow"
-msgstr "Shift+Dowolny strzałka"
+msgstr "Shift+dowolna strzałka"
 
 msgid "Movement step set to 1 mm"
 msgstr "Krok ruchu ustawiony na 1 mm"
@@ -13099,7 +13099,7 @@ msgid "Shift+E"
 msgstr ""
 
 msgid "Show &Overhang"
-msgstr "Pokaż &Nadhang"
+msgstr "Pokaż &nawisy"
 
 msgid "Select all objects"
 msgstr "Zaznacz wszystkie obiekty"
@@ -13156,13 +13156,13 @@ msgid "Space"
 msgstr "Spacja"
 
 msgid "Select the object/part and press space to change the name"
-msgstr "Zaznacz obiekt/ i naciśnij spację, aby zmienić nazwę"
+msgstr "Zaznacz obiekt/część i naciśnij spację, aby zmienić nazwę"
 
 msgid "Mouse click"
 msgstr "Kliknięcie myszy"
 
 msgid "Select the object/part and mouse click to change the name"
-msgstr "Zaznacz obiekt/ i kliknij myszą, aby zmienić nazwę"
+msgstr "Zaznacz obiekt/część i kliknij myszą, aby zmienić nazwę"
 
 msgid "Objects List"
 msgstr "Lista obiektów"
@@ -13198,7 +13198,7 @@ msgid "Application is closing"
 msgstr "Zamykanie aplikacji"
 
 msgid "Closing Application while some presets are modified."
-msgstr "Zamykanie aplikacji przy modyfikacji niektórych ustawień."
+msgstr "Zamykanie aplikacji, gdy niektóre profile są zmodyfikowane."
 
 msgid "Logging"
 msgstr "Logowanie"
@@ -13216,7 +13216,7 @@ msgid "Project"
 msgstr "Projekt"
 
 msgid "will be closed before creating a new model. Do you want to continue?"
-msgstr "zostanie zamknięta przed utworzeniem nowego modelu. Czy chcesz kontynuować?"
+msgstr "zostanie zamknięty przed utworzeniem nowego modelu. Czy chcesz kontynuować?"
 
 msgid "The current page has unsaved changes. You can continue editing or choose to save/discard before leaving."
 msgstr "Na bieżącej stronie znajdują się niezapisane zmiany. Możesz kontynuować edycję lub zapisać/odrzucić zmiany przed jej opuszczeniem."
@@ -13257,7 +13257,7 @@ msgid "Export G-code file"
 msgstr "Eksportuj plik G-code"
 
 msgid "Send"
-msgstr "Wyślij "
+msgstr "Wyślij"
 
 msgid "Export all sliced file"
 msgstr "Eksportuj wszystkie pocięte pliki"
@@ -13305,7 +13305,7 @@ msgid "Check for Update"
 msgstr "Sprawdź aktualizacje"
 
 msgid "Check for Presets Update"
-msgstr "Sprawdź aktualizację ustawień w profilach"
+msgstr "Sprawdź aktualizacje profili"
 
 msgid "Open Network Test"
 msgstr "Otwórz test sieciowy"
@@ -13443,7 +13443,7 @@ msgid "Quit"
 msgstr "Wyjdź"
 
 msgid "Cut selection to clipboard"
-msgstr "Kopiuj zaznaczenie do schowka"
+msgstr "Wytnij zaznaczenie do schowka"
 
 msgid "Copy selection to clipboard"
 msgstr "Kopiuj zaznaczenie do schowka"
@@ -13650,9 +13650,9 @@ msgstr "Nie dla wszystkich"
 #, c-format, boost-format
 msgid "There is %d config exported. (Only non-system configs)"
 msgid_plural "There are %d configs exported. (Only non-system configs)"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Wyeksportowano %d konfigurację. (Tylko konfiguracje niesystemowe)"
+msgstr[1] "Wyeksportowano %d konfiguracje. (Tylko konfiguracje niesystemowe)"
+msgstr[2] "Wyeksportowano %d konfiguracji. (Tylko konfiguracje niesystemowe)"
 
 msgid "Export result"
 msgstr "Wynik eksportu"
@@ -13663,9 +13663,9 @@ msgstr "Wybierz profil do załadowania:"
 #, c-format, boost-format
 msgid "There is %d config imported. (Only non-system and compatible configs)"
 msgid_plural "There are %d configs imported. (Only non-system and compatible configs)"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Zaimportowano %d konfigurację. (Tylko niesystemowe i zgodne konfiguracje)"
+msgstr[1] "Zaimportowano %d konfiguracje. (Tylko niesystemowe i zgodne konfiguracje)"
+msgstr[2] "Zaimportowano %d konfiguracji. (Tylko niesystemowe i zgodne konfiguracje)"
 
 msgid "Import result"
 msgstr "Wynik importu"
@@ -13686,7 +13686,7 @@ msgid ""
 "2. The Filament presets\n"
 "3. The Printer presets"
 msgstr ""
-"Czy chcesz zsynchronizować swoje ustawienia z Bambu Cloud? \n"
+"Czy chcesz zsynchronizować swoje dane osobiste z Bambu Cloud? \n"
 "Zawiera ono następujące informacje:\n"
 "1. Profil procesu\n"
 "2. Profil filamentu\n"
@@ -13788,9 +13788,9 @@ msgstr "Połączenie nieudane. Proszę sprawdzić połączenie sieciowe i sprób
 #, c-format, boost-format
 msgid "You are going to delete %u file from printer. Are you sure to continue?"
 msgid_plural "You are going to delete %u files from printer. Are you sure to continue?"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Zamierzasz usunąć %u plik z drukarki. Czy na pewno chcesz kontynuować?"
+msgstr[1] "Zamierzasz usunąć %u pliki z drukarki. Czy na pewno chcesz kontynuować?"
+msgstr[2] "Zamierzasz usunąć %u plików z drukarki. Czy na pewno chcesz kontynuować?"
 
 msgid "Delete files"
 msgstr "Usuń pliki"
@@ -14259,7 +14259,7 @@ msgid "Slicing"
 msgstr "Cięcie"
 
 msgid "Pending"
-msgstr "W toku"
+msgstr "Oczekuje"
 
 msgid "Sending"
 msgstr "Wysłanie"
@@ -14336,7 +14336,7 @@ msgid ""
 "• First time printing with TPU ? We strongly recommend reading the official guide first to avoid clogs or feeding failures.\n"
 "• If you are using 2.85 mm TPU, make sure a TPU285 nozzle is installed and the device information has been synced."
 msgstr ""
-"• Pierwszy raz drukujesz z użyciem TPU? Zdecydowanie zalecamy, aby najpierw przeczytać oryginalną instrukcję, aby uniknąć zatkania lub problemów z podawaniem filamentu.\n"
+"• Pierwszy raz drukujesz z użyciem TPU? Zdecydowanie zalecamy najpierw przeczytać oficjalny poradnik, aby uniknąć zatkania lub problemów z podawaniem filamentu.\n"
 "• Jeśli używasz TPU o średnicy 2,85 mm, upewnij się, że zainstalowana jest dysza TPU285 i że informacje o urządzeniu zostały zsynchronizowane."
 
 msgid "Don't show this again"
@@ -14361,7 +14361,7 @@ msgid "No historical tasks!"
 msgstr "Brak historii zadań!"
 
 msgid "Network Test"
-msgstr "Otwórz test sieciowy"
+msgstr "Test sieci"
 
 msgid "Start Test Multi-Thread"
 msgstr "Rozpocznij test wielowątkowy"
@@ -14441,30 +14441,30 @@ msgstr "Bezpieczne usuwanie sprzętu."
 #, c-format, boost-format
 msgid "%1$d Object has custom support."
 msgid_plural "%1$d Objects have custom support."
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "%1$d obiekt ma niestandardowe podpory."
+msgstr[1] "%1$d obiekty mają niestandardowe podpory."
+msgstr[2] "%1$d obiektów ma niestandardowe podpory."
 
 #, c-format, boost-format
 msgid "%1$d Object has color painting."
 msgid_plural "%1$d Objects have color painting."
-msgstr[0] "%1$d Obiekt jest pomalowany kolorem."
-msgstr[1] "%1$d Obiekty są pomalowane kolorem."
-msgstr[2] "%1$d Obiekty są pomalowane kolorem."
+msgstr[0] "%1$d obiekt jest pomalowany kolorem."
+msgstr[1] "%1$d obiekty są pomalowane kolorem."
+msgstr[2] "%1$d obiektów jest pomalowanych kolorem."
 
 #, c-format, boost-format
 msgid "%1$d Object has fuzzy skin."
 msgid_plural "%1$d Objects have fuzzy skin."
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "%1$d obiekt ma fuzzy skin."
+msgstr[1] "%1$d obiekty mają fuzzy skin."
+msgstr[2] "%1$d obiektów ma fuzzy skin."
 
 #, c-format, boost-format
 msgid "%1$d object was loaded as a part of cut object."
 msgid_plural "%1$d objects were loaded as parts of cut object"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "%1$d obiekt wczytano jako część przeciętego obiektu."
+msgstr[1] "%1$d obiekty wczytano jako części przeciętego obiektu"
+msgstr[2] "%1$d obiektów wczytano jako części przeciętego obiektu"
 
 msgid "ERROR"
 msgstr "BŁĄD"
@@ -14488,7 +14488,7 @@ msgid "Jump to: Support on build plate only"
 msgstr "Przejdź do: podpory tylko na stole roboczym"
 
 msgid "Jump to: Sparse infill acceleration"
-msgstr ""
+msgstr "Przejdź do: Przyspieszenie rzadkiego wypełnienia"
 
 msgid "Export successfully."
 msgstr "Eksport zakończony sukcesem."
@@ -14527,7 +14527,7 @@ msgid "Undo integration was successful."
 msgstr "Cofnięcie integracji zakończone sukcesem."
 
 msgid "New network plug-in available."
-msgstr "Dostępny jest nowy wtyczka sieciowa."
+msgstr "Dostępna jest nowa wtyczka sieciowa."
 
 msgid "New printer config available."
 msgstr "Dostępna jest nowa konfiguracja drukarki."
@@ -14565,13 +14565,13 @@ msgid "Support painting"
 msgstr "Malowanie podpór"
 
 msgid "Fuzzy skin"
-msgstr "Skóra fuzzy"
+msgstr "Fuzzy skin"
 
 msgid "Color painting"
 msgstr "Malowanie kolorem"
 
 msgid "Cut connectors"
-msgstr "Utnij łącznik"
+msgstr "Łączniki cięcia"
 
 msgid "Range"
 msgstr "Zakres"
@@ -14594,7 +14594,7 @@ msgstr ""
 "%s"
 
 msgid "Error loading shaders"
-msgstr "Błąd podczas przeładowywania"
+msgstr "Błąd ładowania shaderów"
 
 msgid "Export file Settings"
 msgstr "Ustawienia eksportu pliku"
@@ -14630,7 +14630,7 @@ msgid "Inherited Step"
 msgstr "Odziedziczony krok"
 
 msgid "start frame"
-msgstr "rama początkowa"
+msgstr "klatka początkowa"
 
 msgid "Final assembly"
 msgstr "Montaż końcowy"
@@ -14639,7 +14639,7 @@ msgid "Merged Step"
 msgstr "Scalony krok"
 
 msgid "end frame"
-msgstr "rama końcowa"
+msgstr "klatka końcowa"
 
 msgid "Apply the final assembly pose to the objects or parts added in the current step?"
 msgstr "Czy zastosować ostateczną pozycję montażu do obiektów lub części dodanych w bieżącym kroku?"
@@ -14672,7 +14672,7 @@ msgid "Exporting file"
 msgstr "Eksportowanie pliku"
 
 msgid "Saving project will automatically switch to end frame"
-msgstr "Zapisanie projektu spowoduje automatyczne przełączenie na ramkę końcową"
+msgstr "Zapisanie projektu spowoduje automatyczne przełączenie na klatkę końcową"
 
 msgid "Are you sure you want to delete all assembly steps?"
 msgstr "Czy na pewno chcesz usunąć wszystkie kroki montażu?"
@@ -14715,7 +14715,7 @@ msgid "Delete step"
 msgstr "Usuń krok"
 
 msgid "transition frame"
-msgstr "rama przejściowa"
+msgstr "klatka przejściowa"
 
 msgid "Label"
 msgstr "Etykieta"
@@ -14730,16 +14730,16 @@ msgid "Assembly Step"
 msgstr "Krok montażu"
 
 msgid "Start frame"
-msgstr "Rama początkowa"
+msgstr "Klatka początkowa"
 
 msgid "End frame"
-msgstr "Rama końcowa"
+msgstr "Klatka końcowa"
 
 msgid "Transition frame"
-msgstr "Rama przejściowa"
+msgstr "Klatka przejściowa"
 
 msgid "Frame"
-msgstr "Rama"
+msgstr "Klatka"
 
 msgid "step"
 msgstr "krok"
@@ -14754,16 +14754,16 @@ msgid "Play from the current step."
 msgstr "Odtwórz od bieżącego kroku."
 
 msgid "Play all frames for all steps."
-msgstr "Odtwórz wszystkie ramy dla wszystkich kroków."
+msgstr "Odtwórz wszystkie klatki dla wszystkich kroków."
 
 msgid "Toggle playback speed."
 msgstr "Zmień prędkość odtwarzania."
 
 msgid "Play previous frame."
-msgstr "Odtwórz poprzednią ramę."
+msgstr "Odtwórz poprzednią klatkę."
 
 msgid "Play next frame."
-msgstr "Odtwórz następną ramę."
+msgstr "Odtwórz następną klatkę."
 
 msgid "Display Mode"
 msgstr "Tryb wyświetlania"
@@ -14781,7 +14781,7 @@ msgid "Allow modify text note background"
 msgstr "Zezwalaj na modyfikację tła notatki tekstowej"
 
 msgid "Camera margin factor for the current frame. The larger the value, the more margin."
-msgstr "Współczynnik marginesu kamery dla bieżącej ramy. Im wyższa wartość, tym większy margines."
+msgstr "Współczynnik marginesu kamery dla bieżącej klatki. Im wyższa wartość, tym większy margines."
 
 msgid "Modify camera margin"
 msgstr "Modyfikuj margines kamery"
@@ -14848,7 +14848,7 @@ msgid "Click to add Cyber Brick"
 msgstr "Kliknij, aby dodać Cyber Brick"
 
 msgid "Delete this keyframe"
-msgstr "Usuń tę ramę kluczową"
+msgstr "Usuń tę klatkę kluczową"
 
 msgid "Export PDF"
 msgstr "Eksportuj PDF"
@@ -14968,7 +14968,7 @@ msgid "Play all frames for current step"
 msgstr "Odtwórz wszystkie klatki dla bieżącego kroku"
 
 msgid "At least two keyframes are required to play."
-msgstr "Do odtworzenia potrzebne są co najmniej dwie ramy kluczowe."
+msgstr "Do odtworzenia potrzebne są co najmniej dwie klatki kluczowe."
 
 msgid "Add the selected object or part to the current step first"
 msgstr "Najpierw dodaj wybrany obiekt lub część do bieżącego kroku"
@@ -14989,16 +14989,16 @@ msgid "Apply current camera angle to all frames of the current step"
 msgstr "Zastosuj bieżący kąt kamery do wszystkich klatek bieżącego kroku"
 
 msgid "Add keyframe"
-msgstr "Dodaj ramę kluczową"
+msgstr "Dodaj klatkę kluczową"
 
 msgid "Click to select this frame"
-msgstr "Kliknij, aby wybrać tę ramę"
+msgstr "Kliknij, aby wybrać tę klatkę"
 
 msgid "Save update"
 msgstr "Zapisz aktualizację"
 
 msgid "Save current frame"
-msgstr "Zapisz bieżącą ramę"
+msgstr "Zapisz bieżącą klatkę"
 
 msgid "Assembly tree"
 msgstr "Drzewo montażowe"
@@ -15061,7 +15061,7 @@ msgid ""
 msgstr ""
 "Większa wysokość warstwy drukuje się szybciej, ale linie warstwy są wyraźniejsze.\n"
 "Mniejsza wysokość warstwy pozwala na uzyskanie delikatniejszych, zakrzywionych powierzchni, ale drukowanie trwa dłużej.\n"
-"Jeżeli wysokość warstwy jest zbyt mała, a prędkość zbyt duża, ekstruzja nie nadąża, a powierzchnia pozostaje pozbawiona objętości i rozmyta."
+"Jeżeli wysokość warstwy jest zbyt mała, a prędkość zbyt duża, ekstruzja nie nadąża, a powierzchnia pozostaje pozbawiona objętości i szorstka."
 
 msgid "Recommended layer height is 20%-70% of the nozzle diameter."
 msgstr "Zalecana wysokość warstwy wynosi 20–70% średnicy dyszy."
@@ -15102,21 +15102,21 @@ msgid "Prints only a single wall loop on top surfaces so the top is filled as mu
 msgstr "Drukuje pojedynczą pętlę ścienną na górnych powierzchniach, dzięki czemu część górna jest wypełniona wzorem wypełnienia w jak największym stopniu, co zapewnia bardziej spójny wygląd."
 
 msgid "On sloped or domed surfaces this option worsens the stair-stepping, so it is not recommended there."
-msgstr "Na pochyłych lub kopulastych powierzchniach opcja ta pogarsza jakość schodów, dlatego nie jest zalecana."
+msgstr "Na pochyłych lub kopulastych powierzchniach ta opcja nasila efekt schodkowy, dlatego nie jest tam zalecana."
 
 msgid "Recommended only for flat top surfaces."
 msgstr "Zalecane wyłącznie do płaskich powierzchni."
 
 msgid "Allows color penetration from this part's painted top and bottom surfaces to cross into adjacent parts."
-msgstr ""
+msgstr "Pozwala, aby kolor z pomalowanych górnych i dolnych powierzchni tej części przenikał do sąsiednich części."
 
 msgid ""
 "When on, color can penetrate continuously into adjacent parts of the same object.\n"
 "When off, the configured penetration depth is preserved but clipped at this part's boundary."
-msgstr ""
+msgstr "Po włączeniu kolor może przenikać w sposób ciągły do sąsiednich części tego samego obiektu.\nPo wyłączeniu ustawiona głębokość przenikania zostaje zachowana, ale jest przycinana na granicy tej części."
 
 msgid "Uses only a single wall on the model's first layer (the one touching the bed) so the largest possible area is filled by the first-layer infill pattern, for a more consistent look."
-msgstr "Wykorzystuje tylko jedną ścianę na pierwszej warstwie modelu (tej, która styka się z łóżkiem), aby jak największa powierzchnia została wypełniona wzorem wypełnienia pierwszej warstwy i uzyskać bardziej spójny wygląd."
+msgstr "Wykorzystuje tylko jedną ścianę na pierwszej warstwie modelu (tej, która styka się ze stołem), aby jak największa powierzchnia została wypełniona wzorem wypełnienia pierwszej warstwy i uzyskać bardziej spójny wygląd."
 
 msgid ""
 "When off, the first layer uses multiple wall loops.\n"
@@ -15247,8 +15247,8 @@ msgid ""
 "10-15% is recommended for typical models; raise it for functional parts.\n"
 "100% means fully solid, where only the Concentric, Rectilinear, Monotonic, Monotonic Line, Aligned Rectilinear, Hilbert Curve, Archimedean Chords, and Octagram Spiral patterns are available."
 msgstr ""
-"W przypadku modeli typowych zaleca się odchylenie 10–15%, w przypadku części funkcjonalnych zaleca się zwiększenie tej wartości.\n"
-"100% oznacza całkowicie bryłowe, gdzie dostępne są jedynie wzorce: koncentryczny, prostoliniowy, monotoniczny, monotoniczna linia, prostoliniowy wyrównany, krzywa Hilberta, cięciwy Archimedesa i spirala oktagramu."
+"Dla typowych modeli zaleca się wypełnienie 10–15%; dla części funkcjonalnych należy je zwiększyć.\n"
+"100% oznacza całkowicie pełne wypełnienie, przy którym dostępne są tylko wzorce: koncentryczny, prostoliniowy, monotoniczny, monotoniczna linia, prostoliniowy wyrównany, krzywa Hilberta, cięciwy Archimedesa i spirala oktagramowa."
 
 msgid "Enables multi-line infill, printing each infill path as several parallel lines side by side."
 msgstr "Włącza wypełnianie wielowierszowe, drukując każdą ścieżkę wypełnienia jako kilka równoległych linii obok siebie."
@@ -15314,7 +15314,7 @@ msgid "Recommended when appearance matters."
 msgstr "Zalecane, gdy wygląd ma znaczenie."
 
 msgid "The support interface is a denser contact layer where support meets the model; it holds the model steady, eases removal, and reduces surface marks. This sets the filament used for that contact surface."
-msgstr "Powierzchnia podpory to gęstsza warstwa styku w miejscu styku podpory z modelem. Zapewnia ona stabilność modelu, ułatwia jego wyjmowanie oraz ogranicza powstawanie śladów na powierzchni. Ustawia rodzaj włókna używanego dla danej powierzchni styku."
+msgstr "Powierzchnia podpory to gęstsza warstwa styku w miejscu styku podpory z modelem. Zapewnia ona stabilność modelu, ułatwia jego wyjmowanie oraz ogranicza powstawanie śladów na powierzchni. Ustawia filament używany dla danej powierzchni styku."
 
 msgid ""
 "By default the interface uses the same filament as the model, which can make removal harder.\n"
@@ -15324,7 +15324,7 @@ msgstr ""
 "Zastosowanie filamentu o łatwym uwalnianiu sprawia, że powierzchnia styku jest łatwiejsza do usunięcia i czyszczenia, ale wiąże się z koniecznością wymiany filamentu."
 
 msgid "The filament used to print the support body and the raft."
-msgstr "Filament używany do drukowania korpusu nośnego i tratwy."
+msgstr "Filament używany do drukowania korpusu nośnego i raftu."
 
 msgid ""
 "By default the support uses the same filament as the model, matching the model filament of each layer in multi-filament prints.\n"
@@ -15334,10 +15334,10 @@ msgstr ""
 "Zastosowanie innego filamentu może ułatwić usuwanie materiału lub obniżyć jego koszty, ale wydłuża czas wymiany filamentu."
 
 msgid "Prints detached outline loops (a skirt) around the model to purge the nozzle and stabilize extrusion before printing starts."
-msgstr "Drukuje oddzielne pętle konturowe (spódnicę) wokół modelu, aby oczyścić dyszę i ustabilizować wytłaczanie przed rozpoczęciem drukowania."
+msgstr "Drukuje oddzielne pętle konturowe (skirt) wokół modelu, aby oczyścić dyszę i ustabilizować wytłaczanie przed rozpoczęciem drukowania."
 
 msgid "More loops purge more thoroughly but use more material; set to 0 to disable the skirt."
-msgstr "Więcej pętelek oczyszcza dokładniej, ale zużywa więcej materiału. Ustaw na 0, aby wyłączyć spódnicę."
+msgstr "Więcej pętelek oczyszcza dokładniej, ale zużywa więcej materiału. Ustaw na 0, aby wyłączyć skirt."
 
 msgid "Controls how many layers the skirt is printed."
 msgstr "Określa liczbę warstw, na których zostanie wydrukowany skirt."
@@ -15353,17 +15353,17 @@ msgid "Requires the skirt loop count to be greater than 0."
 msgstr "Wymaga, aby liczba pętli skirtu była większa od 0."
 
 msgid "A brim is a single-layer band of material added around the base of the model and joined to its first layer, a reinforcing border that fights warping and keeps adhesion."
-msgstr "Rondo to jednowarstwowy pas materiału dodawany wokół podstawy modelu i połączony z jego pierwszą warstwą; stanowi wzmacniającą krawędź, która zapobiega wypaczaniu się modelu i zapewnia przyczepność."
+msgstr "Brim to jednowarstwowy pas materiału dodawany wokół podstawy modelu i połączony z jego pierwszą warstwą; stanowi wzmacniającą krawędź, która zapobiega wypaczaniu się modelu i zapewnia przyczepność."
 
 msgid ""
 "This controls the type of brim (a band joined to the model's first layer) used to improve bed adhesion and reduce warping.\n"
 "The default is Auto."
 msgstr ""
-"Kontroluje rodzaj ronda (pasa przymocowanego do pierwszej warstwy modelu) stosowanego w celu polepszenia przyczepności do podłoża i zmniejszenia odkształceń.\n"
+"Kontroluje rodzaj brimu (pasa przymocowanego do pierwszej warstwy modelu) stosowanego w celu polepszenia przyczepności do podłoża i zmniejszenia odkształceń.\n"
 "Wartością domyślną jest Auto."
 
 msgid "The distance from the model to the outermost brim line."
-msgstr "Odległość od modelu do najdalszej linii ronda."
+msgstr "Odległość od modelu do najdalszej linii brimu."
 
 msgid "A larger width improves bed adhesion and resists warping but uses more material and is harder to clean up."
 msgstr "Większa szerokość poprawia przyczepność podłoża i zapobiega jego odkształcaniu, ale wymaga więcej materiału i jest trudniejsza do czyszczenia."
@@ -15418,7 +15418,7 @@ msgid "Use By Layer for typical multi-part or multi-color prints; consider By Ob
 msgstr "Użyj opcji „Według warstwy” do typowych wydruków składających się z wielu części lub w wielu kolorach. Rozważ opcję „Według obiektu” w przypadku wydruków składających się z wielu małych części lub w celu ograniczenia wpływu awarii w trakcie wydruku. Sprawdź także odstępy i ograniczenia wieży głównej."
 
 msgid "Prints in a continuous spiral along the outer contour, building the whole model in one line, usually with no seam on the sides."
-msgstr "Nadruki powstają w ciągłej spirali wzdłuż zewnętrznego konturu, tworząc cały model w jednej linii, zwykle bez szwów po bokach."
+msgstr "Drukuje w ciągłej spirali wzdłuż zewnętrznego konturu, tworząc cały model jedną linią, zwykle bez szwów po bokach."
 
 msgid ""
 "When on, the model has no top shell, no infill, and usually only a single wall, so it is weak and conflicts with support, top shell layers, and several other settings.\n"
@@ -15437,7 +15437,7 @@ msgid "Selects the timelapse mode here; whether the feature actually runs is tog
 msgstr "Tutaj wybiera się tryb timelapse. To, czy funkcja faktycznie zostanie uruchomiona, można zmienić na stronie wysyłania do druku."
 
 msgid "Randomly jitters the wall toolpaths so the outer surface takes on a rough, matte, fuzzy texture."
-msgstr "Losowo wprawia ścieżki narzędziowe ścian w drgania, przez co zewnętrzna powierzchnia przyjmuje szorstką, matową, rozmytą fakturę."
+msgstr "Losowo wprawia ścieżki narzędziowe ścian w drgania, przez co zewnętrzna powierzchnia przyjmuje szorstką, matową, fakturę fuzzy skin."
 
 msgid ""
 "It affects only walls; the top and bottom surfaces are unchanged.\n"
@@ -15447,32 +15447,32 @@ msgstr ""
 "Przydatne do elementów dekoracyjnych i korpusów figurek. Należy je wyłączyć, gdy wymiary mają kluczowe znaczenie lub gdy potrzebna jest gładka powierzchnia."
 
 msgid "Selects how the fuzzy texture is generated."
-msgstr "Wybiera sposób generowania tekstury rozmytej."
+msgstr "Wybiera sposób generowania tekstury fuzzy skin."
 
 msgid "There are three generator modes; pick the one that suits your needs."
 msgstr "Dostępne są trzy tryby generatora. Wybierz ten, który odpowiada Twoim potrzebom."
 
 msgid "Determines the randomness of the fuzzy texture, which affects the style of the surface texture."
-msgstr "Określa losowość rozmytej tekstury, co wpływa na styl tekstury powierzchni."
+msgstr "Określa losowość tekstury fuzzy skin, co wpływa na styl tekstury powierzchni."
 
 msgid "Several noise types are available; pick the one that suits your needs."
 msgstr "Dostępnych jest kilka typów hałasu. Wybierz ten, który odpowiada Twoim potrzebom."
 
 msgid "Controls the average distance between the random points inserted along the wall path when generating fuzzy skin."
-msgstr "Steruje średnią odległością między losowymi punktami wstawianymi wzdłuż ścieżki ściany podczas generowania rozmytej skóry."
+msgstr "Steruje średnią odległością między losowymi punktami wstawianymi wzdłuż ścieżki ściany podczas generowania fuzzy skin."
 
 msgid ""
 "A larger value spaces the random points farther apart for a coarser grain, but uses fewer path points, so slicing and printing stay faster and the G-code file stays smaller.\n"
 "A smaller value packs the points closer together for a finer, more even grain, but adds path points, so slicing and printing slow down and the G-code file grows."
 msgstr ""
-"Większa wartość powoduje większe rozmieszczenie losowych punktów, co przekłada się na większą ziarnistość, ale wykorzystuje mniejszą liczbę punktów ścieżki, więc wycinanie i drukowanie odbywa się szybciej, a plik G-code pozostaje mniejszy.\n"
-"Mniejsza wartość sprawia, że punkty są umieszczane bliżej siebie, co zapewnia drobniejsze i bardziej równomierne ziarno, ale dodaje punkty ścieżki, więc krojenie i drukowanie przebiegają wolniej, a plik G-code powiększa się."
+"Większa wartość powoduje większe rozmieszczenie losowych punktów, co przekłada się na większą ziarnistość, ale wykorzystuje mniejszą liczbę punktów ścieżki, więc cięcie i drukowanie odbywa się szybciej, a plik G-code pozostaje mniejszy.\n"
+"Mniejsza wartość sprawia, że punkty są umieszczane bliżej siebie, co zapewnia drobniejsze i bardziej równomierne ziarno, ale dodaje punkty ścieżki, więc cięcie i drukowanie przebiegają wolniej, a plik G-code powiększa się."
 
 msgid "If it is too small, the software disables fuzzy skin because the point spacing is too small (to avoid abnormal paths)."
-msgstr "Jeśli jest za mała, oprogramowanie wyłącza efekt rozmytej skóry, ponieważ odstępy między punktami są zbyt małe (aby uniknąć nieprawidłowych ścieżek)."
+msgstr "Jeśli jest za mała, oprogramowanie wyłącza efekt fuzzy skin, ponieważ odstępy między punktami są zbyt małe (aby uniknąć nieprawidłowych ścieżek)."
 
 msgid "Controls the width of the wall-path jitter when generating fuzzy skin, that is, the depth of the texture."
-msgstr "Steruje szerokością drgań ścieżki ściany podczas generowania rozmytej skóry, tj. głębokością tekstury."
+msgstr "Steruje szerokością drgań ścieżki ściany podczas generowania fuzzy skin, tj. głębokością tekstury."
 
 msgid ""
 "A larger value makes the texture deeper and more pronounced with a stronger grain, but the outline expands, dimensional accuracy drops, and the wall may develop gaps and lose strength.\n"
@@ -15491,7 +15491,7 @@ msgid ""
 "When on, the first-layer side walls also get the fuzzy texture.\n"
 "Usually keep it off; enable it only when the bottom edge needs a consistent texture and bed adhesion is good."
 msgstr ""
-"Po włączeniu ścianki boczne pierwszej warstwy również uzyskują puszystą fakturę.\n"
+"Po włączeniu ścianki boczne pierwszej warstwy również uzyskują fakturę fuzzy skin.\n"
 "Zazwyczaj należy wyłączyć tę opcję. Włączaj ją wyłącznie wtedy, gdy dolna krawędź wymaga jednolitej tekstury, a przyczepność do podłoża jest dobra."
 
 msgid "Places the seam preferentially at concave or convex corners and shortens travel moves; suited to models with distinct edges."
@@ -15516,22 +15516,22 @@ msgid "Applies only to the model's uppermost surface; middle-layer top surfaces 
 msgstr "Dotyczy tylko górnej powierzchni modelu. Środkowe warstwy górnych powierzchni są nadal obsługiwane normalnie."
 
 msgid "Analyzes the model and computes the needed brim width and placement; recommended for most models."
-msgstr "Analizuje model i oblicza potrzebną szerokość i rozmieszczenie ronda. Zalecane dla większości modeli."
+msgstr "Analizuje model i oblicza potrzebną szerokość i rozmieszczenie brimu. Zalecane dla większości modeli."
 
 msgid "Generates a brim only on the outer contour to strengthen outer adhesion."
-msgstr "Tworzy rondo wyłącznie na zewnętrznym konturze, aby wzmocnić zewnętrzną przyczepność."
+msgstr "Tworzy brim wyłącznie na zewnętrznym konturze, aby wzmocnić zewnętrzną przyczepność."
 
 msgid "Generates a brim in inner holes only."
-msgstr "Tworzy ronda wyłącznie w otworach wewnętrznych."
+msgstr "Tworzy brim wyłącznie w otworach wewnętrznych."
 
 msgid "Generates a brim on both the outer contour and inner holes."
 msgstr "Tworzy obramowanie zarówno na zewnętrznym konturze, jak i na wewnętrznych otworach."
 
 msgid "Generates the brim by painting or local reinforcement, suited to sharp corners prone to warping."
-msgstr "Rondo wykonuje się poprzez malowanie lub miejscowe wzmocnienie, nadaje się do ostrych narożników podatnych na deformację."
+msgstr "Brim wykonuje się poprzez malowanie lub miejscowe wzmocnienie, nadaje się do ostrych narożników podatnych na deformację."
 
 msgid "No brim is generated; the bottom stays cleaner but bed adhesion is weaker."
-msgstr "Nie tworzy się ronda, spód pozostaje czystszy, ale przyczepność do podłoża jest słabsza."
+msgstr "Brim nie jest tworzony, spód pozostaje czystszy, ale przyczepność do podłoża jest słabsza."
 
 msgid "All objects rise together, layer by layer."
 msgstr "Wszystkie obiekty wznoszą się razem, warstwa po warstwie."
@@ -15543,22 +15543,22 @@ msgid "A snapshot is taken directly after each layer."
 msgstr "Bezpośrednio po każdej warstwie wykonywana jest migawka."
 
 msgid "After each layer the toolhead moves to the excess chute before the snapshot for a cleaner shot; filament may leak during the shot, so a prime tower is required to wipe the nozzle and is generated even for single-color jobs."
-msgstr "Po nałożeniu każdej warstwy głowica przesuwa się do rynny na nadmiar materiału przed wykonaniem druku, aby uzyskać czystsze ujęcie. Podczas druku może dojść do wycieku filamentu, dlatego konieczna jest wieża czyszcząca, która oczyszcza dyszę – jest ona generowana nawet w przypadku zadań jednokolorowych."
+msgstr "Po każdej warstwie głowica przed zrobieniem zdjęcia przesuwa się do rynny na nadmiar materiału, aby uzyskać czystsze ujęcie. W trakcie robienia zdjęcia filament może wyciekać, dlatego do wytarcia dyszy wymagana jest wieża czyszcząca, generowana nawet w zadaniach jednokolorowych."
 
 msgid "No fuzzy skin is added automatically, but you can still paint it on locally."
-msgstr "Żadna rozmyta skóra nie jest dodawana automatycznie, ale nadal można ją namalować lokalnie."
+msgstr "Fuzzy skin nie jest dodawany automatycznie, ale nadal można go namalować lokalnie."
 
 msgid "Adds fuzzy skin only to the outermost contour; inner holes stay smooth."
-msgstr "Dodaje rozmyty wygląd skóry tylko na najbardziej zewnętrznych konturach. Wewnętrzne otwory pozostają gładkie."
+msgstr "Dodaje fuzzy skin tylko na najbardziej zewnętrznych konturach. Wewnętrzne otwory pozostają gładkie."
 
 msgid "Adds fuzzy skin to both the outer contour and inner holes."
-msgstr "Dodaje rozmyty wygląd skóry zarówno do zewnętrznych konturów, jak i wewnętrznych otworów."
+msgstr "Dodaje fuzzy skin zarówno do zewnętrznych konturów, jak i wewnętrznych otworów."
 
 msgid "Every wall line jitters, for the strongest effect but possibly larger dimensional deviation."
 msgstr "Każda linia ściany drży, co daje najsilniejszy efekt, ale może powodować większe odchylenie wymiarów."
 
 msgid "Turns fuzzy skin fully off; even painting has no effect."
-msgstr "Całkowicie wyłącza efekt rozmycia skóry. Nawet malowanie nie ma na to wpływu."
+msgstr "Całkowicie wyłącza fuzzy skin. Nawet malowanie nie ma na to wpływu."
 
 msgid "The nozzle shifts sideways to form the texture, giving a strong 3D feel but possible gaps between loops."
 msgstr "Dysza porusza się na boki, nadając fakturę, która sprawia wrażenie trójwymiarowości, ale możliwe są przerwy między pętlami."
@@ -15639,7 +15639,7 @@ msgstr "Mieszanie %1% z %2% podczas druku nie jest zalecane.\n"
 
 #, boost-format
 msgid "It is not recommended to print the following filament(s) with %1%: %2%\n"
-msgstr "Nie jest rekomendowane drukowanie poniższych filamentów przu użyciu %1%: %2%.\n"
+msgstr "Nie zaleca się drukowania poniższych filamentów przy użyciu %1%: %2%\n"
 
 msgid "It is not recommended to use the following nozzle and filament combinations:\n"
 msgstr "Nie jest zalecane stosowanie następujących kombinacji dysz i filamentów:\n"
@@ -15694,13 +15694,13 @@ msgid "/%d Selected"
 msgstr "/%d wybrano"
 
 msgid "Nothing selected"
-msgstr ""
+msgstr "Nic nie wybrano"
 
 msgid "Over 64 objects in single plate"
-msgstr ""
+msgstr "Ponad 64 obiekty na jednej płycie"
 
 msgid "The current print job cannot be skipped"
-msgstr ""
+msgstr "Nie można pominąć bieżącego zadania druku"
 
 msgid "Skipping all objects."
 msgstr "Pomiń wszystkie obiekty."
@@ -16061,7 +16061,7 @@ msgstr "Filament %s nie jest skonfigurowany dla bieżących ustawień dyszy. Prz
 
 #, c-format, boost-format
 msgid "Filament %s uses a %s nozzle, which is not available on this printer. Add it or select an available nozzle."
-msgstr ""
+msgstr "Filament %s używa dyszy %s, która nie jest dostępna w tej drukarce. Dodaj ją lub wybierz dostępną dyszę."
 
 #, c-format, boost-format
 msgid "Filament %s has no nozzle in the nozzle settings that fits it. Please add that nozzle type before use."
@@ -16069,17 +16069,17 @@ msgstr "Ustawienia dysz nie obejmują dyszy pasującej do filamentu %s. Przed u�
 
 #, c-format, boost-format
 msgid "Filament %s has no preset for the %s nozzle. Please create the matching filament preset."
-msgstr "Filament %s nie ma żadnego ustawienia wstępnego obsługującego dyszę %s. Utwórz odpowiedni profil ustawień filamentu."
+msgstr "Filament %s nie ma żadnego profilu obsługującego dyszę %s. Utwórz odpowiedni profil filamentu."
 
 #, c-format, boost-format
 msgid "Filament %s has no preset for the current nozzle settings. Please create the matching filament preset."
-msgstr "Filament %s nie ma ustawień wstępnych dla bieżących ustawień dyszy. Utwórz odpowiedni profil ustawień filamentu."
+msgstr "Filament %s nie ma profilu dla bieżących ustawień dyszy. Utwórz odpowiedni profil filamentu."
 
 msgid "Add the nozzle"
 msgstr "Dodaj dyszę"
 
 msgid "Add a new preset"
-msgstr "Dodaj nowe ustawienie wstępne"
+msgstr "Dodaj nowy profil"
 
 #, boost-format
 msgid "Do you want to save changes to \"%1%\"?"
@@ -16096,7 +16096,7 @@ msgstr "Wysunięcie urządzenia %s (%s) nie powiodło się."
 msgid ""
 "It seems that you have projects that were not closed properly. Would you like to restore your last unsaved project?\n"
 "If you have a currently opened project and click \"Restore\", the current project will be closed."
-msgstr ""
+msgstr "Wygląda na to, że niektóre projekty nie zostały poprawnie zamknięte. Czy chcesz przywrócić ostatni niezapisany projekt?\nJeśli masz otwarty projekt i klikniesz „Przywróć”, bieżący projekt zostanie zamknięty."
 
 msgid "Restore"
 msgstr "Przywróć"
@@ -16114,7 +16114,7 @@ msgid "(Path to modify: 'Process'-'Others'-'Special Mode'-'Timelapsed')"
 msgstr "(Ścieżka do modyfikacji: 'Proces'-'Inne'-'Tryb specjalny'-'Timelapse')"
 
 msgid "Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. Please enable the prime tower, re-slice and print again."
-msgstr "Włączono tryb płynny dla timelapse, ale wieża główna jest wyłączona, co może powodować wady wydruku. Włącz wieżę czyszczącą, ponownie wykonaj cięcie i wydrukuj."
+msgstr "Włączono tryb płynny dla timelapse, ale wieża czyszcząca jest wyłączona, co może powodować wady wydruku. Włącz wieżę czyszczącą, ponownie wykonaj cięcie i wydrukuj."
 
 msgid "Expand sidebar"
 msgstr "Rozwiń pasek boczny"
@@ -16154,7 +16154,7 @@ msgid "Please correct them in the param tabs"
 msgstr "Proszę poprawić je w zakładkach parametrów"
 
 msgid "The 3mf has following modified G-codes in filament or printer presets:"
-msgstr "Plik 3mf zawiera następujące zmodyfikowane G-code w ustawieniach filamentu lub drukarki:"
+msgstr "Plik 3mf zawiera następujące zmodyfikowane G-code w profilach filamentu lub drukarki:"
 
 msgid "Please confirm that these modified G-codes are safe to prevent any damage to the machine!"
 msgstr "Potwierdź, że te zmodyfikowane G-code są bezpieczne, aby uniknąć jakiejkolwiek szkody w maszynie!"
@@ -16163,7 +16163,7 @@ msgid "Modified G-codes"
 msgstr "Zmodyfikowane kody G"
 
 msgid "The 3mf has following customized filament or printer presets:"
-msgstr "Plik 3mf zawiera następujące dostosowane ustawienia filamentu lub drukarki:"
+msgstr "Plik 3mf zawiera następujące dostosowane profile filamentu lub drukarki:"
 
 msgid "Please confirm that the G-codes within these presets are safe to prevent any damage to the machine!"
 msgstr "Potwierdź, że G-code w tych profilach są bezpieczne, aby uniknąć jakiejkolwiek szkody w maszynie!"
@@ -16342,20 +16342,20 @@ msgid "\"%1%\" uses both mixed color sublayer and variable layer height, which m
 msgstr "„%1%” wykorzystuje zarówno podwarstwę o mieszanym kolorze, jak i zmienną wysokość warstwy, co może wpływać na jakość wydruku."
 
 msgid "Filament changes on this plate do not take effect in multi-diameter mode. They take effect again after switching to single-diameter mode."
-msgstr ""
+msgstr "Zmiany filamentu na tej płycie nie działają w trybie wielu średnic. Zaczną ponownie działać po przełączeniu na tryb jednej średnicy."
 
 msgid "Invalid data"
 msgstr "Nieprawidłowe dane"
 
 msgid "Slicing Canceled"
-msgstr "Wycinanie anulowane"
+msgstr "Cięcie anulowane"
 
 msgid "Great! Now click the Helio button to start optimization."
 msgstr "Świetnie! Teraz kliknij przycisk Helio, aby rozpocząć optymalizację."
 
 #, c-format, boost-format
 msgid "Slicing Plate %d"
-msgstr "Wycinanie warstwy %d"
+msgstr "Cięcie płyty %d"
 
 msgid "Multiple Filament Materials Detected"
 msgstr "Wykryto różne typy materiałów"
@@ -16536,11 +16536,11 @@ msgid ""
 "\n"
 "Do you want to continue anyway?"
 msgstr ""
-"Ostrzeżenie: Helio nie obsługuje aktualnie wybranej kombinacji wypełnienia.\n"
+"Ostrzeżenie: Helio nie obsługuje obecnie łączenia wypełnienia.\n"
 "\n"
-"Pozostawienie tego ustawienia może prowadzić do niepoprawnych wyników.\n"
+"Kontynuowanie z włączonym tym ustawieniem może dać błędne wyniki.\n"
 "\n"
-"Czy chcesz kontynuować?"
+"Czy mimo to chcesz kontynuować?"
 
 msgid "Helio Warning"
 msgstr "Ostrzeżenie Helio"
@@ -16639,7 +16639,7 @@ msgid ""
 "The loaded file contains gcode only, Can not enter the Prepare page"
 msgstr ""
 "Tryb tylko podglądu:\n"
-"Wczytany plik zawiera tylko G-code, nie można go poddac edycji"
+"Wczytany plik zawiera tylko G-code, nie można przejść na stronę przygotowania"
 
 msgid ""
 "The nozzle type and AMS quantity information has not been synced from the connected printer.\n"
@@ -16654,7 +16654,7 @@ msgid "Sync now"
 msgstr "Synchronizuj teraz"
 
 msgid "You can keep the modified presets to the new project or discard them"
-msgstr "Możesz zachować zmodyfikowane ustawienia dla nowego projektu lub je odrzucić"
+msgstr "Możesz zachować zmodyfikowane profile w nowym projekcie lub je odrzucić"
 
 msgid "Creating a new project"
 msgstr "Tworzenie nowego projektu"
@@ -16685,7 +16685,7 @@ msgid "downloading project ..."
 msgstr "pobieranie projektu..."
 
 msgid "Download failed, File size exception."
-msgstr "Pobieranie nie powiodło się."
+msgstr "Pobieranie nie powiodło się. Nieprawidłowy rozmiar pliku."
 
 #, c-format, boost-format
 msgid "Project downloaded %d%%"
@@ -16779,18 +16779,18 @@ msgid "The file %s has been sent to the printer's storage space and can be viewe
 msgstr "Plik %s został wysłany do pamięci drukarki i można go obejrzeć na urządzeniu."
 
 msgid "The nozzle type is not set. Please set the nozzle and try again."
-msgstr "Nie ustawiono typu dyszy Wprowadź ustawienia dyszy i spróbuj ponownie."
+msgstr "Nie ustawiono typu dyszy. Wprowadź ustawienia dyszy i spróbuj ponownie."
 
 msgid "The nozzle type is not set. Please check."
 msgstr "Nie ustawiono typu dyszy. Proszę sprawdzić."
 
 #, boost-format
 msgid "Reason: part \"%1%\" is empty."
-msgstr "Przyczyna:  \"%1%\" jest pusta."
+msgstr "Przyczyna: część \"%1%\" jest pusta."
 
 #, boost-format
 msgid "Reason: \"%1%\" and another part have no intersection."
-msgstr "Przyczyna: \"%1%\" i inna  nie mają wspólnego przecięcia."
+msgstr "Przyczyna: \"%1%\" i inna część nie mają części wspólnej."
 
 msgid "Reason: the meshes have face issues."
 msgstr "Powód: siatki mają problemy z powierzchnią."
@@ -16834,7 +16834,7 @@ msgid "Custom supports and color painting were removed before repairing."
 msgstr "Niestandardowe podpory i malowanie kolorów zostały usunięte przed naprawą."
 
 msgid "Custom supports,seam_facets and color painting were removed before repairing,model name:"
-msgstr "Przed naprawą nazwy modelu usunięto niestandardowe podpory, fasety szwu i malowanie kolorem:"
+msgstr "Przed naprawą usunięto niestandardowe podpory, fasety szwu i malowanie kolorem, nazwa modelu:"
 
 msgid ""
 "Print By Object: \n"
@@ -16852,13 +16852,13 @@ msgstr "Brak połączenia z drukarką. Proszę połączyć %s na stronie urządz
 
 #, c-format, boost-format
 msgid "The currently connected printer on the device page is not %s. Please switch to %s before syncing."
-msgstr "Aktualnie podłączona drukarka na stronie urządzenia nie jest %s. Przełącz na %s przed synchronizacją."
+msgstr "Drukarka aktualnie podłączona na stronie urządzenia to nie %s. Przełącz na %s przed synchronizacją."
 
 msgid "There are no filaments on the printer. Please load the filaments on the printer first."
 msgstr "Brak filamentu w drukarce. Najpierw załaduj filament do drukarki."
 
 msgid "The filaments on the printer are all unknown types. Please go to the printer screen or software device page to set the filament type."
-msgstr "Wszystkie filamenty załadowane do drukarki są nieznanego typu. Przejdź do ekranu drukarki lub strony urządzenia w oprogramowania, aby ustawić typ filamentu."
+msgstr "Wszystkie filamenty załadowane do drukarki są nieznanego typu. Przejdź do ekranu drukarki lub strony urządzenia w oprogramowaniu, aby ustawić typ filamentu."
 
 #, c-format, boost-format
 msgid "The currently connected printer is not available, please check the status of %s before syncing."
@@ -16874,14 +16874,14 @@ msgid "Invalid number"
 msgstr "Błędny numer"
 
 msgid "Plate Settings"
-msgstr "Ustawienia stołu"
+msgstr "Ustawienia płyty"
 
 msgid ""
 "While printing by Object, the extruder may collide skirt.\n"
 "Thus, it is recommended to reset the skirt layer to 1 to avoid that."
 msgstr ""
-"Podczas drukowania według obiektu ekstruder może kolidować z podkładem.\n"
-"Dlatego zaleca się zresetowanie warstwy podkładu do jednej, aby tego uniknąć."
+"Podczas drukowania według obiektu ekstruder może zderzyć się ze skirtem.\n"
+"Dlatego zaleca się zresetowanie liczby warstw skirtu do 1, aby tego uniknąć."
 
 msgid "Prime Tower:"
 msgstr "Wieża czyszcząca:"
@@ -16936,10 +16936,10 @@ msgstr "Aby naprawić model, przed zaimportowaniem go do Bambu Studio, użyj nar
 
 #, c-format, boost-format
 msgid "Plate% d: %s is not suggested to be used to print filament %s(%s). If you still want to do this printing, please set this filament's bed temperature to non zero."
-msgstr "Stół% d: %s nie zaleca się używania do drukowania filamentu %s(%s). Jeśli nadal chcesz to wydrukować, ustaw temperaturę stołu tego filamentu na wartość różną od zera."
+msgstr "Płyta% d: %s nie zaleca się używania do drukowania filamentu %s(%s). Jeśli nadal chcesz to wydrukować, ustaw temperaturę stołu tego filamentu na wartość różną od zera."
 
 msgid "In the process preset, under \"Others-Advanced\", check \"Enable clumping detection by probing\". This feature generates a small wipe tower and performs probing detection to identify clumping issues early in the print and stop printing, preventing print failures or printer damage.\n"
-msgstr "W ustawieniu procesu, w sekcji „Inne - Zaawansowane”, zaznacz „Włącz wykrywanie zlepienia dyszy przez sondowanie”. Funkcja ta tworzy małą wieżę czyszczącą i wykonuje sondowanie w celu wczesnego wykrycia zalepienia dyszy podczas druku, a następnie zatrzymuje drukowanie, zapobiegając błędom lub uszkodzeniu drukarki.\n"
+msgstr "W profilu procesu, w sekcji „Inne - Zaawansowane”, zaznacz „Włącz wykrywanie zlepienia dyszy przez sondowanie”. Funkcja ta tworzy małą wieżę czyszczącą i wykonuje sondowanie w celu wczesnego wykrycia zalepienia dyszy podczas druku, a następnie zatrzymuje drukowanie, zapobiegając błędom lub uszkodzeniu drukarki.\n"
 
 msgid "Currently, the object configuration form cannot be used with a multiple-extruder printer."
 msgstr "Obecnie formularz konfiguracji obiektu nie może być używany z drukarką, z wieloma ekstruderami."
@@ -16963,7 +16963,7 @@ msgid "AMS is setting up. Please try again later."
 msgstr "AMS jest w trakcie konfiguracji. Spróbuj ponownie później."
 
 msgid "Not all filaments used in slicing are mapped to the printer. Please check the mapping of filaments."
-msgstr "Nie wszystkie filamenty użyte przy cieciu są przypisane do drukarki. Proszę sprawdzić mapowanie filamentów."
+msgstr "Nie wszystkie filamenty użyte przy cięciu są przypisane do drukarki. Proszę sprawdzić mapowanie filamentów."
 
 msgid "Please do not mix-use the Ext with AMS"
 msgstr "Nie używaj jednocześnie szpuli zewnętrznej i AMS"
@@ -16972,7 +16972,7 @@ msgid "Invalid nozzle information, please refresh or manually set nozzle informa
 msgstr "Nieprawidłowe informacje o dyszy, odśwież lub ręcznie ustaw informacje o dyszy."
 
 msgid "Cannot send the print job for empty plate"
-msgstr "Nie można wysłać zadania druku pustego stołu"
+msgstr "Nie można wysłać zadania druku pustej płyty"
 
 msgid "The slicing result of the current plate is invalid. Please re-slice and try again"
 msgstr "Wynik cięcia dla bieżącej płyty jest nieprawidłowy. Ponownie potnij model na warstwy i spróbuj jeszcze raz"
@@ -16993,7 +16993,7 @@ msgid "Set dynamic flow calibration to 'OFF' to enable custom dynamic flow value
 msgstr "Ustaw dynamiczną kalibrację flow na 'wyłączony' aby włączyć własną wartość dynamicznego flow."
 
 msgid "This printer does not support printing all plates"
-msgstr "Ta drukarka nie obsługuje drukowania wszystkich stołów"
+msgstr "Ta drukarka nie obsługuje drukowania wszystkich płyt"
 
 msgid "Printing a project that uses multiple nozzle diameters directly from storage is not supported yet. You can download the file and import it into Studio to print."
 msgstr "Drukowanie projektu wykorzystującego wiele średnic dysz bezpośrednio z pamięci masowej nie jest jeszcze obsługiwane. Możesz pobrać plik i zaimportować go do Studio w celu wydrukowania."
@@ -17009,7 +17009,7 @@ msgid "The current firmware supports a maximum of %s materials. You can either r
 msgstr "Obecne firmware obsługuje materiały w liczbie maksymalnie %s. Można zmniejszyć tę liczbę do %s lub mniej na stronie „Przygotowanie” lub spróbować zaktualizować firmware. Jeśli po aktualizacji nadal występują ograniczenia, poczekaj na obsługę w kolejnej wersji firmware."
 
 msgid "The sliced model is incompatible with this printer. You may have used an outdated or unsupported slicer or G-code. To print this model on this printer, please re-slice it using the latest version of Bambu Studio."
-msgstr "Model pokrojony nie jest kompatybilny z tą drukarką. Możliwe, że użyłeś przestarzałego lub nieobsługiwanego slicera lub G-code. Aby wydrukować ten model na tej drukarce, podziel go ponownie na warstwy w najnowszej wersji programu Bambu Studio."
+msgstr "Pocięty model nie jest kompatybilny z tą drukarką. Możliwe, że użyłeś przestarzałego lub nieobsługiwanego slicera lub G-code. Aby wydrukować ten model na tej drukarce, potnij go ponownie w najnowszej wersji programu Bambu Studio."
 
 msgid "Clean up files"
 msgstr "Usuń pliki"
@@ -17036,7 +17036,7 @@ msgid "Language selection"
 msgstr "Wybór języka"
 
 msgid "Switching application language while some presets are modified."
-msgstr "Zmiana języka aplikacji przy modyfikowanych niektórych ustawieniach."
+msgstr "Zmiana języka aplikacji, gdy niektóre profile są zmodyfikowane."
 
 msgid "Changing application language"
 msgstr "Zmiana języka aplikacji"
@@ -17210,10 +17210,10 @@ msgid "With this option enabled, the wipe tower will be placed at its optimal po
 msgstr "Po włączeniu tej opcji wieża czyszcząca zostanie umieszczona w optymalnej pozycji."
 
 msgid "Auto sync user presets(Printer/Filament/Process)"
-msgstr "Automatyczna synchronizacja ustawień użytkownika (Drukarka/Filament/Proces)"
+msgstr "Automatyczna synchronizacja profili użytkownika (Drukarka/Filament/Proces)"
 
 msgid "If enabled, auto sync user presets with cloud after Bambu Studio startup or presets modified."
-msgstr "Jeśli ta opcja jest włączona, ustawienia użytkownika będą automatycznie synchronizowane z chmurą po uruchomieniu Bambu Studio lub po modyfikacji ustawień."
+msgstr "Jeśli ta opcja jest włączona, profile użytkownika będą automatycznie synchronizowane z chmurą po uruchomieniu Bambu Studio lub po modyfikacji profili."
 
 msgid "Auto check for system presets updates"
 msgstr "Automatyczne sprawdzanie aktualizacji profili systemowych"
@@ -17252,10 +17252,10 @@ msgid "If enabled, the left mouse button can move models by dragging; if disable
 msgstr "Po włączeniu można przesuwać modele, przeciągając je lewym przyciskiem myszy. Po wyłączeniu lewy przycisk myszy służy tylko do zaznaczania lub klikania."
 
 msgid "Mouse rotation sensitivity"
-msgstr ""
+msgstr "Czułość obrotu myszą"
 
 msgid "Set the mouse rotation sensitivity, medium by default."
-msgstr ""
+msgstr "Ustaw czułość obrotu myszą, domyślnie średnia."
 
 msgid "Display overview"
 msgstr "Podgląd widoku"
@@ -17288,10 +17288,10 @@ msgid "Always show shells or not in preview view tab. If you change this value, 
 msgstr "Zawsze wyświetlaj powłoki lub nie w zakładce podglądu. Jeśli zmienisz tę wartość, konieczne będzie ponowne cięcie."
 
 msgid "Show Objects color scheme in preview"
-msgstr ""
+msgstr "Pokazuj schemat kolorów obiektów w podglądzie"
 
 msgid "Color preview toolpaths by object. Disabled by default."
-msgstr ""
+msgstr "Koloruje ścieżki narzędzia w podglądzie według obiektu. Domyślnie wyłączone."
 
 msgid "Show Thermal Preconditioning Area"
 msgstr "Pokaż obszar wstępnego przygotowania termicznego"
@@ -17312,10 +17312,10 @@ msgid "Import a single SVG and then split it to several parts."
 msgstr "Zaimportuj pojedynczy plik SVG, a następnie podziel go na kilka części."
 
 msgid "Enable gamma correction for the imported obj file"
-msgstr "Włącz korekcje gammy dla zaimportowanego pliku obj"
+msgstr "Włącz korekcję gammy dla zaimportowanego pliku obj"
 
 msgid "Perform gamma correction on color after importing the obj model."
-msgstr "Wykonaj korekcję gammy na wybrany kolorze po zaimportowaniu modelu obj."
+msgstr "Wykonaj korekcję gammy kolorów po zaimportowaniu modelu obj."
 
 msgid "Remember last used color scheme"
 msgstr "Zapamiętaj ostatnio używany schemat kolorów"
@@ -17360,7 +17360,7 @@ msgid "Don't check printer information when loading 3MF"
 msgstr "Nie sprawdzaj informacji o drukarce podczas ładowania 3MF"
 
 msgid "No prompt to migrate the preset when the loaded 3MF does not match the connected printer"
-msgstr "Brak monitu o migrację ustawień wstępnych, gdy załadowany plik 3MF nie pasuje do podłączonej drukarki"
+msgstr "Brak monitu o migrację profilu, gdy załadowany plik 3MF nie pasuje do podłączonej drukarki"
 
 msgid "10 seconds"
 msgstr "10 sekund"
@@ -17526,7 +17526,7 @@ msgid ""
 "- Unsaved projects.\n"
 "- Delete a filament used by a model"
 msgstr ""
-"- Synchronizacja ustawień drukarki po załadowaniu pliku\n"
+"- Synchronizacja profili drukarki po załadowaniu pliku\n"
 "- Ustawienia okna dialogowego „Załaduj 3MF”\n"
 "- Uruchamianie skryptów przetwarzania końcowego\n"
 "- Monit dotyczący zalecanej struktury podporowej\n"
@@ -17579,7 +17579,7 @@ msgid "Project-inside presets"
 msgstr "Profile wewnątrz projektu"
 
 msgid "System"
-msgstr ""
+msgstr "System"
 
 msgid "Unsupported presets"
 msgstr "Profile nieobsługiwane"
@@ -17594,19 +17594,19 @@ msgid "Add/Remove materials"
 msgstr "Dodaj/Usuń materiały"
 
 msgid "Select/Remove printers(system presets)"
-msgstr "Wybierz/Usuń drukarki (ustawienia systemowe)"
+msgstr "Wybierz/Usuń drukarki (profile systemowe)"
 
 msgid "Create printer"
 msgstr "Utwórz drukarkę"
 
 msgid "Saved in single-diameter mode. Switch to single-diameter mode to use it."
-msgstr ""
+msgstr "Zapisano w trybie jednej średnicy. Przełącz na tryb jednej średnicy, aby użyć."
 
 msgid "Saved in multi-diameter mode. Switch to multi-diameter mode to use it."
-msgstr ""
+msgstr "Zapisano w trybie wielu średnic. Przełącz na tryb wielu średnic, aby użyć."
 
 msgid "The selected preset is null!"
-msgstr "Wybrane ustawienie jest puste!"
+msgstr "Wybrany profil jest pusty!"
 
 msgid "Color mixing only supports single-color filaments."
 msgstr "Mieszanie kolorów możliwe jest tylko w przypadku filamentów jednokolorowych."
@@ -17710,7 +17710,7 @@ msgid "Purifies the chamber air through internal circulation as each print finis
 msgstr "Oczyszcza powietrze w komorze poprzez wewnętrzną cyrkulację po zakończeniu każdego wydruku."
 
 msgid "Enable detection of build plate position"
-msgstr "Włącz detekcję pozycji stołu roboczego"
+msgstr "Włącz detekcję pozycji płyty roboczej"
 
 msgid "Pauses printing when build plate misalignment is detected."
 msgstr "Wstrzymuje drukowanie w przypadku wykrycia nieprawidłowego ustawienia płyty roboczej."
@@ -17839,7 +17839,7 @@ msgid "After disabling, nozzle wrapping cannot be detected, which may lead to pr
 msgstr "Po wyłączeniu tej funkcji nie będzie można wykryć owijania się filamentu wokół dyszy, co może spowodować niepowodzenie wydruku lub uszkodzenie dyszy."
 
 msgid "Printer Parts"
-msgstr "Typ dyszy"
+msgstr "Części drukarki"
 
 msgctxt "Nozzle Type"
 msgid "Type"
@@ -17937,7 +17937,7 @@ msgid "Do you want to save the changes ?"
 msgstr "Czy chcesz zapisać zmiany ?"
 
 msgid "Slice all plate to obtain time and filament estimation"
-msgstr "Potnij wszystkie płyty, aby uzyskać oszacowy czasu i ilości filamentu"
+msgstr "Potnij wszystkie płyty, aby uzyskać oszacowanie czasu i ilości filamentu"
 
 msgid "Packing project data into 3mf file"
 msgstr "Pakowanie danych projektu do pliku 3mf"
@@ -17958,7 +17958,7 @@ msgid "Publish was cancelled"
 msgstr "Publikacja została anulowana"
 
 msgid "Slicing Plate 1"
-msgstr "Pokrojony Stół 1"
+msgstr "Cięcie płyty 1"
 
 msgid "Packing data to 3mf"
 msgstr "Pakowanie danych do pliku 3mf"
@@ -17979,13 +17979,13 @@ msgid "Prime Saving"
 msgstr "Oszczędne płukanie"
 
 msgid "Reduces prime waste and prints faster. May cause slight color mixing(only for H2C and Bambu Lab H3C external 1st/2nd Gen AMS nozzles) or small surface defects."
-msgstr ""
+msgstr "Zmniejsza ilość odpadów przy płukaniu i przyspiesza druk. Może powodować niewielkie mieszanie kolorów (tylko dla dysz H2C oraz Bambu Lab H3C z zewnętrznym AMS 1./2. generacji) lub drobne wady powierzchni."
 
 msgid "Learn more about prime mode"
 msgstr "Dowiedz się więcej o trybie oczyszczania"
 
 msgid "Please home all axes (click "
-msgstr "Ustaw wszystkie osie na pozycje bazową (kliknij "
+msgstr "Ustaw wszystkie osie w pozycji bazowej (kliknij "
 
 msgid ") to locate the toolhead's position. This prevents device moving beyond the printable boundary and causing equipment wear."
 msgstr ") aby określić pozycję głowicy drukującej. To uniemożliwi narzędziu wyjście poza możliwy obszar druku, co chroni sprzęt przed zużyciem."
@@ -18035,7 +18035,7 @@ msgid "2. If the IP and Access Code below are different from the actual values o
 msgstr "2. Jeśli poniższy adres IP i kod dostępu różnią się od tych dla Twojej drukarki, popraw je."
 
 msgid "3. Please obtain the device SN from the printer side; it is usually found in the device information on the printer screen."
-msgstr "3. Odczytaj numer seryjny (SN) z boku drukarki; zwykle znajduje się on w sekcji informacji o urządzeniu, na ekranie drukarki."
+msgstr "3. Odczytaj numer seryjny (SN) z poziomu drukarki; zwykle znajduje się on w informacjach o urządzeniu na ekranie drukarki."
 
 msgid "Access Code"
 msgstr "Kod dostępu"
@@ -18056,7 +18056,7 @@ msgid "IP and Access Code Verified! You may close the window"
 msgstr "Zweryfikowano IP i kod dostępu! Możesz zamknąć okno"
 
 msgid "Failed to connect to printer."
-msgstr "Nie udało się połączyć z drukarką"
+msgstr "Nie udało się połączyć z drukarką."
 
 msgid "Failed to publish login request."
 msgstr "Zapytanie o logowanie nie mogło zostać wysłane."
@@ -18087,7 +18087,7 @@ msgid "sending failed"
 msgstr "wysyłanie nie powiodło się"
 
 msgid "Failed to send. Click Retry to attempt sending again. If retrying does not work, please check the reason."
-msgstr "Wysyłanie nie powiodło się. Kliknij ponów aby ponowić próbę. Jeśli ponowne próby nie przyniosą efektu, sprawdź przyczynę."
+msgstr "Wysyłanie nie powiodło się. Kliknij „Ponów”, aby spróbować jeszcze raz. Jeśli ponowne próby nie przyniosą efektu, sprawdź przyczynę."
 
 msgid "reconnect"
 msgstr "Połącz ponownie"
@@ -18160,7 +18160,7 @@ msgstr "Zapisz profil"
 
 #, boost-format
 msgid "Printer \"%1%\" is selected with preset \"%2%\""
-msgstr "Drukarka \"%1%\" jest wybrana z ustawieniami wstępnymi \"%2%\""
+msgstr "Drukarka \"%1%\" jest wybrana z profilem \"%2%\""
 
 #, boost-format
 msgid "Please choose an action with \"%1%\" preset after saving."
@@ -18318,7 +18318,7 @@ msgstr ""
 " co może powodować problemy z drukowaniem. "
 
 msgid "The printer type selected when generating G-Code is not consistent with the currently selected printer. It is recommended that you use the same printer type for slicing."
-msgstr "Typ drukarki wybrany podczas generowania G-Code nie jest zgodny z aktualnie wybraną drukarką. Zaleca się używanie tego samego typu drukarki do krojenia."
+msgstr "Typ drukarki wybrany podczas generowania G-Code nie jest zgodny z aktualnie wybraną drukarką. Zaleca się używanie tego samego typu drukarki do cięcia."
 
 msgid "There are some unknown filaments in the AMS mappings. Please check whether they are the required filaments. If they are okay, press \"Confirm\" to start printing."
 msgstr "W mapowaniu AMS są nieznane filamenty. Sprawdź, czy są to wymagane filamenty. Jeśli są w porządku, naciśnij \"Potwierdź\", aby rozpocząć drukowanie."
@@ -18348,7 +18348,7 @@ msgid "This process determines the dynamic flow values to improve overall print 
 msgstr "Ten proces określa dynamiczne wartości przepływu w celu poprawy ogólnej jakości druku."
 
 msgid "After enabling Timelapse, regardless of whether Instant or Smooth mode is selected, the printer will move the build plate and toolhead before each shot, which may increase the overall print time."
-msgstr "Po włączeniu funkcji Timelapse, niezależnie od tego, czy wybrano tryb natychmiastowy, czy płynny, drukarka będzie przesuwać płytę roboczą i głowicę drukującą przed każdym drukiem, co może wydłużyć całkowity czas drukowania."
+msgstr "Po włączeniu funkcji Timelapse, niezależnie od tego, czy wybrano tryb natychmiastowy, czy płynny, drukarka będzie przesuwać płytę roboczą i głowicę drukującą przed każdym zdjęciem, co może wydłużyć całkowity czas drukowania."
 
 #, c-format, boost-format
 msgid "%s space less than 10MB. Timelapse may not save properly. You can turn it off or"
@@ -18394,7 +18394,7 @@ msgid "Preparing print job"
 msgstr "Przygotowywanie zadania druku"
 
 msgid "Abnormal print file data. Please slice again"
-msgstr "Nieprawidłowe dane pliku druku. Proszę ponownie pokroić"
+msgstr "Nieprawidłowe dane pliku druku. Proszę ponownie pociąć"
 
 msgid "As the print job has been successfully sent, the cancellation will not bring the print job to a halt. If you need to terminate this job, please stop it in 'Device' page."
 msgstr "Zadanie druku zostało pomyślnie wysłane. Anulowanie zadania nie spowoduje zatrzymania procesu druku. Aby go zatrzymać, przejdź do strony \"Urządzenie\"."
@@ -18521,7 +18521,7 @@ msgid "There is stringing-prone filament in this file. For best print quality, w
 msgstr "W tym pliku znajduje się filament podatny na nitkowanie. Aby uzyskać najlepszą jakość wydruku, zalecamy przełączenie wykrywania zalepiania się dysz na tryb automatyczny."
 
 msgid "Wiki for more details"
-msgstr ""
+msgstr "Więcej szczegółów na Wiki"
 
 #, c-format, boost-format
 msgid "The filament in %s may be insufficient for this print. Please refill or replace it."
@@ -18537,7 +18537,7 @@ msgstr "Filament w grupach automatycznego uzupełniania %s może okazać się ni
 
 #, c-format, boost-format
 msgid "Filament in slots %s may not have been properly loaded to the PrintTool."
-msgstr ""
+msgstr "Filament w gniazdach %s mógł nie zostać prawidłowo załadowany do narzędzia drukującego."
 
 #, c-format, boost-format
 msgid "Filament are not loaded in PrintTool %s. Printing may pause for filament change. Please load the filament before printing."
@@ -18567,7 +18567,7 @@ msgid "High temperature Plate"
 msgstr "High temperature Plate"
 
 msgid "Cool Plate SuperTack"
-msgstr ""
+msgstr "Cool Plate SuperTack"
 
 msgid "Click here if you can't connect to the printer"
 msgstr "Kliknij tutaj, jeśli nie możesz połączyć się z drukarką"
@@ -18637,7 +18637,7 @@ msgid "Send Options"
 msgstr "Opcje wysyłania"
 
 msgid "printers at the same time.(It depends on how many devices can undergo heating at the same time.)"
-msgstr "zadania druku jednocześnie. (Zależy to od liczby urządzeń, które można podgrzewać jednocześnie.)"
+msgstr "drukarek jednocześnie. (Zależy to od liczby urządzeń, które można podgrzewać jednocześnie.)"
 
 msgid "Wait"
 msgstr "Czekaj"
@@ -18753,7 +18753,7 @@ msgstr "Oceń"
 
 #, c-format, boost-format
 msgid "%dday%dh%dmin%ds"
-msgstr "%ddzień%dgodz%dmin%ds"
+msgstr "%dd%dgodz%dmin%ds"
 
 #, c-format, boost-format
 msgid "%dh%dmin%ds"
@@ -18761,11 +18761,11 @@ msgstr "%dgodz%dmin%ds"
 
 #, c-format, boost-format
 msgid "%dmin%ds"
-msgstr ""
+msgstr "%d min %d s"
 
 #, c-format, boost-format
 msgid "%ds"
-msgstr ""
+msgstr "%d s"
 
 msgid "Almost complete"
 msgstr "Prawie ukończone"
@@ -19038,7 +19038,7 @@ msgstr "Oryginalny"
 
 #, c-format, boost-format
 msgid "Plate %d"
-msgstr ""
+msgstr "Płyta %d"
 
 msgid "Filament matching"
 msgstr "Dopasowanie filamentu"
@@ -19117,7 +19117,7 @@ msgid "Click to learn more"
 msgstr "Kliknij, aby dowiedzieć się więcej"
 
 msgid "Click to reset all settings to the last saved preset."
-msgstr "Kliknij, aby zresetować wszystkie ustawienia do ostatnich zapisanych ustawień wstępnych."
+msgstr "Kliknij, aby przywrócić wszystkie ustawienia z ostatnio zapisanego profilu."
 
 msgid "Prime tower is required for nozzle changing. There may be flaws on the model without prime tower. Are you sure you want to disable prime tower?"
 msgstr "Wieża czyszcząca jest wymagana do wymiany dyszy. Brak wieży czyszczącej może spowodować wystąpienie wad na modelu. Czy na pewno chcesz ją wyłączyć?"
@@ -19143,13 +19143,13 @@ msgstr ""
 "Ustawienie wyższej temperatury podgrzewanego stołu może spowodować uszkodzenie drukarki."
 
 msgid "Smooth timelapse needs a prime tower on every layer, which is not compatible with \"No sparse layers\". \"No sparse layers\" has been turned off."
-msgstr "Płynny timelapse wymaga wieży czyszczącej na każdej warstwie, co jest niekompatybilne z opcją „Brak warstw bez czyszczenia”. Opcja „Brak warstw bez czyszczenia” została wyłączona."
+msgstr "Płynny timelapse wymaga wieży czyszczącej na każdej warstwie, co jest niekompatybilne z opcją „Bez pustych warstw”. Opcja „Bez pustych warstw” została wyłączona."
 
 msgid "Prime tower is required for smooth timelapse. There may be flaws on the model without prime tower. Do you want to enable prime tower?"
 msgstr "Wieża czyszcząca jest wymagana dla płynnego timelapse'u. Możliwe są wady na modelu bez wieży czyszczącej. Czy chcesz włączyć wieżę czyszczącą?"
 
 msgid "\"No sparse layers\" is not compatible with smooth timelapse, which needs a prime tower on every layer. Timelapse has been switched to instant mode."
-msgstr "Opcja „Brak warstw pustych” jest niekompatybilna z płynnym timelapse, który wymaga wieży czyszczącej na każdej warstwie. Timelapse został przełączony na tryb tradycyjny."
+msgstr "Opcja „Bez pustych warstw” jest niekompatybilna z płynnym timelapse, który wymaga wieży czyszczącej na każdej warstwie. Timelapse został przełączony na tryb tradycyjny."
 
 msgid "Still print by object?"
 msgstr "Wciąż drukować według obiektu?"
@@ -19157,7 +19157,7 @@ msgstr "Wciąż drukować według obiektu?"
 msgid ""
 "This filament is not recommended for support base. \n"
 "Are you sure to use it for support base? \n"
-msgstr ""
+msgstr "Ten filament nie jest zalecany na podstawę podpór. \nCzy na pewno chcesz go użyć jako podstawy podpór? \n"
 
 msgid "When enabling ironing, We recommend the following settings:"
 msgstr "Przy włączaniu prasowania zalecamy następujące ustawienia:"
@@ -19237,7 +19237,7 @@ msgid "Support ring"
 msgstr "Pierścień podporowy"
 
 msgid "Raft"
-msgstr "Tratwa (raft)"
+msgstr "Raft"
 
 msgid "Support filament"
 msgstr "Filament podpory"
@@ -19278,16 +19278,16 @@ msgid_plural ""
 "Please remove them, or will beat G-code visualization and printing time estimation."
 msgstr[0] ""
 "Następująca linia %s zawiera zastrzeżone słowo kluczowe.\n"
-"Usuń ją, w przeciwnym razie wizualizacja G-code i szacowanie czasu drukowania zostaną przerwane."
+"Usuń ją, w przeciwnym razie wizualizacja G-code i szacowanie czasu drukowania zostaną zakłócone."
 msgstr[1] ""
-"Następujące linie %s zawiera zastrzeżone słowo kluczowe.\n"
-"Usuń je, w przeciwnym razie wizualizacja G-code i szacowanie czasu drukowania zostaną przerwane."
+"Następujące linie %s zawierają zastrzeżone słowa kluczowe.\n"
+"Usuń je, w przeciwnym razie wizualizacja G-code i szacowanie czasu drukowania zostaną zakłócone."
 msgstr[2] ""
-"Następujące linie %s zawiera zastrzeżone słowo kluczowe.\n"
-"Usuń je, w przeciwnym razie wizualizacja G-code i szacowanie czasu drukowania zostaną przerwane."
+"Następujące linie %s zawierają zastrzeżone słowa kluczowe.\n"
+"Usuń je, w przeciwnym razie wizualizacja G-code i szacowanie czasu drukowania zostaną zakłócone."
 
 msgid "Reserved keywords found"
-msgstr "Znalezione słowa kluczowe zarezerwowane"
+msgstr "Wykryto zastrzeżone słowa kluczowe"
 
 msgid "Custom G-code files are too large, and may not be synchronized to the cloud. Please keep it within 40k."
 msgstr "Niestandardowe pliki G-code są zbyt duże i mogą nie zostać zsynchronizowane z chmurą. Prosimy, aby nie przekraczały 40k."
@@ -19299,7 +19299,7 @@ msgid "Basic information"
 msgstr "Podstawowe informacje"
 
 msgid "Filament prime volume"
-msgstr "Objętość głównego filamentu"
+msgstr "Objętość przygotowania filamentu"
 
 msgid "The volume of material to prime extruder on tower."
 msgstr "Objętość materiału dla wieży czyszczącej."
@@ -19314,7 +19314,7 @@ msgid "Travel time after ramming"
 msgstr "Czas przejazdu po wyciskaniu"
 
 msgid "A reverse travel movement after ramming."
-msgstr "Wycofanie po wyciskaniu"
+msgstr "Ruch wsteczny po wyciskaniu."
 
 msgid "Precooling target temperature"
 msgstr "Docelowa temperatura wstępnego chłodzenia"
@@ -19386,7 +19386,7 @@ msgid "Min fan speed threshold"
 msgstr "Minimalny próg prędkości wentylatora"
 
 msgid "Part cooling fan speed will start to run at min speed when the estimated layer time is no longer than the layer time in setting. When layer time is shorter than threshold, fan speed is interpolated between the minimum and maximum fan speed according to layer printing time"
-msgstr "Wentylator chłodzący część będzie pracował z minimalną prędkością, gdy szacowany czas warstwy jest dłuższy niż wartość progowa. Gdy czas drukowania warstwy jest krótszy niż wartość progowa, prędkość wentylatora będzie interpolowana między minimalną a maksymalną prędkością wentylatora zgodnie z czasem drukowania warstwy."
+msgstr "Wentylator chłodzący część zaczyna pracować z minimalną prędkością, gdy szacowany czas warstwy nie jest dłuższy niż czas warstwy podany w ustawieniu. Gdy czas warstwy jest krótszy niż wartość progowa, prędkość wentylatora jest interpolowana między minimalną a maksymalną zgodnie z czasem drukowania warstwy."
 
 msgid "Max fan speed threshold"
 msgstr "Maksymalny próg prędkości wentylatora"
@@ -19401,7 +19401,7 @@ msgid "Linear ramp up"
 msgstr "Wzrost liniowy"
 
 msgid "Auxiliary fan speed will linearly increase from the initial layer speed to the target speed over the specified number of layers"
-msgstr "Prędkość wentylatora pomocniczego będzie wzrastać liniowo od prędkości dla pierwszej warstwy do prędkości opartej na czasie warstwy przez określoną liczbę warstw"
+msgstr "Prędkość wentylatora pomocniczego będzie wzrastać liniowo od prędkości dla pierwszej warstwy do prędkości docelowej przez określoną liczbę warstw"
 
 msgid "At layer"
 msgstr "Na warstwie"
@@ -19419,7 +19419,7 @@ msgid "During print"
 msgstr "Podczas druku"
 
 msgid "Complete print"
-msgstr "Zakończ druk"
+msgstr "Po zakończeniu druku"
 
 msgid "Multi Filament"
 msgstr "Wiele filamentów"
@@ -19503,38 +19503,38 @@ msgid "Detached"
 msgstr "Odłączony"
 
 msgid "The current preset is embedded in the 3MF project file. Please save changes directly.  'Save as new' is not supported for preset inside project."
-msgstr "Aktualne ustawienie wstępne jest osadzone w pliku projektu 3MF. Zmiany należy zapisać bezpośrednio. Opcja „Zapisz jako nowy” nie jest obsługiwana w przypadku ustawień wstępnych zawartych w projekcie."
+msgstr "Aktualny profil jest osadzony w pliku projektu 3MF. Zmiany należy zapisać bezpośrednio. Opcja „Zapisz jako nowy” nie jest obsługiwana w przypadku profili zawartych w projekcie."
 
 msgid "Unable to save preset"
-msgstr "Nie można zapisać ustawienia wstępnego"
+msgstr "Nie można zapisać profilu"
 
 #, c-format, boost-format
 msgid "%d Filament Preset and %d Process Preset is attached to this printer. Those presets would be deleted if the printer is deleted."
-msgstr "Do drukarki przypisane są %d ustawienia filamentu i %d ustawienia procesu. Te ustawienia zostaną usunięte wraz z usunięciem drukarki."
+msgstr "Do drukarki przypisane są profile filamentu (%d) i profile procesu (%d). Zostaną one usunięte wraz z drukarką."
 
 msgid "Presets inherited by other presets can not be deleted!"
-msgstr "Ustawienia dziedziczone przez inne ustawienia nie mogą być usunięte!"
+msgstr "Profili, po których dziedziczą inne profile, nie można usunąć!"
 
 msgid "The following presets inherit this preset."
 msgid_plural "The following preset inherits this preset."
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Następujący profil dziedziczy po tym profilu."
+msgstr[1] "Następujące profile dziedziczą po tym profilu."
+msgstr[2] "Następujące profile dziedziczą po tym profilu."
 
 #. TRN  Remove/Delete
 #, boost-format
 msgid "%1% Preset"
-msgstr "%1% ustawienia"
+msgstr "Profil %1%"
 
 msgid "Following preset will be deleted too."
 msgid_plural "Following presets will be deleted too."
 msgstr[0] "Usunięty zostanie również następujący profil:"
 msgstr[1] "Usunięte zostaną również następujące profile:"
-msgstr[2] ""
+msgstr[2] "Usunięte zostaną również następujące profile:"
 
 #, boost-format
 msgid "Are you sure to %1% the selected preset?"
-msgstr "Czy na pewno chcesz %1% wybrane ustawienia?"
+msgstr "Czy na pewno chcesz %1% wybrany profil?"
 
 msgid "Set"
 msgstr "Ustaw"
@@ -19730,7 +19730,7 @@ msgid "This object contains non-part components."
 msgstr "Ten obiekt zawiera komponenty niebędące częściami."
 
 msgid "The selected models need repair before a Boolean operation can be performed."
-msgstr ""
+msgstr "Wybrane modele wymagają naprawy przed wykonaniem operacji logicznej."
 
 #. TRN: A model name in quotation marks, followed by "Repair now" or "Repaired" in the Mesh Boolean repair list.
 #, boost-format
@@ -19738,10 +19738,10 @@ msgid "\"%1%\""
 msgstr ""
 
 msgid "Repair now"
-msgstr ""
+msgstr "Napraw teraz"
 
 msgid "Repaired"
-msgstr ""
+msgstr "Naprawiono"
 
 #, boost-format
 msgid "%1%"
@@ -19763,7 +19763,7 @@ msgid "Use Modified Value of Process Preset"
 msgstr "Użyj zmodyfikowanej wartości profilu procesu drukowania"
 
 msgid "Use Modified Value of Filament Preset"
-msgstr "Użyj zmodyfikowanej wartości ustawień filamentu"
+msgstr "Użyj zmodyfikowanej wartości z profilu filamentu"
 
 msgid "Use Modified Value of Printer Preset"
 msgstr "Użyj zmodyfikowanej wartości profilu drukarki"
@@ -19784,10 +19784,10 @@ msgid "Click the right mouse button to display the full text."
 msgstr "Kliknij prawym przyciskiem myszy, aby wyświetlić pełny tekst."
 
 msgid "All changes will not be saved"
-msgstr "Wszystkie zmiany nie zostaną zapisane"
+msgstr "Żadne zmiany nie zostaną zapisane"
 
 msgid "All changes will be discarded."
-msgstr "Wszystkie zmiany zostały zapisane."
+msgstr "Wszystkie zmiany zostaną odrzucone."
 
 msgid "Save the selected options."
 msgstr "Zapisz wybrane opcje."
@@ -19816,15 +19816,15 @@ msgstr ""
 
 #, boost-format
 msgid "Preset \"%1%\" contains the following unsaved changes:"
-msgstr "Zestaw \"%1%\" zawiera następujące niezapisane zmiany:"
+msgstr "Profil \"%1%\" zawiera następujące niezapisane zmiany:"
 
 #, boost-format
 msgid "Preset \"%1%\" is not compatible with the new printer profile and it contains the following unsaved changes:"
-msgstr "Zestaw \"%1%\" nie jest kompatybilny z nowym profilem drukarki i zawiera następujące niezapisane zmiany:"
+msgstr "Profil \"%1%\" nie jest kompatybilny z nowym profilem drukarki i zawiera następujące niezapisane zmiany:"
 
 #, boost-format
 msgid "Preset \"%1%\" is not compatible with the new process profile and it contains the following unsaved changes:"
-msgstr "Zestaw \"%1%\" nie jest kompatybilny z nowym profilem procesu i zawiera następujące niezapisane zmiany:"
+msgstr "Profil \"%1%\" nie jest kompatybilny z nowym profilem procesu i zawiera następujące niezapisane zmiany:"
 
 #, boost-format
 msgid "You have changed the preset \"%1%\". "
@@ -19863,10 +19863,10 @@ msgid "Right: "
 msgstr "Prawy: "
 
 msgid "Preset A"
-msgstr "Ustawienie wstępne A"
+msgstr "Profil A"
 
 msgid "Preset B"
-msgstr "Ustawienie wstępne B"
+msgstr "Profil B"
 
 msgid "Show all presets (including incompatible)"
 msgstr "Pokaż wszystkie profile (łącznie z niekompatybilnymi)"
@@ -19878,16 +19878,16 @@ msgid "Process Preset"
 msgstr "Profil procesu"
 
 msgid "Material Preset"
-msgstr "Ustawienia wstępne materiału"
+msgstr "Profil materiału"
 
 msgid "Machine Preset"
-msgstr "Ustawienia wstępne maszyny"
+msgstr "Profil maszyny"
 
 msgid "These two presets have no visible differences"
-msgstr "Te dwa ustawienia wstępne nie różnią się niczym widocznym"
+msgstr "Te dwa profile nie różnią się niczym widocznym"
 
 msgid "Please select two different presets A and B to compare"
-msgstr "Proszę wybrać dwa różne ustawienia wstępne A i B do porównania"
+msgstr "Proszę wybrać dwa różne profile A i B do porównania"
 
 #, c-format, boost-format
 msgid "%s Update"
@@ -19939,10 +19939,10 @@ msgid "Air Pump"
 msgstr "Pompa powietrza"
 
 msgid "Laser 10W"
-msgstr ""
+msgstr "Laser 10 W"
 
 msgid "Laser 40W"
-msgstr ""
+msgstr "Laser 40 W"
 
 msgid "Cutting Module"
 msgstr "Moduł tnący"
@@ -19993,22 +19993,22 @@ msgid "Extension Board"
 msgstr "Płyta rozszerzeń"
 
 msgid "Management user presets"
-msgstr "Zarządzanie ustawieniami użytkownika"
+msgstr "Zarządzanie profilami użytkownika"
 
 msgid "No content"
 msgstr "Brak treści"
 
 #, c-format, boost-format
 msgid "Printer presets (%d)"
-msgstr "Ustawienia wstępne drukarki (%d)"
+msgstr "Profile drukarki (%d)"
 
 #, c-format, boost-format
 msgid "Filament presets (%d)"
-msgstr "Ustawienia wstępne filamentu (%d)"
+msgstr "Profile filamentu (%d)"
 
 #, c-format, boost-format
 msgid "Process presets (%d)"
-msgstr "Ustawienia wstępne procesu (%d)"
+msgstr "Profile procesu (%d)"
 
 #, c-format, boost-format
 msgid "%u Selected"
@@ -20044,7 +20044,7 @@ msgstr "Zaloguj się"
 
 msgctxt "WebView"
 msgid "Back"
-msgstr "Tył"
+msgstr "Wstecz"
 
 msgid "Open in browser"
 msgstr "Otwórz w przeglądarce"
@@ -20190,7 +20190,7 @@ msgid "Chamber"
 msgstr "Komora"
 
 msgid "Hotend"
-msgstr ""
+msgstr "Hotend"
 
 msgid "Parts"
 msgstr "Wydruk"
@@ -20208,7 +20208,7 @@ msgid "Unmapped"
 msgstr "Niezmapowany"
 
 msgid "Nozzle diameter mismatch after filament synchronization"
-msgstr ""
+msgstr "Niezgodność średnicy dyszy po synchronizacji filamentów"
 
 msgid "Set nozzle count"
 msgstr "Ustaw liczbę dysz"
@@ -20284,7 +20284,7 @@ msgstr "Ustaw status instalacji dyszy drukarki"
 
 #, c-format, boost-format
 msgid "Some project filaments are using the %s nozzle. Changing it will move them to 0.4 Standard. Change it anyway?"
-msgstr "Niektóre filamenty w ramach projektu korzystają z dyszy %s. Ta zmiana spowoduje ich przeniesienie do Standardu 0.4. Czy mimo wszystko to zmienić?"
+msgstr "Niektóre filamenty w projekcie korzystają z dyszy %s. Ta zmiana spowoduje ich przeniesienie na 0,4 Standard. Czy mimo wszystko to zmienić?"
 
 msgid "External AMS"
 msgstr "Zewnętrzny AMS"
@@ -20317,7 +20317,7 @@ msgstr "Podłączona drukarka %s, wyświetl status drukarki"
 
 #, c-format, boost-format
 msgid "The %s nozzle is in use by project filaments. Changing it will move them to 0.4 Standard. Change it anyway?"
-msgstr "Dysza %s jest wykorzystywana przez filamenty projektu. Ta zmiana spowoduje ich przeniesienie do Standardu 0.4. Czy mimo wszystko to zmienić?"
+msgstr "Dysza %s jest wykorzystywana przez filamenty projektu. Ta zmiana spowoduje ich przeniesienie na 0,4 Standard. Czy mimo wszystko to zmienić?"
 
 msgid "No printer"
 msgstr "Brak drukarki"
@@ -20350,7 +20350,7 @@ msgid "Sync Printer Information"
 msgstr "Synchronizacja informacji o drukarce"
 
 msgid "The printer model and settings in this 3MF file don't match the target printer. Do you want to adapt these slicing settings for the target printer?"
-msgstr ""
+msgstr "Model drukarki i ustawienia w tym pliku 3MF nie pasują do docelowej drukarki. Czy chcesz dostosować te ustawienia cięcia do docelowej drukarki?"
 
 msgid "The printer model and settings in this 3MF file don't match the connected printer. Do you want to adapt these slicing settings for this printer?"
 msgstr "Model i ustawienia drukarki w tym pliku 3MF nie odpowiadają podłączonej drukarce. Czy chcesz dostosować te ustawienia cięcia do tej drukarki?"
@@ -20368,28 +20368,28 @@ msgid "3MF File Settings"
 msgstr "Ustawienia pliku 3MF"
 
 msgid "Target Printer"
-msgstr ""
+msgstr "Drukarka docelowa"
 
 msgid "Connected Printer"
 msgstr "Podłączona drukarka"
 
 msgid "Target Nozzle"
-msgstr ""
+msgstr "Dysza docelowa"
 
 #, c-format, boost-format
 msgid "%s (only supported)"
 msgstr "%s (wyłącznie obsługiwane)"
 
 msgid "Target printer"
-msgstr ""
+msgstr "Drukarka docelowa"
 
 #, c-format, boost-format
 msgid "%s supports up to %d nozzles. Please reduce the matched nozzles and keep only %d to continue."
-msgstr ""
+msgstr "%s obsługuje maksymalnie %d dysz. Zmniejsz liczbę dopasowanych dysz i pozostaw tylko %d, aby kontynuować."
 
 #, c-format, boost-format
 msgid "%s doesn't support %s nozzles. Switched to %s nozzle."
-msgstr ""
+msgstr "%s nie obsługuje dysz %s. Przełączono na dyszę %s."
 
 msgid "Don't show this again when opening 3MF files"
 msgstr "Nie pokazuj tego ponownie podczas otwierania plików 3MF"
@@ -20648,7 +20648,7 @@ msgid "Need select printer"
 msgstr "Konieczny jest wybór drukarki"
 
 msgid "Failed to load calibration presets. Please check whether the selected printer, nozzle and print profiles are valid."
-msgstr "Nie udało się załadować ustawień kalibracji. Sprawdź, czy wybrana drukarka, dysza i profile druku są prawidłowe."
+msgstr "Nie udało się załadować profili kalibracji. Sprawdź, czy wybrana drukarka, dysza i profile druku są prawidłowe."
 
 msgid "The start, end or step is not valid value."
 msgstr "Wartość początkowa, końcowa lub krokowa jest nieprawidłowa."
@@ -21000,13 +21000,13 @@ msgid "When printing this filament, there's a risk of warping and low layer adhe
 msgstr "Podczas druku z tego filamentu istnieje ryzyko wypaczania i słabej przyczepności warstw. Aby uzyskać lepsze rezultaty, zapoznaj się z poradami na wiki: Wskazówki dotyczące druku materiałów wysokotemperaturowych / technicznych."
 
 msgid "When printing this filament, there's a risk of nozzle clogging, oozing, warping and low layer adhesion strength. To get better results, please refer to this wiki: Printing Tips for High Temp / Engineering materials."
-msgstr "Podczas drukowania z tego filamentu istnieje ryzyko wypaczania i słabej przyczepności warstw. Aby uzyskać lepsze rezultaty, zapoznaj się z poradami na wiki: Wskazówki dotyczące druku materiałów wysokotemperaturowych / technicznych."
+msgstr "Podczas drukowania z tego filamentu istnieje ryzyko zatkania dyszy, wycieków, wypaczania i słabej przyczepności warstw. Aby uzyskać lepsze rezultaty, zapoznaj się z poradami na wiki: Wskazówki dotyczące druku materiałów wysokotemperaturowych / technicznych."
 
 msgid "To get better transparent or translucent results with the corresponding filament, please refer to this wiki: Printing tips for transparent PETG."
 msgstr "Aby uzyskać lepsze, przezroczyste lub półprzezroczyste wydruki z odpowiedniego filamentu, zapoznaj się z wiki: Wskazówki dotyczące druku przezroczystego PETG."
 
 msgid "To make the prints get higher gloss, please dry the filament before use, and set the outer wall speed to be 40 to 60 mm/s when slicing."
-msgstr "Aby uzyskać większy połysk wydruków, proszę przed użyciem wysuszyć filament i ustawić prędkość zewnętrznej warstwy na 40 do 60 mm/s w ustawieniach krojenia."
+msgstr "Aby uzyskać większy połysk wydruków, proszę przed użyciem wysuszyć filament i ustawić prędkość zewnętrznej warstwy na 40 do 60 mm/s w ustawieniach cięcia."
 
 msgid "This filament is only used to print models with a low density usually, and some special parameters are required. To get better printing quality, please refer to this wiki: Instructions for printing RC model with foaming PLA (PLA Aero)."
 msgstr "Ten filament zazwyczaj stosuje się tylko do drukowania modeli o niskiej gęstości i wymaga specjalnych parametrów. Aby uzyskać lepszą jakość druku, proszę zapoznać się z tym wiki: Instrukcja drukowania modeli RC ze spienionego PLA (PLA Aero)."
@@ -21072,7 +21072,7 @@ msgid "Connection to Repetier works correctly."
 msgstr "Połączenie z Repetier działa poprawnie."
 
 msgid "Could not connect to Repetier"
-msgstr "Nie udało się połączyć z Repatier"
+msgstr "Nie udało się połączyć z Repetier"
 
 msgid "Note: Repetier version at least 0.90.0 is required."
 msgstr "Uwaga: Wymagana jest wersja Repetier co najmniej 0.90.0."
@@ -21127,7 +21127,7 @@ msgid ""
 "Did you know that you can fix a corrupted 3D model to avoid a lot of slicing problems on the Windows system?"
 msgstr ""
 "Naprawa modelu\n"
-"Czy wiesz, że możesz naprawić uszkodzony model 3D, aby uniknąć wielu problemów z przycinaniem w systemie Windows?"
+"Czy wiesz, że możesz naprawić uszkodzony model 3D, aby uniknąć wielu problemów z cięciem w systemie Windows?"
 
 #: resources/data/hints.ini: [hint:Timelapse]
 msgid ""
@@ -21159,7 +21159,7 @@ msgid ""
 "Did you know that you can quickly orient a model so that one of its faces sits on the print bed? Select the \"Place on face\" function or press the <b>F</b> key."
 msgstr ""
 "Połóż na powierzchni\n"
-"Czy wiesz, że możesz szybko ułożyć model tak, aby Czy wiesz, że możesz szybko ustawić model tak, aby jedna z jego ścian znajdowała się na stole roboczym? Wybierz funkcję „Umieść na powierzchni” lub naciśnij <b>F</b>."
+"Czy wiesz, że możesz szybko ustawić model tak, aby jedna z jego ścian znajdowała się na stole roboczym? Wybierz funkcję „Umieść na powierzchni” lub naciśnij <b>F</b>."
 
 #: resources/data/hints.ini: [hint:Object List]
 msgid ""
@@ -21182,8 +21182,8 @@ msgid ""
 "Slicing Parameter Table\n"
 "Did you know that you can view all objects/parts on a table and change settings for each object/part?"
 msgstr ""
-"Karta parametrów dla Slicingu\n"
-" Czy wiesz, że możesz wyświetlić wszystkie obiekty/części na karcie i dostosować ustawienia dla każdego obiektu/części?"
+"Tabela parametrów cięcia\n"
+"Czy wiesz, że możesz wyświetlić wszystkie obiekty/części w tabeli i zmienić ustawienia każdego z nich?"
 
 #: resources/data/hints.ini: [hint:Split to Objects/Parts]
 msgid ""
@@ -21191,7 +21191,7 @@ msgid ""
 "Did you know that you can split a big object into small ones for easy colorizing or printing?"
 msgstr ""
 "Podziel na obiekty/części\n"
-"Czy wiesz, że możesz podzielić duży obiekt na mniejsze części, aby łatwiej przetwarzać kolory lub do druku?"
+"Czy wiesz, że możesz podzielić duży obiekt na mniejsze części, aby łatwiej je pokolorować lub wydrukować?"
 
 #: resources/data/hints.ini: [hint:Subtract a Part]
 msgid ""
@@ -21208,7 +21208,7 @@ msgid ""
 "Bambu Studio supports slicing STEP files, providing smoother results than a lower resolution STL. Give it a try!"
 msgstr ""
 "STEP\n"
-"Czy wiesz, że możesz poprawić jakość druku, krojąc plik STEP zamiast STL?\n"
+"Czy wiesz, że możesz poprawić jakość druku, tnąc plik STEP zamiast STL?\n"
 "Bambu Studio obsługuje cięcie plików STEP, co daje lepsze rezultaty w porównaniu do plików STL które są o niższej rozdzielczości. Spróbuj tego!"
 
 #: resources/data/hints.ini: [hint:Z seam location]
@@ -21349,7 +21349,7 @@ msgid ""
 "Get real throughput, not risky 'speed mode'. A print that normally takes 8 hours might drop to ~5.6 hours."
 msgstr ""
 "Drukuj do 30% szybciej (bezpiecznie)\n"
-"Uzyskaj rzeczywistą wydajność, a nie ryzykowny „tryb szybkiego druku”. Wydruk, który normalnie zajmuje 8 godzin, może skrócić się do ~5-6 godzin."
+"Uzyskaj rzeczywistą wydajność, a nie ryzykowny „tryb szybkiego druku”. Wydruk, który normalnie zajmuje 8 godzin, może skrócić się do ~5,6 godziny."
 
 #: resources/data/helio_hints.ini: [hint: Stop Wasting Precious Design Time on
 #: Tuning]
