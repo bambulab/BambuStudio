@@ -13,6 +13,8 @@
 #include <cassert>
 #include <string>
 #include <vector>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <wx/string.h>
 #include <wx/tokenzr.h>
 #include <wx/event.h>
@@ -497,6 +499,56 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
     });
 
     return m_sizer_combox;
+}
+
+wxBoxSizer *PreferencesDialog::create_item_browser_combobox(wxString title, wxWindow *parent, wxString tooltip, std::string param)
+{
+    wxBoxSizer *sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->AddSpacer(FromDIP(ITEM_LEFT_PADDING));
+    sizer->SetMinSize(wxSize(-1, FromDIP(ITEM_MIN_HEIGHT)));
+    sizer->Add(make_row_title(parent, title, FromDIP(TITLE_WIDTH), tooltip), wxSizerFlags().CenterVertical().Proportion(1).Border(wxRIGHT, FromDIP(TITLE_CONTROL_GAP)));
+
+    auto combobox = new ::ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(COMBOBOX_WIDTH), -1), 0, nullptr, wxCB_READONLY);
+    m_combobox_list[m_combobox_list.size()] = combobox;
+    combobox->SetFont(::Label::Body_13);
+    combobox->GetDropDown().SetFont(::Label::Body_13);
+    combobox->GetDropDown().SetUseContentWidth(true, true);
+    sizer->Add(combobox, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(ITEM_RIGHT_PADDING)));
+
+    // The system default, the chosen application if there is one, and an entry to choose another.
+    auto fill = [this, combobox, param]() {
+        const wxString browser = from_u8(app_config->get(param));
+        combobox->Clear();
+        combobox->Append(_L("System default"));
+        if (!browser.empty()) combobox->Append(wxFileName(browser).GetName());
+        combobox->Append(_L("Choose an app..."));
+        combobox->SetSelection(browser.empty() ? 0 : 1);
+    };
+    fill();
+
+    combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, combobox, param, fill](wxCommandEvent &e) {
+        const int selected = e.GetSelection();
+        e.Skip();
+        // After the combobox has closed and taken over the selection.
+        combobox->CallAfter([this, combobox, param, fill, selected]() {
+            if (selected == 0) {
+                app_config->set(param, "");
+            } else if (selected == int(combobox->GetCount()) - 1) {
+#ifdef _WIN32
+                const wxString folder = wxGetenv("ProgramFiles"), filter = "*.exe|*.exe";
+#elif __APPLE__
+                const wxString folder = "/Applications", filter = "*.app|*.app";
+#else
+                const wxString folder = "/usr/bin", filter = wxFileSelectorDefaultWildcardStr;
+#endif
+                wxFileDialog dialog(this, _L("Choose a browser"), folder, wxEmptyString, filter, wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+                if (dialog.ShowModal() == wxID_OK) app_config->set(param, into_u8(dialog.GetPath()));
+            }
+            app_config->save();
+            fill();
+        });
+    });
+    return sizer;
 }
 
 wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWindow *parent, wxString tooltip, std::vector<wxString> vlist)
@@ -1522,6 +1574,9 @@ wxWindow *PreferencesDialog::create_general_tab()
 
     auto item_downloads = create_item_downloads(scrolled, 50, "download_path");
 
+    auto item_store_browser = create_item_browser_combobox(_L("Browser for store links"), scrolled,
+                                                           _L("The browser that opens filaments of the print plan in the store."), "store_browser");
+
     sizer->Add(title_basic, wxSizerFlags().Expand().Border(wxTOP, FromDIP(24)));
     sizer->AddSpacer(FromDIP(8));
     auto flags = row_flags();
@@ -1542,6 +1597,7 @@ wxWindow *PreferencesDialog::create_general_tab()
         priv_row->SetToolTip(minor_restricted_tip());
     sizer->Add(priv_row, flags);
     sizer->Add(wrap_option_row(scrolled, item_downloads), flags);
+    sizer->Add(wrap_option_row(scrolled, item_store_browser), flags);
     scrolled->SetSizer(sizer);
     scrolled->FitInside();
     return scrolled;
@@ -2150,6 +2206,7 @@ void PreferencesDialog::on_reset_preferences()
         "enable_beta_version_update",
         "privacyuse",
         "download_path",
+        "store_browser",
         "webview_auto_fill",
         "associate_3mf",
         "associate_stl",

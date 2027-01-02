@@ -54,7 +54,7 @@ void open_in_store(const std::vector<std::string>& codes)
     std::thread([codes]() {
         for (const std::string& code : codes) {
             const std::string url = find_store_page(code);
-            wxGetApp().CallAfter([url]() { wxLaunchDefaultBrowser(from_u8(url)); });
+            wxGetApp().CallAfter([url]() { desktop_open_url(url, wxGetApp().app_config->get("store_browser")); });
         }
     }).detach();
 }
