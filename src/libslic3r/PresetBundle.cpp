@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <limits>
 #include <numeric>
 #include <set>
@@ -647,6 +648,7 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
     m_multi_nozzle_process_values = rhs.m_multi_nozzle_process_values;
     m_loaded_process_name         = rhs.m_loaded_process_name;
     m_loaded_process_keys         = rhs.m_loaded_process_keys;
+    m_stock_filament_costs        = rhs.m_stock_filament_costs;
 
     // Adjust Preset::vendor pointers to point to the copied vendors map.
     prints       .update_vendor_ptrs_after_copy(this->vendors);
@@ -678,6 +680,7 @@ void PresetBundle::reset(bool delete_files)
     this->obsolete_presets.printers.clear();
     this->extruder_ams_selections.clear();
     this->m_multi_nozzle_process_values.clear();
+    this->m_stock_filament_costs.clear();
 }
 
 void PresetBundle::setup_directories()
@@ -764,6 +767,11 @@ std::pair<PresetsConfigSubstitutions, std::string> PresetBundle::load_presets(Ap
     {
         PERF_TRACE("startup.preset_bundle.load_system");
         std::tie(substitutions, errors_cummulative) = this->load_system_presets_from_json(substitution_rule);
+        // Before the user presets load: a user preset that keeps its parent's price then takes the user's default.
+        // The system presets were just read again, so the remembered stock prices may be out of date.
+        m_stock_filament_costs.clear();
+        if (config.has_section(AppConfig::SECTION_FILAMENT_PRICES))
+            this->apply_filament_default_prices(config.get_section(AppConfig::SECTION_FILAMENT_PRICES));
     }
 
     // BBS load preset from user's folder, load system default if
@@ -795,6 +803,144 @@ std::pair<PresetsConfigSubstitutions, std::string> PresetBundle::load_presets(Ap
     BOOST_LOG_TRIVIAL(info) << boost::format("finished, returned substitutions %1%")%substitutions.size();
 
     return std::make_pair(std::move(substitutions), errors_cummulative);
+}
+
+// First value of a float vector option such as filament_cost, or nullopt when the preset has none.
+static std::optional<double> first_float_value(const Preset &preset, const std::string &opt_key)
+{
+    const auto *opt = preset.config.option<ConfigOptionFloats>(opt_key);
+    if (opt == nullptr || opt->values.empty())
+        return std::nullopt;
+    return opt->values.front();
+}
+
+std::string PresetBundle::format_filament_price(double price)
+{
+    // Fixed, not the formatter's default of 6 significant digits, so a large price is stored as typed.
+    std::string text = float_to_string_decimal_point(price, 6);
+    if (text.find('.') != std::string::npos) {
+        text.erase(text.find_last_not_of('0') + 1);
+        if (text.back() == '.')
+            text.pop_back();
+    }
+    return text;
+}
+
+// Whether a user preset sets filament_cost itself rather than inheriting it from its system base. Decided from
+// what its saved file holds, which is exactly what the next start loads: a user preset is saved as its differences
+// from its parent. nullopt when a file on the way to the system base cannot be read, such as a preset only in memory.
+static std::optional<bool> user_preset_sets_own(const PresetCollection &presets, const Preset &preset, const std::string &key)
+{
+    for (const Preset *p = &preset; p != nullptr && !p->is_system; p = presets.get_preset_parent(*p)) {
+        try {
+            boost::nowide::ifstream ifs(p->file);
+            if (!ifs)
+                return std::nullopt;
+            if (nlohmann::json::parse(ifs).contains(key))
+                return true;
+        } catch (const std::exception &) {
+            return std::nullopt;
+        }
+        if (p->inherits().empty())
+            break;
+    }
+    return false;
+}
+
+std::optional<double> PresetBundle::parse_filament_price(const std::string &text)
+{
+    if (text.empty())
+        return std::nullopt;
+    size_t       parsed = 0;
+    const double value  = string_to_double_decimal_point(text, &parsed);
+    if (parsed != text.size() || !std::isfinite(value) || value < 0.)
+        return std::nullopt;
+    return value;
+}
+
+bool PresetBundle::set_filament_default_price(const std::string &alias, std::optional<double> price)
+{
+    static const std::string key = "filament_cost";
+    if (alias.empty())
+        return false;
+
+    // The previous filament_cost of each system preset that changes, so that the user presets based on it can tell
+    // an inherited price from one of their own.
+    std::map<std::string, std::unique_ptr<ConfigOption>> previous;
+    std::map<std::string, double>                        target;
+    const std::deque<Preset>                            &presets = filaments.get_presets();
+    for (const Preset &preset : presets) {
+        if (!preset.is_system || preset.alias != alias)
+            continue;
+        const std::optional<double> current = first_float_value(preset, key);
+        if (!current)
+            continue;
+        double value;
+        if (price) {
+            value = *price;
+            m_stock_filament_costs.emplace(preset.name, *current);
+        } else {
+            auto stock = m_stock_filament_costs.find(preset.name);
+            if (stock == m_stock_filament_costs.end())
+                continue;
+            value = stock->second;
+            m_stock_filament_costs.erase(stock);
+        }
+        const auto *opt = preset.config.option<ConfigOptionFloats>(key);
+        if (std::all_of(opt->values.begin(), opt->values.end(), [value](double v) { return v == value; }))
+            continue;
+        previous.emplace(preset.name, std::unique_ptr<ConfigOption>(opt->clone()));
+        target.emplace(preset.name, value);
+    }
+    if (target.empty())
+        return false;
+
+    for (size_t idx = 0; idx < presets.size(); ++idx) {
+        const Preset &preset = presets[idx];
+        const Preset *base   = preset.is_system ? &preset : filaments.get_preset_base(preset);
+        if (base == nullptr || preset.is_default)
+            continue;
+        auto it = target.find(base->name);
+        if (it == target.end())
+            continue;
+        if (!preset.is_system) {
+            // Follow the user presets that inherit the price, as they would on the next start. Without a readable
+            // file, a price equal to the base's previous one counts as inherited.
+            if (const std::optional<bool> own = user_preset_sets_own(filaments, preset, key)) {
+                if (*own)
+                    continue;
+            } else {
+                const ConfigOption *opt = preset.config.option(key);
+                if (opt == nullptr || !(*opt == *previous.at(base->name)))
+                    continue;
+            }
+        }
+        filaments.set_preset_float(idx, key, it->second, true);
+    }
+    BOOST_LOG_TRIVIAL(info) << "filament default price for \"" << alias << "\": "
+                            << (price ? float_to_string_decimal_point(*price) : std::string("stock")) << ", " << target.size()
+                            << " system preset(s)";
+    return true;
+}
+
+void PresetBundle::apply_filament_default_prices(const std::map<std::string, std::string> &prices)
+{
+    for (const auto &[alias, text] : prices) {
+        const std::optional<double> price = parse_filament_price(text);
+        if (!price) {
+            BOOST_LOG_TRIVIAL(warning) << "ignoring filament default price \"" << text << "\" for \"" << alias << "\"";
+            continue;
+        }
+        this->set_filament_default_price(alias, price);
+    }
+}
+
+std::optional<double> PresetBundle::stock_filament_price(const std::string &system_preset_name) const
+{
+    auto it = m_stock_filament_costs.find(system_preset_name);
+    if (it == m_stock_filament_costs.end())
+        return std::nullopt;
+    return it->second;
 }
 
 //BBS: add function to generate differed preset for save

@@ -758,6 +758,13 @@ private:
      */
     void            update_nozzle_temperature_warnings();
 
+    // Beside the Price field of a system filament: "Use as my default" or "Restore stock price", see
+    // update_default_price_link().
+    wxStaticText*   m_default_price_link {nullptr};
+    wxSizer*        create_default_price_link(wxWindow* parent);
+    void            update_default_price_link();
+    void            on_default_price_link_clicked();
+
     std::map<std::string, wxCheckBox*> m_overrides_options;
     // Value each override held before it was unchecked, kept per extruder variant so that
     // re-checking restores the user value instead of re-seeding from the printer preset.
