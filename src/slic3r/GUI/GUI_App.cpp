@@ -3124,6 +3124,11 @@ int GUI_App::OnExit()
     if (m_minors_decisions_thread.joinable())
         m_minors_decisions_thread.join();
 
+    if (m_filament_plan_service) {
+        delete m_filament_plan_service;
+        m_filament_plan_service = nullptr;
+    }
+
     if (m_fila_manager_cloud_disp) {
         delete m_fila_manager_cloud_disp;
         m_fila_manager_cloud_disp = nullptr;
@@ -3898,6 +3903,19 @@ bool GUI_App::on_init_inner()
             m_fila_manager_cloud_disp = new wgtFilaManagerCloudDispatcher(m_fila_manager_cloud_sync,
                                                                          m_fila_manager_cloud_client);
             BOOST_LOG_TRIVIAL(info) << "Filament Manager cloud dispatcher initialized";
+        }
+        if (!m_filament_plan_service) {
+            m_filament_plan_service = new FilamentPlanService(
+                (boost::filesystem::path(data_dir()) / "filament_inventory").string(),
+                into_path(wxStandardPaths::Get().GetExecutablePath()).string(),
+                [this]() {
+                    // Hundreds of files can finish in a row: one refresh covers all of them.
+                    if (m_filament_plan_change_pending.exchange(true)) return;
+                    CallAfter([this]() {
+                        m_filament_plan_change_pending = false;
+                        if (m_on_filament_plan_changed) m_on_filament_plan_changed();
+                    });
+                });
         }
     }
 

@@ -923,6 +923,9 @@ public:
     bool force_ban_check_volume_bbox_state_with_extruder_area();
     //BBS: partplate list related functions
     PartPlateList& get_partplate_list();
+    // Stores the filament usage of the sliced plates for the print plan of the Filament Manager,
+    // under the saved project file. Does nothing while the project has unsaved changes.
+    void record_filament_usage();
     void validate_current_plate(bool& model_fits, bool& validate_error);
     //BBS: select the plate by index
     int select_plate(int plate_index, bool need_slice = false);

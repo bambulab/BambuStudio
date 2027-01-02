@@ -512,6 +512,12 @@ export function useFilamentManagerBridge() {
     return res.ok && res.value.error_code === 0;
   }, [request, setSpools, notifyCloudQueued, notifyCloudWriteFailed]);
 
+  // Payload of the response, or null when the request failed.
+  const plannerRequest = useCallback(async (action: string, payload?: Record<string, unknown>) => {
+    const res = await request<ReturnType<typeof makeBody>, BridgeResponseBody>(makeBody('planner', action, payload));
+    return res.ok && res.value.error_code === 0 ? res.value.payload : null;
+  }, [request]);
+
   const updateSpool = useCallback(async (spool: Partial<Spool>) => {
     const res = await request<ReturnType<typeof makeBody>, BridgeResponseBody>(
       makeBody('spool', 'update', spool as Record<string, unknown>)
@@ -717,6 +723,7 @@ export function useFilamentManagerBridge() {
     addSpool,
     batchAddSpool,
     batchCreateSpools,
+    plannerRequest,
     updateSpool,
     removeSpool,
     batchRemoveSpool,

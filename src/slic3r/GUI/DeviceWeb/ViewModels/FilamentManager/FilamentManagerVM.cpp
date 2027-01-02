@@ -21,11 +21,14 @@
 #include "slic3r/GUI/fila_manager/wgtFilaManagerCloudClient.h"
 #include "slic3r/GUI/fila_manager/wgtFilaManagerCloudSync.h"
 #include "slic3r/GUI/fila_manager/wgtFilaManagerCloudDispatcher.h"
+#include "slic3r/GUI/fila_manager/FilamentPlanService.h"
+#include "slic3r/GUI/I18N.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 #include <wx/app.h>
 #include <wx/colour.h>
+#include <wx/dirdlg.h>
 #include <wx/string.h>
 #include <iomanip>
 #include <sstream>
@@ -136,6 +139,7 @@ FilamentManagerVM::FilamentManagerVM()
         }
     });
 #endif
+    wxGetApp().set_on_filament_plan_changed([this]() { publish_plan(); });
     // Subscribe to dispatcher state changes so we can push reports to the web.
     if (auto* disp = wxGetApp().fila_manager_cloud_disp()) {
         disp->set_on_state_changed([this]() { publish_sync_state(); });
@@ -173,6 +177,7 @@ FilamentManagerVM::FilamentManagerVM()
 
 FilamentManagerVM::~FilamentManagerVM()
 {
+    wxGetApp().set_on_filament_plan_changed(nullptr);
 #if !BBL_RELEASE_TO_PUBLIC
     wxGetApp().set_fila_debug_sink(nullptr);
 #endif
@@ -203,6 +208,7 @@ nlohmann::json FilamentManagerVM::OnCommand(
     if (submod == "sync")          return HandleSync(action, payload);
     if (submod == "config")        return HandleConfig(action, payload);
     if (submod == "colors")        return HandleColors(action, payload);
+    if (submod == "planner")       return HandlePlanner(action, payload);
 
     return MakeResp(submod, action, -1, "unknown submod");
 }
@@ -652,6 +658,64 @@ nlohmann::json FilamentManagerVM::HandleColors(const std::string& action, const 
     }
     out["candidates"] = arr;
     return MakeResp("colors", action, 0, "", out);
+}
+
+nlohmann::json FilamentManagerVM::HandlePlanner(const std::string& action, const nlohmann::json& payload)
+{
+    FilamentPlanService* service = wxGetApp().filament_plan_service();
+    if (!service) return MakeResp("planner", action, -1, "planner not ready");
+
+    auto key = [&payload](const char* name) {
+        const nlohmann::json j = payload.value(name, nlohmann::json::object());
+        return FilamentKey{j.value("filament_id", std::string()), j.value("color", std::string())};
+    };
+
+    if (action == "add_folder") {
+        // The dialog outlives the timeout of a web request, so the result is reported afterwards.
+        wxGetApp().CallAfter([]() {
+            wxDirDialog dlg(wxGetApp().mainframe, _L("Choose a directory"), from_u8(wxGetApp().app_config->get_last_dir()),
+                            wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+            if (dlg.ShowModal() != wxID_OK) return;
+            if (auto* s = wxGetApp().filament_plan_service()) s->add_folder(into_path(dlg.GetPath()).string());
+            wxGetApp().notify_filament_plan_changed();
+        });
+        return MakeResp("planner", action, 0);
+    }
+    if (action == "remove_file")        service->remove_file(payload.value("path", std::string()));
+    else if (action == "set_copies")    service->set_copies(payload.value("path", std::string()), payload.value("copies", 0));
+    else if (action == "set_override")  service->set_override(key("from"), key("to"));
+    else if (action == "add_order")     service->add_order(payload.value("number", std::string()));
+    else if (action == "slice")         service->slice(payload.value("paths", std::vector<std::string>()));
+    else if (action == "cancel")        service->cancel_slicing();
+    else if (action != "list")          return MakeResp("planner", action, -1, "unknown action");
+    return MakeResp("planner", action, 0, "", build_plan());
+}
+
+nlohmann::json FilamentManagerVM::build_plan()
+{
+    FilamentPlanService* service = wxGetApp().filament_plan_service();
+    if (!service) return nlohmann::json::object();
+
+    if (m_color_catalog.empty())
+        m_color_catalog = load_color_catalog(data_dir() + "/system/BBL/filament/filaments_color_codes.json",
+                                             wxGetApp().app_config->get_language_code().substr(0, 2));
+
+    std::vector<StockSpool> stock;
+    for (const auto& j : build_spool_list()) {
+        const FilamentSpool spool = FilamentSpool::from_json(j);
+        if (spool.status == "archived" || spool.status == "empty" || spool.net_weight <= 0) continue;
+        stock.push_back({FilamentKey::of(spool.filament_id, spool.color_code), spool.series, spool.color_name, spool.net_weight,
+                         spool.effective_total_net_weight(), FilamentSpool::is_valid_tag_uid(spool.tag_uid), spool.colors.size() > 1});
+    }
+    nlohmann::json plan    = service->state(stock, m_color_catalog);
+    auto*          sync    = wxGetApp().fila_manager_cloud_sync();
+    plan["missing_spools"] = sync ? sync->missing_spools() : 0;
+    return plan;
+}
+
+void FilamentManagerVM::publish_plan()
+{
+    if (m_bridge) m_bridge->ReportMsg(MakeResp("planner", "list", 0, "", build_plan()));
 }
 
 void FilamentManagerVM::OnSysColorChanged()
