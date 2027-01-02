@@ -232,17 +232,15 @@ void GLGizmoPainterBase::render_cursor_circle(const Transform3d& trafo) const
     const auto view_matrix = camera.get_view_matrix_for_billboard();
     const auto& proj_matrix = camera.get_projection_matrix();
 
-    // The billboard circle is sized for the orbit target and drawn at near+0.10.
-    // The paint disk sits on the hit, perpendicular to the view. In perspective,
-    // match that disk's on-screen radius: scale by (near + 0.10) / (gui_scale * hit_depth).
+    // Match the on-screen radius of the paint disk at the depth of the hit.
     float cursor_radius = m_cursor_radius;
     if (camera.get_type() == Camera::EType::Perspective) {
         const Vec3d  world_hit = trafo * m_rr.hit.cast<double>();
         const double hit_depth = -(camera.get_view_matrix() * world_hit).z();
         const double gui_scale = camera.get_gui_scale();
-        const double near_z    = camera.get_near_z();
-        if (hit_depth > 1e-4 && gui_scale > 1e-8 && near_z > 1e-8)
-            cursor_radius = float(m_cursor_radius * (near_z + 0.10) / (gui_scale * hit_depth));
+        const double billboard_depth = -view_matrix.translation().z();
+        if (hit_depth > 1e-4 && gui_scale > 1e-8 && billboard_depth > 1e-8)
+            cursor_radius = float(m_cursor_radius * billboard_depth / (gui_scale * hit_depth));
     }
 
     Transform3d model_matrix{ Transform3d::Identity() };

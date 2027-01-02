@@ -3613,6 +3613,12 @@ void MainFrame::init_menubar_as_editor()
             viewMenu->Check(wxID_CAMERA_PERSPECTIVE + camera_id_base, true);
         else
             viewMenu->Check(wxID_CAMERA_ORTHOGONAL + camera_id_base, true);
+        Bind(wxEVT_UPDATE_UI, [](wxUpdateUIEvent& evt) {
+            evt.Check(wxGetApp().app_config->get_bool("use_perspective_camera"));
+        }, perspective_item->GetId());
+        Bind(wxEVT_UPDATE_UI, [](wxUpdateUIEvent& evt) {
+            evt.Check(!wxGetApp().app_config->get_bool("use_perspective_camera"));
+        }, orthogonal_item->GetId());
         viewMenu->AppendSeparator();
         append_menu_check_item(
             viewMenu, wxID_ANY, _L("Show 3D Navigator"), _L("Show 3D navigator in Prepare and Preview scene"),

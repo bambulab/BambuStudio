@@ -5,6 +5,7 @@
 #include "libslic3r/Frustum.hpp"
 #include "3DScene.hpp"
 #include <array>
+#include <optional>
 
 namespace Slic3r {
 namespace GUI {
@@ -24,6 +25,8 @@ struct Camera
     static double FrustrumZMargin;
     static double MaxFovDeg;
     static double ZoomUnit;
+    static constexpr float MinFocalLengthMm = 14.0f;
+    static constexpr float MaxFocalLengthMm = 150.0f;
 
     enum class EType : unsigned char
     {
@@ -60,9 +63,11 @@ private:
     double m_zoom{ 1.0 };
     // Distance between camera position and camera target measured along the camera Z axis
     double m_distance{ DefaultDistance };
+    std::optional<double> m_distance_before_dolly;
+    std::optional<double> m_focal_length_mm;
     double m_gui_scale{ 1.0 };
 
-    std::array<int, 4> m_viewport;
+    std::array<int, 4> m_viewport{};
     Transform3d m_view_matrix{ Transform3d::Identity() };
     // We are calculating the rotation part of the m_view_matrix from m_view_rotation.
     Eigen::Quaterniond m_view_rotation{ 1.0, 0.0, 0.0, 0.0 };
@@ -100,7 +105,7 @@ public:
     double get_inv_zoom() const { assert(m_zoom != 0.0); return 1.0 / m_zoom; }
     double calc_zoom_from_delta(double delta_zoom) const { return m_zoom / (1.0 - std::max(std::min(delta_zoom, 4.0), -4.0) * ZoomUnit); }
     void update_zoom(double delta_zoom) { set_zoom(calc_zoom_from_delta(delta_zoom)); }
-    void set_zoom(double zoom);
+    void set_zoom(double zoom, bool dolly = false);
 
     const BoundingBoxf3& get_scene_box() const { return m_scene_box; }
     void set_scene_box(const BoundingBoxf3& box) { m_scene_box = box; }
@@ -130,6 +135,9 @@ public:
     const std::pair<double, double>& get_z_range() const { return m_frustrum_zs; }
 
     double get_fov() const;
+    double get_focal_length_mm() const;
+    void set_focal_length_mm(double focal_length);
+    bool has_fixed_focal_length() const { return m_focal_length_mm.has_value(); }
 
     void apply_viewport(int x, int y, unsigned int w, unsigned int h);
     // Calculates and applies the projection matrix tighting the frustrum z range around the given box.
@@ -174,11 +182,15 @@ public:
 
 private:
     // returns tight values for nearZ and farZ plane around the given bounding box
-    // the camera MUST be outside of the bounding box in eye coordinate of the given box
     std::pair<double, double> calc_tight_frustrum_zs_around(const BoundingBoxf3& box);
+    bool allows_close_view() const;
+    double min_near_z() const;
+    double focal_length_in_pixels() const;
+    void frame_at_zoom(const Vec3d& target, double zoom, const BoundingBoxf3& box);
     double calc_zoom_to_bounding_box_factor(const BoundingBoxf3& box, double margin_factor = DefaultZoomToBoxMarginFactor) const;
-    double calc_zoom_to_volumes_factor(const GLVolumePtrs& volumes, Vec3d& center, double margin_factor = DefaultZoomToVolumesMarginFactor) const;
+    double calc_zoom_to_volumes_factor(const GLVolumePtrs& volumes, Vec3d& center, BoundingBoxf3& box, double margin_factor) const;
     void   set_distance(double distance);
+    void   reset_dolly();
 
     void set_default_orientation();
     void set_iso_orientation(ViewAngleType va_type = ViewAngleType::Iso);

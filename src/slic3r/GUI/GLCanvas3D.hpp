@@ -353,6 +353,8 @@ class GLCanvas3D
             int move_volume_idx;
             bool move_requires_threshold;
             Point move_start_threshold_position_2D;
+            std::optional<Point> orbit_start;
+            std::optional<Vec3d> orbit_target;
 
         public:
             Drag();
@@ -1400,7 +1402,7 @@ private:
     BoundingBoxf3 _max_bounding_box(bool include_gizmos, bool include_bed_model, bool include_plates, bool volumes_limit_to_expand_plate) const;
 
     void _zoom_to_box(const BoundingBoxf3& box, double margin_factor = DefaultCameraZoomToBoxMarginFactor);
-    void _update_camera_zoom(double target_zoom, const Point& anchor);
+    void _update_camera_zoom(double target_zoom, const Point& anchor, bool dolly = false);
     // Selection bbox center, else current plate center. Nullopt if neither is available.
     std::optional<Vec3d> _get_camera_orbit_target() const;
     bool _allow_canvas_drag_move() const;
