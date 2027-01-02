@@ -353,3 +353,22 @@ TEST_CASE("Face neighbors of a face that repeats a vertex", "[its]")
     CHECK(its_face_neighbors(its) == expected);
     CHECK(its_face_neighbors_par(its) == expected);
 }
+
+TEST_CASE("Face neighbors of a mesh large enough to build in parallel", "[its]")
+{
+    // The meshes above are smaller than one TBB task. This one has about 20,000 vertices, so the
+    // work is split. Every face is there twice, so each edge has two faces running it each way.
+    // Pairing the lowest-numbered faces first keeps each copy of the sphere to itself.
+    indexed_triangle_set its = its_make_sphere(10., 2 * PI / 200.);
+    std::vector<Vec3i> expected = its_face_neighbors(its);
+
+    const auto faces  = its.indices;
+    const int  offset = int(faces.size());
+    its.indices.insert(its.indices.end(), faces.begin(), faces.end());
+    for (int i = 0; i < offset; ++i)
+        expected.emplace_back(expected[i] + Vec3i(offset, offset, offset));
+
+    // Not CHECK(a == b): a failure would print every face.
+    CHECK((its_face_neighbors(its) == expected));
+    CHECK((its_face_neighbors_par(its) == expected));
+}
