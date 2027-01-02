@@ -62,9 +62,9 @@ if (SLIC3R_GUI)
 
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         set (wxWidgets_CONFIG_OPTIONS "--toolkit=gtk${SLIC3R_GTK}")
-        find_package(wxWidgets 3.2 REQUIRED COMPONENTS base core adv html gl aui net media webview richtext xml)
+        find_package(wxWidgets 3.4 REQUIRED COMPONENTS base core adv html gl aui net media webview richtext xml)
     else ()
-        find_package(wxWidgets 3.2 REQUIRED COMPONENTS html adv gl core base webview aui net media richtext xml)
+        find_package(wxWidgets 3.4 REQUIRED COMPONENTS html adv gl core base webview aui net media richtext xml)
     endif ()
 
     if(UNIX)

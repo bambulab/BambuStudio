@@ -368,6 +368,8 @@ wxString edge_runtime_version()
 class WebViewEdge : public wxWebViewEdge
 {
 public:
+    using wxWebViewEdge::wxWebViewEdge;
+
     ~WebViewEdge()
     {
         UnsubscribeProcessFailed();
@@ -942,6 +944,9 @@ private:
 
 class WebViewWebKit : public wxWebViewWebKit
 {
+public:
+    using wxWebViewWebKit::wxWebViewWebKit;
+
     ~WebViewWebKit() override
     {
         RemoveScriptMessageHandler("wx");
@@ -1135,6 +1140,9 @@ wxString WebView::BuildEdgeUserDataPath()
 
 void on_webview_evt(wxWebView *webview)
 {
+    // wxWidgets blocks downloads by default since 3.4.
+    webview->Bind(wxEVT_WEBVIEW_DOWNLOAD_REQUESTED, [](wxWebViewEvent &e) { e.Allow(); });
+
     webview->Bind(wxEVT_WEBVIEW_NAVIGATING, [webview](wxWebViewEvent &e) {
         if (e.GetURL() == "about:blank") {
             e.Skip();
@@ -1266,8 +1274,6 @@ wxWebView *WebView::CreateWebView(wxWindow *parent, wxString const &url, wxStrin
 #ifdef __WIN32__
     enable_default_webview2_cdp_for_internal_builds();
 
-    WebViewEdge* edgeView = new WebViewEdge;
-    wxWebView*   webView  = edgeView;
     const wxString user_data_path = BuildEdgeUserDataPath();
     if (!user_data_path_usable(user_data_path)) {
         if (!creation_fault)
@@ -1276,14 +1282,18 @@ wxWebView *WebView::CreateWebView(wxWindow *parent, wxString const &url, wxStrin
                     Slic3r::GUI::WebViewTraceLogger::Fields().Add(
                         "path", Slic3r::GUI::WebViewTraceLogger::SanitizeText(user_data_path)));
     }
-    webView->SetUserDataPathOption(user_data_path);
+    wxWebViewConfiguration config = wxWebView::NewConfiguration(wxWebViewBackendEdge);
+    config.SetDataPath(user_data_path);
+    WebViewEdge* edgeView = new WebViewEdge(config);
+    wxWebView*   webView  = edgeView;
 #elif defined(__WXOSX__)
-    wxWebView *webView = new WebViewWebKit;
+    wxWebViewConfiguration config = wxWebView::NewConfiguration(wxWebViewBackendWebKit);
     // Local Studio pages need no persistent WebKit storage, so keep them off
     // the default data store, which a second Studio instance cannot open.
     // Must run before Create(): the data store is fixed at configuration time.
     if (IsStudioLocalWebPage(url2, name))
-        webView->SetNonPersistentWebsiteDataStore(true);
+        config.EnablePersistentStorage(false);
+    wxWebView *webView = new WebViewWebKit(config);
 #else
     auto webView = wxWebView::New();
 #endif
@@ -1353,18 +1363,10 @@ wxWebView *WebView::CreateWebView(wxWindow *parent, wxString const &url, wxStrin
         auto addScriptMessageHandler = [] (wxWebView *webView) {
             Slic3r::GUI::wxGetApp().set_adding_script_handler(true);
 
-#ifdef __WXOSX__
-            // On some macOS systems, calling AddScriptMessageHandler triggers an internal synchronous operation that freezes the GUI and prevents the application from returning to the main event loop.
-            if (!webView->AddScriptMessageHandler("wx", false))
-                log_webview(Slic3r::GUI::WebViewTraceLogger::Stage::L0_BACKEND, webView->GetName(),
-                            "script_message_handler_failed", {},
-                            Slic3r::GUI::WebViewTraceLogger::Severity::Warning);
-#else
             if (!webView->AddScriptMessageHandler("wx"))
                 log_webview(Slic3r::GUI::WebViewTraceLogger::Stage::L0_BACKEND, webView->GetName(),
                             "script_message_handler_failed", {},
                             Slic3r::GUI::WebViewTraceLogger::Severity::Warning);
-#endif
 
             Slic3r::GUI::wxGetApp().set_adding_script_handler(false);
         };
