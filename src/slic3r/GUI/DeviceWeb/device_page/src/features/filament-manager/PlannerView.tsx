@@ -4,7 +4,7 @@ import useStore from '../../store/AppStore';
 import { OrderDialog } from './OrderDialog';
 import { SpoolColorChip } from './SpoolColorChip';
 import { buildOrderedSpools } from './orderSpools';
-import { FileGrams, FileStatus, PlanLibrary } from './PlanLibrary';
+import { FileGrams, FileName, PlanLibrary } from './PlanLibrary';
 import { BUTTON, PRIMARY_BUTTON, INPUT, TD, TH, chipColors, choiceLabel, grams, keyOf } from './plannerUi';
 import type { BridgeResponseBody, Spool } from './types';
 import type { OrderLine, Plan, PlanFile, PlanKey, PlanSource } from './plannerTypes';
@@ -177,8 +177,7 @@ function FileRow({ file, onCopies }: { file: PlanFile; onCopies: (copies: number
   return (
     <tr data-testid="planned-file">
       <td className={TD} title={file.path}>
-        <div className="break-words">{file.name}</div>
-        <FileStatus file={file} />
+        <FileName file={file} />
       </td>
       <td className={TD}>{file.usage.length > 0 && <FileGrams file={file} />}</td>
       <td className={TD}>

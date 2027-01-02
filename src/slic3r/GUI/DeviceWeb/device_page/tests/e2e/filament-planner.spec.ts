@@ -95,7 +95,7 @@ test.describe('filament planner', () => {
     const rows = page.getByTestId('library-row');
     await expect(rows).toHaveCount(5);
     await expect(page.getByTestId('planned-file')).toHaveCount(2);
-    await expect(rows.filter({ hasText: 'Gengar' })).toContainText('Sliced with a warning: G-code outside');
+    await expect(rows.filter({ hasText: 'Gengar' }).getByRole('img', { name: 'G-code outside of the printable area' })).toBeVisible();
     await expect(rows.getByTitle('PLA Silk · Gilded Rose').locator('span span')).toHaveCount(2); // both colors
     await expect(rows.filter({ hasText: 'Onix' })).toContainText('File not found');
     await expect(rows.filter({ hasText: 'Batman' })).toContainText('In plan');

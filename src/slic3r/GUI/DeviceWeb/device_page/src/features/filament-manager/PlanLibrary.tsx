@@ -80,8 +80,7 @@ function LibraryRow({ file, choices, busy, run }: { file: PlanFile; choices: Map
   return (
     <tr data-testid="library-row">
       <td className={TD} title={file.path}>
-        <div className="break-words">{file.name}</div>
-        <FileStatus file={file} />
+        <FileName file={file} />
         <div className="flex flex-wrap gap-x-2 text-fm-text-secondary">
           {file.usage.map((u) => {
             // Supports are listed without a color.
@@ -117,7 +116,8 @@ export function FileGrams({ file }: { file: PlanFile }) {
   return <>{grams(file.usage.reduce((sum, u) => sum + u.grams, 0))}</>;
 }
 
-export function FileStatus({ file }: { file: PlanFile }) {
+// The name, with what keeps the file from being planned or printed as it is.
+export function FileName({ file }: { file: PlanFile }) {
   const { t } = useTranslation();
   const status = {
     ready: '',
@@ -127,10 +127,14 @@ export function FileStatus({ file }: { file: PlanFile }) {
     failed: `${t('Failed')}: ${file.error}`,
     missing_file: t('File not found'),
   }[file.status];
+  const warning = file.warning && `${t('The grams are counted, but check this before you print:')}\n${file.warning.trim()}`;
   return (
     <>
+      <div className="break-words">
+        {file.name}
+        {warning && <span role="img" className="ml-1 text-fm-warning cursor-help" title={warning} aria-label={warning}>⚠&#xFE0E;</span>}
+      </div>
       {status && <div className={file.status === 'failed' ? 'text-fm-danger' : 'text-fm-text-detail'}>{status}</div>}
-      {file.warning && <div className="text-fm-warning whitespace-pre-line line-clamp-2" title={file.warning}>{t('Sliced with a warning')}: {file.warning.trim()}</div>}
     </>
   );
 }
