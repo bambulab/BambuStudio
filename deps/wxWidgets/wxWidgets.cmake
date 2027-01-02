@@ -20,8 +20,9 @@ endif ()
 # wx 3.2+ needs its git submodules (pcre, etc.). ExternalProject clones them by
 # default when GIT_REPOSITORY is set; do not pass GIT_SUBMODULES "" here.
 #
-# Pin to bambulab/wxWidgets#11 tip (bambu-3.2.12-1 / upstream v3.2.12 merge).
-# When that PR merges, replace the SHA with tag bambu-3.2.12-1 on bambulab.
+# Pin to bambulab/wxWidgets#11 tip (upstream v3.2.12 merge plus the fork's later fixes).
+# When that PR merges, replace the SHA with a new tag, bambu-3.2.12-2, and drop GIT_CONFIG.
+# The tag bambu-3.2.12-1 predates those later fixes.
 bambustudio_add_cmake_project(wxWidgets
     GIT_REPOSITORY "https://github.com/bambulab/wxWidgets"
     GIT_TAG cb6d8aee3e27f5b0c2a96f40a665ef6483b90033
