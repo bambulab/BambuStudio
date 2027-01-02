@@ -24,7 +24,9 @@ endif ()
 # When that PR merges, replace the SHA with tag bambu-3.2.12-1 on bambulab.
 bambustudio_add_cmake_project(wxWidgets
     GIT_REPOSITORY "https://github.com/bambulab/wxWidgets"
-    GIT_TAG 37c2df9da3fc72d17d1907d03d917913424b2083
+    GIT_TAG cb6d8aee3e27f5b0c2a96f40a665ef6483b90033
+    # The commit is only on the pull request's ref, which git clone does not fetch by default.
+    GIT_CONFIG "remote.origin.fetch=+refs/pull/11/head:refs/remotes/origin/pr-11"
     DEPENDS ${PNG_PKG} ${ZLIB_PKG} ${EXPAT_PKG} ${TIFF_PKG} ${JPEG_PKG}
     CMAKE_ARGS
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5
