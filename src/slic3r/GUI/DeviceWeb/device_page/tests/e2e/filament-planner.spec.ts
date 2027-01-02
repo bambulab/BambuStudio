@@ -12,6 +12,11 @@ const PLAN = {
   files: [
     file('/prints/models/Batman.3mf', { copies: 10, usage: [usage('GFA00', '#FCC403', 28.2), usage('GFA00', '#000000', 35.9)] }),
     file('/prints/models/Boo.3mf', { status: 'needs_slicing', copies: 1 }),
+    file('/prints/toys/Star.3mf', { copies: 1, usage: [usage('GFL99', '#FFC800', 500)] }),
+    file('/prints/toys/Duck.3mf', { copies: 2, usage: [usage('GFL99', '#FFC800', 150)] }),
+    file('/prints/toys/Bee.3mf', { copies: 1, usage: [usage('GFL99', '#FFC800', 100)] }),
+    file('/prints/toys/Sun.3mf', { copies: 1, usage: [usage('GFL99', '#FFC800', 52)] }),
+    file('/prints/toys/Half.3mf', { status: 'incomplete', copies: 1, usage: [usage('GFL99', '#FFC800', 900)] }),
     file('/prints/models/Broken.3mf', { status: 'failed', error: 'Found an object partly outside the plate' }),
     file('/prints/pokemon/Gengar.3mf', { warning: 'G-code outside of the printable area', usage: [usage('GFA00', '#5E43B7', 93.8), usage('GFA05', '#FF9425', 12)] }),
     file('/prints/pokemon/Onix.3mf', { status: 'missing_file', usage: [usage('GFA00', '#8E9089', 120)] }),
@@ -91,6 +96,16 @@ test.describe('filament planner', () => {
     ]);
   });
 
+  test('shows which files use each color', async ({ page }) => {
+    const uses = page.getByTestId('planner-row').first().getByRole('list', { name: 'Used by' });
+    await expect(uses.nth(0).getByRole('listitem')).toHaveText(['Batman × 10 · 282 g']);
+    // The biggest first, without the file that is not in the totals.
+    await expect(uses.nth(1).getByRole('listitem')).toHaveText(['Star · 500 g', 'Duck × 2 · 300 g', 'Bee · 100 g', 'Show all 4 files']);
+    await page.screenshot({ path: test.info().outputPath('files.png') });
+    await uses.nth(1).getByRole('button', { name: 'Show all 4 files' }).click();
+    await expect(uses.nth(1).getByRole('listitem')).toHaveText(['Star · 500 g', 'Duck × 2 · 300 g', 'Bee · 100 g', 'Sun · 52 g', 'Show fewer']);
+  });
+
   test('opens filaments in the store', async ({ page }) => {
     await page.getByRole('button', { name: 'Open in store PLA Matte · Charcoal' }).click();
     await page.getByRole('button', { name: 'Open all needed in store' }).click(); // only the short one
@@ -99,20 +114,20 @@ test.describe('filament planner', () => {
 
   test('finds sliced files and adds them to the plan', async ({ page }) => {
     const rows = page.getByTestId('library-row');
-    await expect(rows).toHaveCount(5);
-    await expect(page.getByTestId('planned-file')).toHaveCount(2);
+    await expect(rows).toHaveCount(10);
+    await expect(page.getByTestId('planned-file')).toHaveCount(7);
     await expect(rows.filter({ hasText: 'Gengar' }).getByRole('img', { name: 'G-code outside of the printable area' })).toBeVisible();
     await expect(rows.getByTitle('PLA Silk · Gilded Rose').locator('span span')).toHaveCount(2); // both colors
     await expect(rows.filter({ hasText: 'Onix' })).toContainText('File not found');
     await expect(rows.filter({ hasText: 'Batman' })).toContainText('In plan');
 
     await page.getByRole('button', { name: /^.*models/ }).first().click();
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(7);
     await page.getByRole('button', { name: /^.*models/ }).first().click();
 
-    await page.getByRole('button', { name: 'Slice missing files (2)' }).click();
+    await page.getByRole('button', { name: 'Slice missing files (3)' }).click();
     await page.getByRole('button', { name: 'Slice Boo.3mf' }).click();
-    await expect.poll(() => sent(page, 'slice')).toEqual([{ paths: ['/prints/models/Boo.3mf', '/prints/models/Broken.3mf'] }, { paths: ['/prints/models/Boo.3mf'] }]);
+    await expect.poll(() => sent(page, 'slice')).toEqual([{ paths: ['/prints/models/Boo.3mf', '/prints/toys/Half.3mf', '/prints/models/Broken.3mf'] }, { paths: ['/prints/models/Boo.3mf'] }]);
 
     await page.getByLabel('Search sliced files').fill('pokemon GEN');
     await expect(rows).toHaveCount(1);

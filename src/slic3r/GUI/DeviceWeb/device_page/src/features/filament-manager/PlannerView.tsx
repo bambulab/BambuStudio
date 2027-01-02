@@ -139,8 +139,10 @@ export function PlannerView({ request, onCreateSpools }: Props) {
                             <SpoolColorChip {...chipColors(row)} size={18} />{choiceLabel(row)}
                           </div>
                           {row.sources.map((source) => (
-                            <SourceMatch key={keyOf(source)} source={source} target={row} choices={plan.choices}
-                              onChange={(to) => void replace([source], to)} />
+                            <div key={keyOf(source)}>
+                              <SourceMatch source={source} target={row} choices={plan.choices} onChange={(to) => void replace([source], to)} />
+                              <SourceFiles source={source} files={planned} />
+                            </div>
                           ))}
                           {row.similar && (
                             <div className="flex items-center gap-2 mt-1 text-fm-text-secondary">
@@ -204,6 +206,37 @@ function FileRow({ file, onCopies }: { file: PlanFile; onCopies: (copies: number
           onClick={() => onCopies(0)}>×</button>
       </td>
     </tr>
+  );
+}
+
+// The planned files that use a project color, the biggest use first.
+function SourceFiles({ source, files }: { source: PlanSource; files: PlanFile[] }) {
+  const { t } = useTranslation();
+  const [all, setAll] = useState(false);
+  const uses = files.flatMap((file) => {
+    if (file.status === 'incomplete') return []; // not in the totals either
+    // Supports are planned without a color.
+    const one = file.usage.filter((u) => u.filament_id === source.filament_id && (!source.color || u.color === source.color))
+      .reduce((sum, u) => sum + u.grams, 0);
+    return one > 0 ? [{ file, one, total: one * file.copies }] : [];
+  }).sort((a, b) => b.total - a.total);
+  const SHOWN = 3;
+
+  return (
+    <ul className="list-none m-0 mt-1 p-0 pl-4 text-fm-text-secondary" aria-label={t('Used by')}>
+      {(all ? uses : uses.slice(0, SHOWN)).map(({ file, one, total }) => (
+        <li key={file.path} title={`${file.path}\n${t('One copy')}: ${grams(one)}`}>
+          {file.name.replace(/\.3mf$/i, '')}{file.copies > 1 && ` × ${file.copies}`} · {grams(total)}
+        </li>
+      ))}
+      {uses.length > SHOWN && (
+        <li>
+          <button type="button" className="bg-transparent border-none p-0 text-xs text-fm-brand cursor-pointer" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? t('Show fewer') : t('Show all {{n}} files', { n: uses.length })}
+          </button>
+        </li>
+      )}
+    </ul>
   );
 }
 
