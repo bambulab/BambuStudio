@@ -104,6 +104,7 @@ public:
                                      const std::vector<std::string> &value_list,
                                      const std::vector<wxString>    &tooltip_list = {},
                                      std::function<void(int)>        callback     = nullptr);
+    wxBoxSizer *create_item_browser_combobox(wxString title, wxWindow *parent, wxString tooltip, std::string param);
     wxBoxSizer *create_item_region_combobox(wxString title, wxWindow *parent, wxString tooltip, std::vector<wxString> vlist);
     wxBoxSizer *create_item_language_combobox(wxString title, wxWindow *parent, wxString tooltip, int padding_left, std::string param, std::vector<const wxLanguageInfo *> vlist);
     wxBoxSizer *create_item_loglevel_combobox(wxString title, wxWindow *parent, wxString tooltip, std::vector<wxString> vlist);

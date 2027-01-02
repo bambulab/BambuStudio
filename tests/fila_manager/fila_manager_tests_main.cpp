@@ -10,6 +10,21 @@
 #include <catch_main.hpp>
 
 #include "slic3r/GUI/fila_manager/wgtFilaManagerStore.h"
+#include "slic3r/GUI/fila_manager/FilamentPlanner.h"
+#include "slic3r/GUI/fila_manager/wgtFilaManagerCloudSync.h"
+#include "slic3r/GUI/fila_manager/FilamentPlanService.h"
+#include "slic3r/GUI/fila_manager/FilamentStore.h"
+#include "slic3r/GUI/fila_manager/FilamentUsageCache.h"
+#include "libslic3r/miniz_extension.hpp"
+#include "libslic3r/Utils.hpp"
+
+#include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <thread>
 
 using namespace Slic3r::GUI;
 
@@ -525,4 +540,345 @@ TEST_CASE("STUDIO-18355 (PULL): cloud response with empty colors keeps top-level
     auto s = mirror_cloud_json_to_spool_colour_subset(cloud_resp);
     CHECK(s.color_code == "#0000FF");
     CHECK(s.colors.empty());
+}
+
+// ---------------------------------------------------------------------------
+// Print plan: usage cache and planner
+// ---------------------------------------------------------------------------
+
+namespace {
+
+struct PlanDir
+{
+    boost::filesystem::path path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("fila-plan-%%%%-%%%%");
+    PlanDir() { boost::filesystem::create_directories(path / "models"); }
+    ~PlanDir() { boost::filesystem::remove_all(path); }
+
+    std::string file(const std::string& name) const { return (path / "models" / name).string(); }
+    std::string write(const std::string& name, const std::string& content) const
+    {
+        boost::nowide::ofstream(file(name)) << content;
+        return file(name);
+    }
+    // A 3mf with the two settings files the planner reads.
+    std::string write_3mf(const std::string& name, const std::string& slice_info, const std::string& model_settings) const
+    {
+        mz_zip_archive zip;
+        mz_zip_zero_struct(&zip);
+        REQUIRE(Slic3r::open_zip_writer(&zip, file(name)));
+        mz_zip_writer_add_mem(&zip, "Metadata/slice_info.config", slice_info.data(), slice_info.size(), MZ_DEFAULT_COMPRESSION);
+        mz_zip_writer_add_mem(&zip, "Metadata/model_settings.config", model_settings.data(), model_settings.size(), MZ_DEFAULT_COMPRESSION);
+        mz_zip_writer_finalize_archive(&zip);
+        REQUIRE(Slic3r::close_zip_writer(&zip));
+        return file(name);
+    }
+};
+
+const PlateUsage ONE_PLATE = {{1, {{"GFA00", "PLA", "#FF0000", 100.}}}};
+
+StockSpool spool(const std::string& id, const std::string& color, double grams, bool rfid = true)
+{
+    return {FilamentKey::of(id, color), "PLA", "", grams, 1000., rfid, false};
+}
+
+const PlanRow& only(const std::vector<PlanRow>& rows)
+{
+    REQUIRE(rows.size() == 1);
+    return rows.front();
+}
+
+} // namespace
+
+TEST_CASE("Usage cache follows the content of the file", "[fila_manager][plan]")
+{
+    PlanDir           dir;
+    const std::string cache_path = (dir.path / "usage_cache.json").string();
+    const std::string a          = dir.write("a.3mf", "first");
+    std::string       md5;
+    {
+        FilamentUsageCache cache(cache_path);
+        REQUIRE(cache.known_checksum(a).empty());
+        md5 = cache.checksum(a);
+        REQUIRE_FALSE(md5.empty());
+        cache.record(md5, {{1}, ONE_PLATE, {{1, "too close"}}});
+    }
+
+    FilamentUsageCache cache(cache_path); // survives a restart
+    REQUIRE(cache.known_checksum(a) == md5);
+    REQUIRE(cache.find(md5)->complete());
+    REQUIRE(cache.find(md5)->warnings.at(1) == "too close");
+    cache.record(md5, {{1}, ONE_PLATE, {}}); // sliced again without a problem
+    REQUIRE(cache.find(md5)->warnings.empty());
+
+    const std::string b = dir.file("b.3mf");
+    boost::filesystem::rename(a, b);
+    REQUIRE(cache.find(cache.checksum(b))->totals().front().grams == Approx(100.));
+
+    dir.write("b.3mf", "edited content");
+    REQUIRE(cache.known_checksum(b).empty());
+    REQUIRE_FALSE(cache.find(cache.checksum(b)).has_value());
+}
+
+TEST_CASE("A file with an unsliced plate is incomplete", "[fila_manager][plan]")
+{
+    PlanDir           dir;
+    const std::string slice_info = R"(<config><plate><metadata key="index" value="1"/>
+        <filament id="1" tray_info_idx="GFA00" type="PLA" color="#ff0000" used_m="1" used_g="12.5"/></plate></config>)";
+    const std::string plate1 = R"(<plate><metadata key="plater_id" value="1"/><model_instance/></plate>)";
+    const std::string plate2 = R"(<plate><metadata key="plater_id" value="2"/><model_instance/></plate>)";
+    const std::string empty2 = R"(<plate><metadata key="plater_id" value="2"/></plate>)";
+
+    const auto full = FilamentUsageCache::read_sliced_3mf(dir.write_3mf("full.3mf", slice_info, "<config>" + plate1 + empty2 + "</config>"));
+    REQUIRE(full->complete());
+    REQUIRE(full->totals().front().color == "#FF0000");
+    REQUIRE(full->totals().front().grams == Approx(12.5));
+
+    REQUIRE_FALSE(FilamentUsageCache::read_sliced_3mf(dir.write_3mf("part.3mf", slice_info, "<config>" + plate1 + plate2 + "</config>"))->complete());
+    REQUIRE_FALSE(FilamentUsageCache::read_sliced_3mf(dir.write_3mf("none.3mf", "<config/>", "<config>" + plate1 + "</config>")).has_value());
+}
+
+TEST_CASE("Plan compares need with opened and unopened spools", "[fila_manager][plan]")
+{
+    const std::vector<PlanDemand> demand = {{{{"GFA00", "PLA", "#FF0000", 100.}}, 10}};
+
+    const auto enough = plan_filament(demand, {spool("GFA00", "#FF0000FF", 100), spool("GFA00", "#FF0000FF", 1000, false)}, {}, {});
+    REQUIRE(only(enough).needed == Approx(1050.));
+    REQUIRE(only(enough).opened == Approx(100.));
+    REQUIRE(only(enough).unopened == Approx(1000.));
+    REQUIRE(only(enough).spools_to_order == 0);
+
+    const auto shortage = plan_filament(demand, {spool("GFA00", "#FF0000FF", 100)}, {}, {});
+    REQUIRE(only(shortage).short_by == Approx(950.));
+    REQUIRE(only(shortage).spools_to_order == 1);
+}
+
+TEST_CASE("Plan matches colors", "[fila_manager][plan]")
+{
+    auto need = [](const std::string& id, const std::string& color) { return std::vector<PlanDemand>{{{{id, "PLA", color, 10.}}, 1}}; };
+    const std::vector<CatalogColor> catalog = load_color_catalog(std::string(TEST_DATA_DIR) + "/../../resources/profiles/BBL/filament/filaments_color_codes.json", "en");
+    REQUIRE(catalog.size() > 300);
+
+    // The official filament is ordered. A similar spool is only mentioned.
+    const PlanRow black = only(plan_filament(need("GFA00", "#000000"), {spool("GFA01", "#000000", 4799)}, catalog, {}));
+    REQUIRE(black.key == FilamentKey::of("GFA00", "#000000"));
+    REQUIRE(black.spools_to_order == 1);
+    REQUIRE(black.similar->key.filament_id == "GFA01");
+    REQUIRE(black.similar->grams == Approx(4799));
+    REQUIRE_FALSE(only(plan_filament(need("GFA00", "#000000"), {spool("GFA00", "#000000", 500), spool("GFA01", "#000000", 500)}, catalog, {})).similar.has_value());
+
+    // A color that isn't official becomes the closest one of the same material.
+    const PlanRow red = only(plan_filament(need("GFA00", "#FF0000"), with_official_colors({spool("GFA00", "#C12E1E", 500)}, catalog), catalog, {}));
+    REQUIRE(red.key == FilamentKey::of("GFA00", "#C12E1F"));
+    REQUIRE(red.color_name == "Red");
+    REQUIRE(red.opened == Approx(500)); // although the AMS reported a slightly different color
+
+    // Generic PLA becomes PLA Basic or Matte, Basic when both have the color.
+    REQUIRE(only(plan_filament(need("GFL99", "#000000"), {spool("GFL99", "#000000", 500)}, catalog, {})).key.filament_id == "GFA00");
+    // Materials of other makers are compared with what is owned.
+    REQUIRE(only(plan_filament(need("GFX99", "#FF0000"), {spool("GFX99", "#F80505", 500)}, catalog, {})).spools_to_order == 0);
+    REQUIRE(only(plan_filament(need("GFX99", "#FF0000"), {spool("GFX99", "#0000FF", 500)}, catalog, {})).key.color == "#FF0000");
+
+    // Multi color filaments are recognized by their first color, but never stand in for a close one.
+    const PlanRow rose = only(plan_filament(need("GFA05", "#FF9425"), {}, catalog, {}));
+    REQUIRE(rose.color_name == "Gilded Rose");
+    REQUIRE(rose.colors == std::vector<std::string>{"#FF9425", "#C16784"});
+    REQUIRE(rose.color_type == 1);
+    REQUIRE(only(plan_filament(need("GFA00", "#9CDBDA"), {}, catalog, {})).colors.empty());
+    REQUIRE(only(plan_filament(need("GFA05", "#0047BB"), {}, catalog, {})).color_name == "Midnight Blaze / Neon City");
+
+    // A choice made by hand wins.
+    const FilamentKey matte  = FilamentKey::of("GFA01", "#000000");
+    const PlanRow     forced = only(plan_filament(need("GFA00", "#000000"), {spool("GFA01", "#000000", 500)}, catalog, {{FilamentKey::of("GFA00", "#000000"), matte}}));
+    REQUIRE(forced.key == matte);
+    REQUIRE(forced.spools_to_order == 0);
+
+    // Supports are matched by material only.
+    const auto support = plan_filament({{{{"GFS05", "PLA-S", "#800080", 10.}}, 1}}, {spool("GFS05", "#00000000", 250)}, {}, {});
+    REQUIRE(only(support).opened == Approx(250.));
+
+    // Support for PLA/PETG stands in for Support for PLA, unless that is owned too. Other supports do not.
+    const std::vector<PlanDemand> pla_support = {{{{"GFS02", "PLA-S", "#FFFFFF", 10.}}, 1}};
+    REQUIRE(only(plan_filament(pla_support, {spool("GFS05", "#00000000", 250)}, {}, {})).spools_to_order == 0);
+    REQUIRE(only(plan_filament(pla_support, {spool("GFS05", "#00000000", 250), spool("GFS02", "#00000000", 250)}, {}, {})).key.filament_id == "GFS02");
+    REQUIRE(only(plan_filament(pla_support, {spool("GFS03", "#00000000", 250)}, {}, {})).spools_to_order == 1);
+}
+
+TEST_CASE("Plan service plans files of a folder and keeps its settings", "[fila_manager][plan]")
+{
+    PlanDir           dir;
+    const std::string models = (dir.path / "models").string();
+    const std::string path   = dir.write("a.3mf", "not sliced");
+    {
+        FilamentPlanService service(dir.path.string(), "", []() {});
+        service.add_folder(models);
+        REQUIRE(service.state({}, {})["files"][0]["status"] == "reading");
+        service.wait_idle();
+        REQUIRE(service.state({}, {})["files"][0]["status"] == "needs_slicing");
+        REQUIRE(service.state({}, {})["missing_files"] == 0); // not planned yet
+        service.set_copies(path, 2);
+        REQUIRE(service.state({}, {})["missing_files"] == 1);
+
+        service.record_plates(path, {1, 2}, ONE_PLATE);
+        service.wait_idle();
+        REQUIRE(service.state({}, {})["files"][0]["status"] == "incomplete");
+        service.record_plates(path, {1, 2}, {{2, {{"GFA00", "PLA", "#FF0000", 50.}}}});
+        service.wait_idle();
+        REQUIRE(service.add_order("123"));
+
+        // Every store code of a support leads to the same choice.
+        const auto choices = service.state({spool("GFS05", "#00000000", 250)}, {{FilamentKey::of("GFS05", "#FFFFFF"), "Support", "Nature", "65102"},
+                                                                                {FilamentKey::of("GFS05", "#000000"), "Support", "Black", "65103"}})["choices"];
+        REQUIRE(choices.size() == 1);
+        REQUIRE(choices[0]["codes"] == nlohmann::json({"65102", "65103"}));
+        REQUIRE(choices[0]["owned"] == true);
+    }
+    FilamentPlanService  service(dir.path.string(), "", []() {});
+    const nlohmann::json state = service.state({}, {});
+    REQUIRE(state["files"][0]["status"] == "ready");
+    REQUIRE(state["files"][0]["copies"] == 2);
+    REQUIRE(state["rows"][0]["needed"].get<double>() == Approx(2 * 150 * 1.05));
+    REQUIRE_FALSE(service.add_order("123"));
+}
+
+TEST_CASE("Sliced files stay in the plan library", "[fila_manager][plan]")
+{
+    PlanDir           dir;
+    const std::string a = dir.write("a.3mf", "first"), b = dir.write("b.3mf", "second");
+    auto names = [](const nlohmann::json& state) {
+        std::vector<std::string> out;
+        for (const auto& f : state["files"]) out.push_back(f["name"]);
+        return out;
+    };
+    {
+        FilamentPlanService service(dir.path.string(), "", []() {});
+        service.record_plates(a, {1}, ONE_PLATE);
+        service.record_plates(b, {1}, ONE_PLATE);
+        service.wait_idle();
+        nlohmann::json state = service.state({}, {});
+        REQUIRE(names(state) == std::vector<std::string>{"a.3mf", "b.3mf"});
+        REQUIRE(state["rows"].empty()); // nothing is planned until it is added
+        service.set_copies(a, 1);
+        service.set_copies(b, 1);
+        REQUIRE(service.state({}, {})["rows"][0]["needed"].get<double>() == Approx(200 * 1.05));
+        service.remove_file(b);
+        REQUIRE(boost::filesystem::exists(b));
+    }
+    FilamentPlanService service(dir.path.string(), "", []() {});
+    REQUIRE(names(service.state({}, {})) == std::vector<std::string>{"a.3mf"});
+    service.record_plates(b, {1}, ONE_PLATE);
+    service.wait_idle();
+    nlohmann::json state = service.state({}, {});
+    REQUIRE(names(state) == std::vector<std::string>{"a.3mf", "b.3mf"});
+    REQUIRE(state["files"][1]["copies"] == 0);
+
+    // A deleted file keeps its usage.
+    boost::filesystem::remove(a);
+    state = service.state({}, {});
+    REQUIRE(state["files"][0]["status"] == "missing_file");
+    REQUIRE(state["missing_files"] == 0);
+    REQUIRE(state["rows"][0]["needed"].get<double>() == Approx(100 * 1.05));
+
+    // An edited one loses it.
+    dir.write("b.3mf", "edited content");
+    service.state({}, {});
+    service.wait_idle();
+    state = service.state({}, {});
+    REQUIRE(state["files"][1]["status"] == "needs_slicing");
+    REQUIRE(state["files"][1]["usage"].empty());
+}
+
+TEST_CASE("Cloud spools are collected from all pages", "[fila_manager][cloud]")
+{
+    auto page = [](int first, int last, int total) {
+        nlohmann::json hits = nlohmann::json::array();
+        for (int id = first; id <= last; ++id) hits.push_back({{"id", id}});
+        return nlohmann::json{{"total", total}, {"hits", hits}};
+    };
+    nlohmann::json all   = nlohmann::json::array();
+    int            total = 0;
+    REQUIRE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(1, 20, 35)));
+    REQUIRE_FALSE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(21, 35, 35)));
+    REQUIRE(all.size() == 35);
+
+    // The same page again must not loop.
+    all = nlohmann::json::array();
+    REQUIRE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(1, 20, 35)));
+    REQUIRE_FALSE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(1, 20, 35)));
+    REQUIRE(all.size() == 20);
+    REQUIRE(total == 35);
+}
+
+TEST_CASE("The store's search page leads to the product", "[fila_manager][store]")
+{
+    const std::string store = "https://store.bambulab.com";
+    REQUIRE(store_product_url(R"(<a href="/en/products/x2d">X2D</a> <a href="/en/products/pla-matte?id=40489681846408">PLA Matte</a>)") ==
+            store + "/products/pla-matte?id=40489681846408");
+    // Single spools come before bundles.
+    REQUIRE(store_product_url(R"("/products/pla-matte-pack-sale?id=1" "/products/pla-matte?id=2")") == store + "/products/pla-matte?id=2");
+    REQUIRE(store_product_url(R"("/products/pla-matte-pack-sale?id=1")") == store + "/products/pla-matte-pack-sale?id=1");
+    REQUIRE(store_product_url(R"("/products/x2d")").empty());
+}
+
+// Asks the real store, so it only runs on request.
+TEST_CASE("Filaments are found in the store", "[.][store_online]")
+{
+    const std::string store = "https://store.bambulab.com";
+    REQUIRE(find_store_page("11300") == store + "/products/pla-matte?id=40489681846408");
+    REQUIRE(find_store_page("11101").rfind(store + "/products/pla-matte?id=", 0) == 0);
+    REQUIRE(find_store_page("00000") == store + "/collections/bambu-lab-3d-printer-filament?q=00000");
+}
+
+// Slices real projects, so it only runs on request:
+//   PLAN_STUDIO=<Studio binary> PLAN_PROJECTS=<folder with 3mf files> fila_manager_tests "[slicing]"
+TEST_CASE("Plan service slices missing files", "[.][slicing]")
+{
+    const char* studio   = std::getenv("PLAN_STUDIO");
+    const char* projects = std::getenv("PLAN_PROJECTS");
+    REQUIRE(studio);
+    REQUIRE(projects);
+
+    auto statuses = [](const nlohmann::json& state) {
+        std::map<std::string, std::string> out;
+        for (const auto& f : state["files"]) {
+            out[f["name"]] = f["status"];
+            std::cout << f["name"] << " " << f["status"] << " " << f["error"] << f["warning"] << "\n";
+            for (const auto& u : f["usage"]) std::cout << "    " << u["filament_id"] << " " << u["color"] << " " << u["grams"] << " g\n";
+        }
+        return out;
+    };
+    auto checksums = [projects]() {
+        std::map<std::string, std::string> out;
+        for (boost::filesystem::directory_iterator it(projects), end; it != end; ++it) {
+            std::string name = it->path().string();
+            Slic3r::bbl_calc_md5(name, out[name]);
+        }
+        return out;
+    };
+    const auto before = checksums();
+
+    PlanDir             dir;
+    FilamentPlanService service(dir.path.string(), studio, []() {});
+    service.add_folder(projects);
+    service.state({}, {});
+    service.wait_idle();
+    const nlohmann::json     unsliced = service.state({}, {});
+    std::vector<std::string> paths;
+    for (const auto& f : unsliced["files"]) paths.push_back(f["path"]);
+    REQUIRE_FALSE(paths.empty());
+
+    service.slice(paths);
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    const auto cancel_start = std::chrono::steady_clock::now();
+    service.cancel_slicing();
+    service.wait_idle();
+    REQUIRE(std::chrono::steady_clock::now() - cancel_start < std::chrono::seconds(5));
+    for (const auto& [name, status] : statuses(service.state({}, {}))) REQUIRE(status != "failed");
+
+    service.slice(paths);
+    service.wait_idle();
+    for (const auto& [name, status] : statuses(service.state({}, {}))) REQUIRE(status == "ready");
+    REQUIRE(checksums() == before);
+
+    service.slice(paths);
+    REQUIRE_FALSE(service.state({}, {})["job"]["running"].get<bool>());
 }

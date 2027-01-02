@@ -278,6 +278,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetHints.hpp
     GUI/GUI.cpp
     GUI/GUI.hpp
+    Utils/Browsers.cpp
+    Utils/Browsers.hpp
     GUI/GUI_Init.cpp
     GUI/GUI_Init.hpp
     GUI/GUI_Preview.cpp

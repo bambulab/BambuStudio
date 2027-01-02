@@ -13,6 +13,8 @@
 #include <cassert>
 #include <string>
 #include <vector>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <wx/string.h>
 #include <wx/tokenzr.h>
 #include <wx/event.h>
@@ -21,6 +23,7 @@
 #include "OG_CustomCtrl.hpp"
 #include "fila_manager/wgtFilaManagerFeature.h"
 #include "slic3r/GUI/Widgets/Label.hpp"
+#include "slic3r/Utils/Browsers.hpp"
 #include "slic3r/GUI/Widgets/TextTabbar.hpp"
 #include "wx/graphics.h"
 
@@ -497,6 +500,65 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
     });
 
     return m_sizer_combox;
+}
+
+wxBoxSizer *PreferencesDialog::create_item_browser_combobox(wxString title, wxWindow *parent, wxString tooltip, std::string param)
+{
+    wxBoxSizer *sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->AddSpacer(FromDIP(ITEM_LEFT_PADDING));
+    sizer->SetMinSize(wxSize(-1, FromDIP(ITEM_MIN_HEIGHT)));
+    sizer->Add(make_row_title(parent, title, FromDIP(TITLE_WIDTH), tooltip), wxSizerFlags().CenterVertical().Proportion(1).Border(wxRIGHT, FromDIP(TITLE_CONTROL_GAP)));
+
+    auto combobox = new ::ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(COMBOBOX_WIDTH), -1), 0, nullptr, wxCB_READONLY);
+    m_combobox_list[m_combobox_list.size()] = combobox;
+    combobox->SetFont(::Label::Body_13);
+    combobox->GetDropDown().SetFont(::Label::Body_13);
+    combobox->GetDropDown().SetUseContentWidth(true, true);
+    sizer->Add(combobox, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(ITEM_RIGHT_PADDING)));
+
+    // The system default, the installed browsers, another chosen application if there is one, and an entry to choose one.
+    auto fill = [this, combobox, param, installed = installed_browsers()]() {
+        std::vector<Browser> entries = installed;
+        const std::string    chosen  = app_config->get(param);
+        entries.insert(entries.begin(), {into_u8(_L("System default")), ""});
+        const std::string name  = into_u8(wxFileName(from_u8(chosen)).GetName());
+        auto              entry = std::find_if(entries.begin(), entries.end(), [&](const Browser &b) { return b.id == chosen || b.name == name; });
+        boost::system::error_code ec;
+        if (entry == entries.end() && boost::filesystem::exists(chosen, ec)) entry = entries.insert(entry, {name, chosen});
+        // Links open in the default browser when the chosen one was removed.
+        const int selected = entry == entries.end() ? 0 : int(entry - entries.begin());
+
+        combobox->Clear();
+        for (const Browser &b : entries) combobox->Append(from_u8(b.name));
+        combobox->Append(_L("Choose an app..."));
+        combobox->SetSelection(selected);
+        return entries;
+    };
+    auto entries = std::make_shared<std::vector<Browser>>(fill());
+
+    combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, combobox, param, fill, entries](wxCommandEvent &e) {
+        const int selected = e.GetSelection();
+        e.Skip();
+        // After the combobox has closed and taken over the selection.
+        combobox->CallAfter([this, param, fill, entries, selected]() {
+            if (selected < int(entries->size())) {
+                app_config->set(param, (*entries)[selected].id);
+            } else {
+#ifdef _WIN32
+                const wxString folder = wxGetenv("ProgramFiles"), filter = "*.exe|*.exe";
+#elif __APPLE__
+                const wxString folder = "/Applications", filter = "*.app|*.app";
+#else
+                const wxString folder = "/usr/bin", filter = wxFileSelectorDefaultWildcardStr;
+#endif
+                wxFileDialog dialog(this, _L("Choose a browser"), folder, wxEmptyString, filter, wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+                if (dialog.ShowModal() == wxID_OK) app_config->set(param, into_u8(dialog.GetPath()));
+            }
+            app_config->save();
+            *entries = fill();
+        });
+    });
+    return sizer;
 }
 
 wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWindow *parent, wxString tooltip, std::vector<wxString> vlist)
@@ -1522,6 +1584,9 @@ wxWindow *PreferencesDialog::create_general_tab()
 
     auto item_downloads = create_item_downloads(scrolled, 50, "download_path");
 
+    auto item_store_browser = create_item_browser_combobox(_L("Browser for store links"), scrolled,
+                                                           _L("The browser that opens filaments of the print plan in the store."), "store_browser");
+
     sizer->Add(title_basic, wxSizerFlags().Expand().Border(wxTOP, FromDIP(24)));
     sizer->AddSpacer(FromDIP(8));
     auto flags = row_flags();
@@ -1542,6 +1607,7 @@ wxWindow *PreferencesDialog::create_general_tab()
         priv_row->SetToolTip(minor_restricted_tip());
     sizer->Add(priv_row, flags);
     sizer->Add(wrap_option_row(scrolled, item_downloads), flags);
+    sizer->Add(wrap_option_row(scrolled, item_store_browser), flags);
     scrolled->SetSizer(sizer);
     scrolled->FitInside();
     return scrolled;
@@ -2150,6 +2216,7 @@ void PreferencesDialog::on_reset_preferences()
         "enable_beta_version_update",
         "privacyuse",
         "download_path",
+        "store_browser",
         "webview_auto_fill",
         "associate_3mf",
         "associate_stl",

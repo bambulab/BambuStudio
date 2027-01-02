@@ -8243,6 +8243,7 @@ int CLI::run(int argc, char **argv)
                                     slice_time[TIME_EXPORT_GCODE] = export_gcode_time;
                                     BOOST_LOG_TRIVIAL(info) << "export_gcode finished: time_using_cache update to " << slice_time[TIME_USING_CACHE] << " secs.";
 
+                                    int plate_error = 0;
                                     if (gcode_result && gcode_result->gcode_check_result.error_code) {
                                         if (gcode_result->gcode_check_result.error_code == (1 << 11))
                                             BOOST_LOG_TRIVIAL(warning)
@@ -8253,24 +8254,29 @@ int CLI::run(int argc, char **argv)
                                                                      << gcode_result->gcode_check_result.error_code << std::endl;
                                         //found gcode error
                                         if (gcode_result->gcode_check_result.error_code & 0b1100) {
-                                            record_exit_reson(outfile_dir, CLI_GCODE_PATH_OUTSIDE, index + 1, cli_errors[CLI_GCODE_PATH_OUTSIDE], sliced_info);
-                                            flush_and_exit(CLI_GCODE_PATH_OUTSIDE);
+                                            plate_error = CLI_GCODE_PATH_OUTSIDE;
                                         }
                                         else if (gcode_result->gcode_check_result.error_code & 0b10000) {
-                                            record_exit_reson(outfile_dir, CLI_GCODE_IN_WRAPPING_DETECT_AREA, index + 1, cli_errors[CLI_GCODE_IN_WRAPPING_DETECT_AREA], sliced_info);
-                                            flush_and_exit(CLI_GCODE_IN_WRAPPING_DETECT_AREA);
+                                            plate_error = CLI_GCODE_IN_WRAPPING_DETECT_AREA;
                                         }
                                         else if (gcode_result->gcode_check_result.error_code & 0b00011) {
-                                            record_exit_reson(outfile_dir, CLI_GCODE_PATH_IN_UNPRINTABLE_AREA, index + 1, cli_errors[CLI_GCODE_PATH_IN_UNPRINTABLE_AREA], sliced_info);
-                                            flush_and_exit(CLI_GCODE_PATH_IN_UNPRINTABLE_AREA);
+                                            plate_error = CLI_GCODE_PATH_IN_UNPRINTABLE_AREA;
                                         }
                                     }
 
                                     if (gcode_result && gcode_result->filament_printable_reuslt.has_value()) {
                                         //found gcode error
                                         BOOST_LOG_TRIVIAL(error) << "plate " << index + 1 << ": found some filament unprintable on current bed- "<< gcode_result->filament_printable_reuslt.plate_name << std::endl;
-                                        record_exit_reson(outfile_dir, CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER, index + 1, cli_errors[CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER], sliced_info);
-                                        flush_and_exit(CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER);
+                                        if (plate_error == 0) plate_error = CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER;
+                                    }
+
+                                    if (plate_error != 0) {
+                                        if (!no_check) {
+                                            record_exit_reson(outfile_dir, plate_error, index + 1, cli_errors[plate_error], sliced_info);
+                                            flush_and_exit(plate_error);
+                                        }
+                                        // Reported with the plate; its result is kept.
+                                        sliced_plate_info.warning_message = cli_errors[plate_error];
                                     }
 
                                     //outfile_final = (dynamic_cast<Print*>(print))->print_statistics().finalize_output_path(outfile);

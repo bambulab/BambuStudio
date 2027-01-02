@@ -5,6 +5,9 @@
 #include "slic3r/GUI/DeviceWeb/IViewModel.hpp"
 #include <nlohmann/json.hpp>
 #include <string>
+#include <vector>
+
+#include "slic3r/GUI/fila_manager/FilamentPlanner.h"
 
 namespace Slic3r { namespace GUI {
 
@@ -42,12 +45,15 @@ private:
     // FilamentColorCodeQuery so the front-end never has to hardcode the
     // preset color palette / color names.
     nlohmann::json HandleColors(const std::string& action, const nlohmann::json& payload);
+    nlohmann::json HandlePlanner(const std::string& action, const nlohmann::json& payload);
 
     // Data builders (migrated from wgtFilaManagerPanel)
     nlohmann::json build_spool_list();
     nlohmann::json build_preset_options();
     nlohmann::json build_machine_list();
     nlohmann::json build_ams_data();
+    nlohmann::json build_plan();
+    void           publish_plan();
 
     // Cloud state helpers
     nlohmann::json build_sync_state() const;
@@ -80,6 +86,8 @@ private:
     // Only touched on the wx UI thread (dispatcher callbacks are UI-thread
     // CallAfter), so no locking is needed.
     int m_pending_pull_added_hint = 0;
+
+    std::vector<CatalogColor> m_color_catalog; // loaded on first use
 };
 
 }} // namespace Slic3r::GUI

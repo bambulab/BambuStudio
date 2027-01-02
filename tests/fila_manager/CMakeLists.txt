@@ -5,6 +5,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 
 add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests_main.cpp
+    browsers_tests.cpp
 )
 
 target_link_libraries(${_TEST_NAME}_tests test_gui)
@@ -17,4 +18,4 @@ if (WIN32)
     # bambustudio_copy_dlls(${_TEST_NAME}_tests <config> <postfix> <out>)
 endif()
 
-add_test(${_TEST_NAME}_tests ${_TEST_NAME}_tests "${CATCH_EXTRA_ARGS} exclude:[NotWorking]")
+add_test(${_TEST_NAME}_tests ${_TEST_NAME}_tests ${CATCH_EXTRA_ARGS})

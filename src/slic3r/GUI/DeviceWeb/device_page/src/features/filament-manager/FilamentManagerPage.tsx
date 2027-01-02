@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import useStore from '../../store/AppStore';
 import { useFilamentManagerBridge } from './useFilamentManagerBridge';
 import { SpoolTable } from './SpoolTable';
+import { PlannerView } from './PlannerView';
 import { AddEditDialog } from './AddEditDialog';
 import { DetailDialog } from './DetailDialog';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -13,7 +14,7 @@ import { DebugLogPanel } from './DebugLogPanel';
 import type { Spool, MachineItem, AmsData } from './types';
 import './filament-manager.css';
 
-type TabMode = 'all' | 'ams';
+type TabMode = 'all' | 'ams' | 'plan';
 // 列表筛选项（label ↔ 本地字段 ↔ 云端字段）：
 //   Brand         brand          filamentVendor
 //   Material Type series         filamentName   （完整名，PLA Basic / Support For PA/PET）
@@ -39,7 +40,7 @@ function spoolSearchText(spool: Spool): string {
 export function FilamentManagerPage() {
   const { t } = useTranslation();
   const {
-    init, addSpool, batchAddSpool, batchCreateSpools, updateSpool,
+    init, addSpool, batchAddSpool, batchCreateSpools, plannerRequest, updateSpool,
     removeSpool, batchRemoveSpool,
     fetchMachines, requestMachinePushall, fetchAmsData,
     fetchPresets,
@@ -359,7 +360,7 @@ export function FilamentManagerPage() {
               <div className="flex items-center gap-4">
                 {/* Tabs */}
                 <div className={`flex gap-2 ${!isLoggedIn ? 'opacity-40 pointer-events-none' : ''}`}>
-                  {(['all', 'ams'] as const).map((tb) => (
+                  {(['all', 'ams', 'plan'] as const).map((tb) => (
                     <div
                       key={tb}
                       data-testid={`filament-tab-${tb}`}
@@ -367,7 +368,7 @@ export function FilamentManagerPage() {
                       className={`px-[10px] py-1 h-7 rounded-md cursor-pointer text-xs text-fm-text-secondary flex items-center transition-colors duration-150 hover:bg-fm-hover ${tab === tb ? 'bg-fm-input text-fm-text-strong' : ''}`}
                       onClick={() => setTab(tb)}
                     >
-                      {tb === 'all' ? t('All') : t('In Printer')}
+                      {tb === 'all' ? t('All') : tb === 'ams' ? t('In Printer') : t('Plan')}
                     </div>
                   ))}
                 </div>
@@ -375,7 +376,7 @@ export function FilamentManagerPage() {
                 <div className="w-px h-[11px] bg-fm-border" />
 
                 {/* Filters */}
-                <div className={`flex gap-2 ${!isLoggedIn ? 'opacity-40 pointer-events-none' : ''}`}>
+                <div className={`flex gap-2 ${tab === 'plan' ? 'invisible' : ''} ${!isLoggedIn ? 'opacity-40 pointer-events-none' : ''}`}>
                   {(['brand', 'series'] as const).map((fk) => (
                     <div key={fk} style={{ position: 'relative' }}>
                       <div
@@ -408,7 +409,7 @@ export function FilamentManagerPage() {
               </div>
 
               <div className="flex items-center gap-4">
-                <div className={`flex items-center gap-1 bg-fm-inner2 rounded-md px-2 h-[30px] w-[200px] ${!isLoggedIn ? 'opacity-40' : ''}`}>
+                <div className={`flex items-center gap-1 bg-fm-inner2 rounded-md px-2 h-[30px] w-[200px] ${tab === 'plan' ? 'invisible' : ''} ${!isLoggedIn ? 'opacity-40' : ''}`}>
                   <svg className="text-fm-text-detail shrink-0" width="14" height="14" viewBox="0 0 14 14" fill="none">
                     <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.2" />
                     <path d="M9.5 9.5L13 13" stroke="currentColor" strokeWidth="1.2" />
@@ -493,7 +494,7 @@ export function FilamentManagerPage() {
               </div>
 
               {/* Selection action bar — sole batch-delete entry point for F6.3. */}
-              {canBatchDelete && (
+              {canBatchDelete && tab !== 'plan' && (
                 <div className="flex items-center justify-between shrink-0 bg-[rgba(224,64,64,0.08)] border border-fm-danger/60 rounded-lg px-4 py-2">
                   <div className="flex items-center gap-2 text-fm-danger text-sm">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="shrink-0">
@@ -533,6 +534,8 @@ export function FilamentManagerPage() {
                   <p className="m-0 text-[15px] leading-[22px] text-fm-text-strong">{t('Not signed in — no data available')}</p>
                   <p className="m-0 text-xs leading-[19px] text-fm-text-detail">{t('Please sign in to view your filament library.')}</p>
                 </div>
+              ) : tab === 'plan' ? (
+                <PlannerView request={plannerRequest} onCreateSpools={batchCreateSpools} />
               ) : (
                 <SpoolTable
                   spools={filtered}

@@ -10618,6 +10618,16 @@ public:
 
     wxTimer                     background_process_timer;
 
+    // What each plate (by index) was sliced from, to tell on save whether its result still describes
+    // the project. PartPlate::is_slice_result_valid() is not enough: an edit clears it with a delay,
+    // and only for the current plate.
+    struct SlicedState
+    {
+        size_t             snapshot_time;
+        DynamicPrintConfig config;
+    };
+    std::map<int, SlicedState>  sliced_states;
+
     std::string                 label_btn_export;
     std::string                 label_btn_send;
 
@@ -17775,6 +17785,14 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     // mesh stats per plate + GPU/OpenGL info
     if (!has_error && !evt.cancelled() && evt.success()) {
         track_slice_mesh_stat();
+        if (PartPlate* plate = this->background_process.get_current_plate()) {
+            // An edit that waits for the background process is not part of this result.
+            if (q->is_background_process_update_scheduled())
+                sliced_states.erase(plate->get_index());
+            else
+                sliced_states[plate->get_index()] = {m_undo_redo_stack_main.active_snapshot_time(), wxGetApp().preset_bundle->full_config()};
+        }
+        q->record_filament_usage();
         if (this->printer_technology == ptFFF) {
             update_mixed_sublayer_variable_layer_warning();
             update_inactive_filament_change_warning();
@@ -24684,6 +24702,39 @@ bool Plater::is_project_dirty() const
     return p->is_project_dirty() || !p->up_to_date(false, false);
 }
 bool Plater::is_presets_dirty() const { return p->is_presets_dirty(); }
+
+void Plater::record_filament_usage()
+{
+    FilamentPlanService* service = wxGetApp().filament_plan_service();
+    const wxString       file    = get_project_filename(".3mf");
+    if (!service || file.IsEmpty() || printer_technology() != ptFFF || is_project_dirty()) return;
+
+    const DynamicPrintConfig config = wxGetApp().preset_bundle->full_config();
+    const auto*              ids    = config.option<ConfigOptionStrings>("filament_ids");
+    const auto*              colors = config.option<ConfigOptionStrings>("filament_colour");
+    const auto*              types  = config.option<ConfigOptionStrings>("filament_type");
+    if (!ids || !colors || !types) return;
+    auto value_at = [](const ConfigOptionStrings* option, int index) {
+        return index >= 0 && index < int(option->values.size()) ? option->values[index] : std::string();
+    };
+
+    std::set<int> expected;
+    PlateUsage    plates;
+    for (PartPlate* plate : get_partplate_list().get_plate_list()) {
+        if (!plate->has_printable_instances()) continue;
+        const int index = plate->get_index() + 1;
+        expected.insert(index);
+        if (!plate->is_slice_result_valid() || !plate->get_slice_result()) continue;
+        const auto sliced = p->sliced_states.find(plate->get_index());
+        if (sliced == p->sliced_states.end() || sliced->second.config != config ||
+            p->undo_redo_stack_main().has_real_change_from(sliced->second.snapshot_time)) continue;
+        PlateData data;
+        data.parse_filament_info(plate->get_slice_result());
+        for (const FilamentInfo& info : data.slice_filaments_info)
+            plates[index].push_back({value_at(ids, info.id), value_at(types, info.id), normalize_usage_color(value_at(colors, info.id)), info.used_g});
+    }
+    service->record_plates(into_path(file).string(), expected, plates);
+}
 void Plater::set_plater_dirty(bool is_dirty) { p->set_plater_dirty(is_dirty); }
 void Plater::mark_project_dirty()
 {
@@ -25223,6 +25274,8 @@ int Plater::save_project(bool saveAs)
 
     wxGetApp().update_saved_preset_from_current_preset();
     reset_project_dirty_after_save();
+    // Saving changes the checksum of the file, so results sliced before the save are stored again.
+    record_filament_usage();
     try {
         json j;
         boost::uintmax_t size = boost::filesystem::file_size(into_path(filename));
