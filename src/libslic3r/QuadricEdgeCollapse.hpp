@@ -1,9 +1,12 @@
+#pragma once
+
 // paper: https://people.eecs.berkeley.edu/~jrs/meshpapers/GarlandHeckbert2.pdf
 // sum up: https://users.csc.calpoly.edu/~zwood/teaching/csc570/final06/jseeba/
 // inspiration: https://github.com/sp4cerat/Fast-Quadric-Mesh-Simplification
 
 #include <cstdint>
 #include <functional>
+#include <vector>
 #include "TriangleMesh.hpp"
 
 namespace Slic3r {
@@ -18,11 +21,16 @@ namespace Slic3r {
 /// Output: Last used ErrorValue to collapse edge</param>
 /// <param name="throw_on_cancel">Could stop process of calculation.</param>
 /// <param name="statusfn">Give a feed back to user about progress. Values 1 - 100</param>
+/// <param name="src_face">Optional. On entry ignored (resized here). On return, size equals
+/// its.indices.size() and src_face[i] is the index of the surviving face in the mesh as it
+/// was before this call. Used by paint transfer to keep each output face in its source
+/// connected component. Null skips the bookkeeping.</param>
 void its_quadric_edge_collapse(
     indexed_triangle_set &    its,
     uint32_t                  triangle_count  = 0,
     float *                   max_error       = nullptr,
     std::function<void(void)> throw_on_cancel = nullptr,
-    std::function<void(int)>  statusfn        = nullptr);
+    std::function<void(int)>  statusfn        = nullptr,
+    std::vector<int32_t> *    src_face        = nullptr);
 
 } // namespace Slic3r
