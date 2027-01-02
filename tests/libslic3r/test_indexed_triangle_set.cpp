@@ -309,3 +309,66 @@ TEST_CASE("Simplified cube should not be empty.", "[its]")
     its_quadric_edge_collapse(its, wanted_count, &max_error);
     CHECK(!its.indices.empty());
 }
+
+TEST_CASE("Face neighbors of an edge shared by three faces", "[its]")
+{
+    // Faces 0, 1 and 2 share the edge (0, 1). Face 0 runs it 0 -> 1, faces 1 and 2 run it
+    // 1 -> 0, so either could pair with face 0. The index pairs it with the lower one, face 1,
+    // and leaves face 2's edge open, whether it is built in parallel or not.
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.5f, 1.f, 0.f}, {0.5f, -1.f, 0.f}, {0.5f, 0.f, 1.f}};
+    its.indices  = {{0, 1, 2}, {1, 0, 3}, {1, 0, 4}};
+
+    const std::vector<Vec3i> seq = its_face_neighbors(its);
+    const std::vector<Vec3i> par = its_face_neighbors_par(its);
+    CHECK(par == seq);
+
+    CHECK(seq[0] == Vec3i(1, -1, -1));
+    CHECK(seq[1] == Vec3i(0, -1, -1));
+    CHECK(seq[2] == Vec3i(-1, -1, -1));
+}
+
+TEST_CASE("Face neighbors of an edge shared by four faces", "[its]")
+{
+    // Faces 0 and 3 run the shared edge 0 -> 1, faces 1 and 2 run it 1 -> 0. The first pair is
+    // (0, 1), which leaves face 2 for face 3.
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.5f, 1.f, 0.f}, {0.5f, -1.f, 0.f}, {0.5f, 0.f, 1.f}, {0.5f, 0.f, -1.f}};
+    its.indices  = {{0, 1, 2}, {1, 0, 3}, {1, 0, 4}, {0, 1, 5}};
+
+    const std::vector<Vec3i> expected = {{1, -1, -1}, {0, -1, -1}, {3, -1, -1}, {2, -1, -1}};
+    CHECK(its_face_neighbors(its) == expected);
+    CHECK(its_face_neighbors_par(its) == expected);
+}
+
+TEST_CASE("Face neighbors of a face that repeats a vertex", "[its]")
+{
+    // Face 0 runs the edge (0, 1) both ways, so it pairs with face 1 and with face 2, and both
+    // point back at it.
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.5f, 1.f, 0.f}, {0.5f, -1.f, 0.f}};
+    its.indices  = {{0, 0, 1}, {1, 0, 2}, {0, 1, 3}};
+
+    const std::vector<Vec3i> expected = {{-1, 1, 2}, {0, -1, -1}, {0, -1, -1}};
+    CHECK(its_face_neighbors(its) == expected);
+    CHECK(its_face_neighbors_par(its) == expected);
+}
+
+TEST_CASE("Face neighbors of a mesh large enough to build in parallel", "[its]")
+{
+    // The meshes above are smaller than one TBB task. This one has about 20,000 vertices, so the
+    // work is split. Every face is there twice, so each edge has two faces running it each way.
+    // Pairing the lowest-numbered faces first keeps each copy of the sphere to itself.
+    indexed_triangle_set its = its_make_sphere(10., 2 * PI / 200.);
+    std::vector<Vec3i> expected = its_face_neighbors(its);
+
+    const auto faces  = its.indices;
+    const int  offset = int(faces.size());
+    its.indices.insert(its.indices.end(), faces.begin(), faces.end());
+    for (int i = 0; i < offset; ++i)
+        expected.emplace_back(expected[i] + Vec3i(offset, offset, offset));
+
+    // Not CHECK(a == b): a failure would print every face.
+    CHECK((its_face_neighbors(its) == expected));
+    CHECK((its_face_neighbors_par(its) == expected));
+}
