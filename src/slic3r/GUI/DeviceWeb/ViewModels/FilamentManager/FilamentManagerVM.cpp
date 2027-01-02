@@ -23,6 +23,7 @@
 #include "slic3r/GUI/fila_manager/wgtFilaManagerCloudDispatcher.h"
 #include "slic3r/GUI/fila_manager/FilamentPlanService.h"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
@@ -37,6 +38,20 @@
 namespace Slic3r { namespace GUI {
 
 namespace {
+
+// Opens the store page of each filament, found by its color code such as "10501". The store picks
+// the region. Its links can't carry a quantity or fill the cart.
+void open_in_store(const std::vector<std::string>& codes)
+{
+    constexpr size_t ASK_ABOVE = 5;
+    if (codes.size() > ASK_ABOVE) {
+        MessageDialog dlg(wxGetApp().mainframe, wxString::Format(_L("This opens %d pages in your browser. Continue?"), int(codes.size())),
+                          _L("Open in store"), wxYES_NO | wxICON_QUESTION);
+        if (dlg.ShowModal() != wxID_YES) return;
+    }
+    for (const std::string& code : codes)
+        wxLaunchDefaultBrowser("https://store.bambulab.com/collections/bambu-lab-3d-printer-filament?q=" + from_u8(code));
+}
 
 std::string wx_to_utf8(const wxString& value)
 {
@@ -679,6 +694,13 @@ nlohmann::json FilamentManagerVM::HandlePlanner(const std::string& action, const
             if (auto* s = wxGetApp().filament_plan_service()) s->add_folder(into_path(dlg.GetPath()).string());
             wxGetApp().notify_filament_plan_changed();
         });
+        return MakeResp("planner", action, 0);
+    }
+    if (action == "open_store") {
+        std::vector<std::string> codes;
+        for (const std::string& code : payload.value("codes", std::vector<std::string>()))
+            if (!code.empty() && std::all_of(code.begin(), code.end(), [](char c) { return c >= '0' && c <= '9'; })) codes.push_back(code);
+        wxGetApp().CallAfter([codes]() { open_in_store(codes); });
         return MakeResp("planner", action, 0);
     }
     if (action == "remove_file")        service->remove_file(payload.value("path", std::string()));

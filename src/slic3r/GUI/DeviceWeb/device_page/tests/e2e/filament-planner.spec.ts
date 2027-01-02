@@ -91,6 +91,12 @@ test.describe('filament planner', () => {
     ]);
   });
 
+  test('opens filaments in the store', async ({ page }) => {
+    await page.getByRole('button', { name: 'Open in store PLA Matte · Charcoal' }).click();
+    await page.getByRole('button', { name: 'Open all needed in store' }).click(); // only the short one
+    await expect.poll(() => sent(page, 'open_store')).toEqual([{ codes: ['11101'] }, { codes: ['10402'] }]);
+  });
+
   test('finds sliced files and adds them to the plan', async ({ page }) => {
     const rows = page.getByTestId('library-row');
     await expect(rows).toHaveCount(5);

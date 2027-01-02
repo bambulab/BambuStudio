@@ -48,6 +48,10 @@ export function PlannerView({ request, onCreateSpools }: Props) {
     for (const from of sources) await run('set_override', { from: { filament_id: from.filament_id, color: from.color }, to: { filament_id, color } });
   };
 
+  // A support has a code per color: any of them leads to its page.
+  const codes = new Map(plan.choices.map((c) => [keyOf(c), c.codes?.[0]]));
+  const neededCodes = shortages.flatMap((r) => codes.get(keyOf(r)) ?? []);
+
   const submitOrder = async (lines: OrderLine[], orderNumber: string) => {
     const now = new Date();
     const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
@@ -96,6 +100,10 @@ export function PlannerView({ request, onCreateSpools }: Props) {
                     <div className="text-fm-danger">{t('Stock is incomplete: the cloud did not return {{n}} spools.', { n: plan.missing_spools })}</div>
                   )}
                 </div>
+                {neededCodes.length > 0 && (
+                  <button type="button" className={BUTTON} title={t('Opens a page for each filament to order. Set the quantities there.')}
+                    onClick={() => void run('open_store', { codes: neededCodes })}>{t('Open all needed in store')}</button>
+                )}
                 {shortages.length > 0 && (
                   <button type="button" className={PRIMARY_BUTTON} onClick={() => setOrderLines(shortages.map((r) => ({
                     filament_id: r.filament_id, color: r.color, name: r.name, color_name: r.color_name,
@@ -121,7 +129,7 @@ export function PlannerView({ request, onCreateSpools }: Props) {
                 <table className="w-full border-collapse">
                   <thead><tr>
                     <th className={TH}>{t('Filament')}</th><th className={TH}>{t('Needed')}</th><th className={TH}>{t('Opened')}</th>
-                    <th className={TH}>{t('Unopened / no RFID')}</th><th className={TH}>{t('Short by')}</th><th className={TH}>{t('Order')}</th>
+                    <th className={TH}>{t('Unopened / no RFID')}</th><th className={TH}>{t('Short by')}</th><th className={TH}>{t('Order')}</th><th className={TH} />
                   </tr></thead>
                   <tbody>
                     {plan.rows.map((row) => (
@@ -146,6 +154,12 @@ export function PlannerView({ request, onCreateSpools }: Props) {
                         <td className={TD}>{grams(row.unopened)}</td>
                         <td className={`${TD} ${row.short_by > 0 ? 'text-fm-danger' : ''}`}>{row.short_by > 0 ? grams(row.short_by) : '–'}</td>
                         <td className={TD}>{row.spools_to_order || '–'}</td>
+                        <td className={TD}>
+                          {codes.get(keyOf(row)) && (
+                            <button type="button" className={BUTTON} aria-label={`${t('Open in store')} ${choiceLabel(row)}`}
+                              onClick={() => void run('open_store', { codes: [codes.get(keyOf(row))] })}>{t('Store')}</button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
