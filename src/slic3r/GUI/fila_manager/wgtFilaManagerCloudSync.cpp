@@ -350,6 +350,44 @@ nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_json(const FilamentSpool&
 // Pull: cloud → local
 // ---------------------------------------------------------------------------
 
+bool wgtFilaManagerCloudSync::append_cloud_page(nlohmann::json& all, int& total, const nlohmann::json& response)
+{
+    std::set<std::string> ids;
+    for (const auto& item : all) ids.insert(cloud_json_to_spool(item).spool_id);
+
+    bool added = false;
+    for (const auto& item : extract_cloud_list(response)) {
+        if (!ids.insert(cloud_json_to_spool(item).spool_id).second) continue;
+        all.push_back(item);
+        added = true;
+    }
+    const nlohmann::json& root = response.contains("data") && response["data"].is_object() ? response["data"] : response;
+    total = root.contains("total") && root["total"].is_number() ? root["total"].get<int>() : static_cast<int>(all.size());
+    // A page without new spools means that the offset is not honored: stop instead of looping.
+    return added && static_cast<int>(all.size()) < total;
+}
+
+// The list request returns one page. Spools missing from a pull are dropped from the store, so all
+// pages have to be collected first.
+void wgtFilaManagerCloudSync::list_all_spools(nlohmann::json collected, ListFn on_ok, ErrorFn on_err)
+{
+    std::map<std::string, std::string> query;
+    if (!collected.empty()) query["offset"] = std::to_string(collected.size());
+    m_client->list_spools(query,
+        [this, collected, on_ok, on_err](const nlohmann::json& response) mutable {
+            int total = 0;
+            if (append_cloud_page(collected, total, response)) {
+                list_all_spools(std::move(collected), on_ok, on_err);
+                return;
+            }
+            m_missing_spools = std::max(0, total - static_cast<int>(collected.size()));
+            if (m_missing_spools > 0)
+                BOOST_LOG_TRIVIAL(warning) << "[FilaCloudSync] cloud returned " << collected.size() << " of " << total << " spools";
+            on_ok(collected);
+        },
+        on_err);
+}
+
 void wgtFilaManagerCloudSync::pull_from_cloud()
 {
     if (m_syncing) return;
@@ -366,7 +404,7 @@ void wgtFilaManagerCloudSync::pull_from_cloud()
                                    "Starting pull_from_cloud merge",
                                    nlohmann::json::object());
 
-    m_client->list_spools({},
+    list_all_spools(nlohmann::json::array(),
         [this](const nlohmann::json& data) {
             wxTheApp->CallAfter([this, data]() {
                 try {

@@ -10,6 +10,7 @@
 #include <catch_main.hpp>
 
 #include "slic3r/GUI/fila_manager/wgtFilaManagerStore.h"
+#include "slic3r/GUI/fila_manager/wgtFilaManagerCloudSync.h"
 
 using namespace Slic3r::GUI;
 
@@ -525,4 +526,25 @@ TEST_CASE("STUDIO-18355 (PULL): cloud response with empty colors keeps top-level
     auto s = mirror_cloud_json_to_spool_colour_subset(cloud_resp);
     CHECK(s.color_code == "#0000FF");
     CHECK(s.colors.empty());
+}
+
+TEST_CASE("Cloud spools are collected from all pages", "[fila_manager][cloud]")
+{
+    auto page = [](int first, int last, int total) {
+        nlohmann::json hits = nlohmann::json::array();
+        for (int id = first; id <= last; ++id) hits.push_back({{"id", id}});
+        return nlohmann::json{{"total", total}, {"hits", hits}};
+    };
+    nlohmann::json all   = nlohmann::json::array();
+    int            total = 0;
+    REQUIRE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(1, 20, 35)));
+    REQUIRE_FALSE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(21, 35, 35)));
+    REQUIRE(all.size() == 35);
+
+    // The same page again must not loop.
+    all = nlohmann::json::array();
+    REQUIRE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(1, 20, 35)));
+    REQUIRE_FALSE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(1, 20, 35)));
+    REQUIRE(all.size() == 20);
+    REQUIRE(total == 35);
 }

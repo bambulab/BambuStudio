@@ -57,6 +57,8 @@ public:
     void set_on_auto_push_summary(AutoPushSummaryFn fn) { m_on_auto_push_summary = std::move(fn); }
 
     bool is_syncing() const { return m_syncing; }
+    // Spools the cloud reported but did not return in the last pull.
+    int  missing_spools() const { return m_missing_spools; }
     bool last_pull_succeeded() const { return m_last_pull_succeeded; }
     int last_pull_error_code() const { return m_last_pull_error_code; }
     const std::string& last_pull_error_message() const { return m_last_pull_error_message; }
@@ -64,12 +66,19 @@ public:
     static nlohmann::json spool_to_cloud_update_patch(const nlohmann::json& local_patch);
     static nlohmann::json spool_to_cloud_update_json(const FilamentSpool& spool, const nlohmann::json& local_patch);
     static FilamentSpool cloud_json_to_spool(const nlohmann::json& j);
+    // Adds the spools of a response to `all`, skipping known ids. True when another page is needed.
+    static bool append_cloud_page(nlohmann::json& all, int& total, const nlohmann::json& response);
 
 private:
+    using ListFn  = std::function<void(const nlohmann::json&)>;
+    using ErrorFn = std::function<void(int, const std::string&)>;
+    void list_all_spools(nlohmann::json collected, ListFn on_ok, ErrorFn on_err);
+
     wgtFilaManagerStore*       m_store;
     wgtFilaManagerCloudClient* m_client;
     bool                       m_syncing = false;
     bool                       m_last_pull_succeeded = false;
+    int                        m_missing_spools = 0;
     int                        m_last_pull_error_code = 0;
     std::string                m_last_pull_error_message;
 
