@@ -163,8 +163,8 @@ class GizmoObjectManipulation;
 
 static wxString dots("...", wxConvUTF8);
 
-// Does our wxWidgets version support markup?
-#if wxUSE_MARKUP && wxCHECK_VERSION(3, 1, 1)
+// Does our wxWidgets build support markup?
+#if wxUSE_MARKUP
     #define SUPPORTS_MARKUP
 #endif
 
@@ -781,7 +781,6 @@ public:
     // Calls wxLaunchDefaultBrowser if user confirms in dialog.
     bool            open_browser_with_warning_dialog(const wxString& url, int flags = 0);
 #ifdef __APPLE__
-    void            OSXStoreOpenFiles(const wxArrayString &files);
     // wxWidgets override to get an event on open files.
     void            MacOpenFiles(const wxArrayString &fileNames) override;
     void            MacOpenURL(const wxString& url) override;

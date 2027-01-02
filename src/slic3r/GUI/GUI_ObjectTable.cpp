@@ -203,7 +203,7 @@ void GridCellFilamentsEditor::SetSize(const wxRect& rect)
 
 void GridCellFilamentsEditor::OnComboCloseUp(wxCommandEvent& evt)
 {
-    wxGridCellChoiceEditor::OnComboCloseUp(evt);
+    DismissEditor();
 }
 
 void GridCellFilamentsEditor::BeginEdit(int row, int col, wxGrid* grid)
@@ -418,7 +418,7 @@ void GridCellChoiceEditor::SetSize(const wxRect &rect)
     wxGridCellChoiceEditor::SetSize(rect);
 }
 
-void GridCellChoiceEditor::OnComboCloseUp(wxCommandEvent &evt) { wxGridCellChoiceEditor::OnComboCloseUp(evt); }
+void GridCellChoiceEditor::OnComboCloseUp(wxCommandEvent &evt) { DismissEditor(); }
 
 void GridCellChoiceEditor::BeginEdit(int row, int col, wxGrid *grid)
 {

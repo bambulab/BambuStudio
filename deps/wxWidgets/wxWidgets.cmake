@@ -17,15 +17,16 @@ else ()
     set(_wx_edge "-DwxUSE_WEBVIEW_EDGE=OFF")
 endif ()
 
-# if (MSVC)
-#     set(_patch_cmd ${PATCH_CMD} ${CMAKE_CURRENT_LIST_DIR}/0001-wxWidget-fix.patch)
-# else ()
-#     set(_patch_cmd test -f WXWIDGETS_PATCHED || ${PATCH_CMD} ${CMAKE_CURRENT_LIST_DIR}/0001-wxWidget-fix.patch && touch WXWIDGETS_PATCHED)
-# endif ()
-
+# wx 3.2+ needs its git submodules (pcre, etc.). ExternalProject clones them by
+# default when GIT_REPOSITORY is set; do not pass GIT_SUBMODULES "" here.
+#
+# Pin to bambulab/wxWidgets#11 tip (upstream v3.4.0 plus the Bambu changes still needed).
+# When that PR merges, replace the SHA with a new tag, bambu-3.4.0-1, and drop GIT_CONFIG.
 bambustudio_add_cmake_project(wxWidgets
     GIT_REPOSITORY "https://github.com/bambulab/wxWidgets"
-    GIT_TAG master
+    GIT_TAG 9e3ed37b3db1c86a876f8fec32a33a7597cdb309
+    # The commit is only on the pull request's ref, which git clone does not fetch by default.
+    GIT_CONFIG "remote.origin.fetch=+refs/pull/11/head:refs/remotes/origin/pr-11"
     DEPENDS ${PNG_PKG} ${ZLIB_PKG} ${EXPAT_PKG} ${TIFF_PKG} ${JPEG_PKG}
     CMAKE_ARGS
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5
@@ -37,7 +38,6 @@ bambustudio_add_cmake_project(wxWidgets
         -DwxBUILD_SHARED=OFF
         -DwxUSE_MEDIACTRL=ON
         -DwxUSE_DETECT_SM=OFF
-        -DwxUSE_UNICODE=ON
         ${_wx_private_font}
         -DwxUSE_OPENGL=ON
         -DwxUSE_WEBVIEW=ON
@@ -50,6 +50,8 @@ bambustudio_add_cmake_project(wxWidgets
         -DwxUSE_STC=OFF
         -DwxUSE_AUI=ON
         -DwxUSE_EXCEPTIONS=OFF
+        # Studio embeds NanoSVG in BitmapCache; wx 3.2 builtin NanoSVG duplicates those symbols.
+        -DwxUSE_NANOSVG=OFF
         -DwxUSE_LIBPNG=sys
         -DwxUSE_ZLIB=sys
         -DwxUSE_LIBJPEG=sys

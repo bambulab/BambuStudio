@@ -8566,29 +8566,6 @@ bool GUI_App::OnExceptionInMainLoop()
 }
 
 #ifdef __APPLE__
-// This callback is called from wxEntry()->wxApp::CallOnInit()->NSApplication run
-// that is, before GUI_App::OnInit(), so we have a chance to switch GUI_App
-// to a G-code viewer.
-void GUI_App::OSXStoreOpenFiles(const wxArrayString &fileNames)
-{
-    //BBS: remove GCodeViewer as seperate APP logic
-    /*size_t num_gcodes = 0;
-    for (const wxString &filename : fileNames)
-        if (is_gcode_file(into_u8(filename)))
-            ++ num_gcodes;
-    if (fileNames.size() == num_gcodes) {
-        // Opening PrusaSlicer by drag & dropping a G-Code onto BambuStudio icon in Finder,
-        // just G-codes were passed. Switch to G-code viewer mode.
-        m_app_mode = EAppMode::GCodeViewer;
-        unlock_lockfile(get_instance_hash_string() + ".lock", data_dir() + "/cache/");
-        if(app_config != nullptr)
-            delete app_config;
-        app_config = nullptr;
-        init_app_config();
-    }*/
-    wxApp::OSXStoreOpenFiles(fileNames);
-}
-
 void GUI_App::MacOpenURL(const wxString& url)
 {
 #if !BBL_RELEASE_TO_PUBLIC
