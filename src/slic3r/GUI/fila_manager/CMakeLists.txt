@@ -24,6 +24,8 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/fila_manager/FilamentPlanner.cpp
     GUI/fila_manager/FilamentPlanService.h
     GUI/fila_manager/FilamentPlanService.cpp
+    GUI/fila_manager/FilamentStore.h
+    GUI/fila_manager/FilamentStore.cpp
     GUI/fila_manager/AmsAutoPushThrottle.h
     GUI/fila_manager/AmsAutoPushThrottle.cpp
 )

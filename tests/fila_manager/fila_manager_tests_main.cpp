@@ -13,6 +13,7 @@
 #include "slic3r/GUI/fila_manager/FilamentPlanner.h"
 #include "slic3r/GUI/fila_manager/wgtFilaManagerCloudSync.h"
 #include "slic3r/GUI/fila_manager/FilamentPlanService.h"
+#include "slic3r/GUI/fila_manager/FilamentStore.h"
 #include "slic3r/GUI/fila_manager/FilamentUsageCache.h"
 #include "libslic3r/miniz_extension.hpp"
 #include "libslic3r/Utils.hpp"
@@ -805,6 +806,26 @@ TEST_CASE("Cloud spools are collected from all pages", "[fila_manager][cloud]")
     REQUIRE_FALSE(wgtFilaManagerCloudSync::append_cloud_page(all, total, page(1, 20, 35)));
     REQUIRE(all.size() == 20);
     REQUIRE(total == 35);
+}
+
+TEST_CASE("The store's search page leads to the product", "[fila_manager][store]")
+{
+    const std::string store = "https://store.bambulab.com";
+    REQUIRE(store_product_url(R"(<a href="/en/products/x2d">X2D</a> <a href="/en/products/pla-matte?id=40489681846408">PLA Matte</a>)") ==
+            store + "/products/pla-matte?id=40489681846408");
+    // Single spools come before bundles.
+    REQUIRE(store_product_url(R"("/products/pla-matte-pack-sale?id=1" "/products/pla-matte?id=2")") == store + "/products/pla-matte?id=2");
+    REQUIRE(store_product_url(R"("/products/pla-matte-pack-sale?id=1")") == store + "/products/pla-matte-pack-sale?id=1");
+    REQUIRE(store_product_url(R"("/products/x2d")").empty());
+}
+
+// Asks the real store, so it only runs on request.
+TEST_CASE("Filaments are found in the store", "[.][store_online]")
+{
+    const std::string store = "https://store.bambulab.com";
+    REQUIRE(find_store_page("11300") == store + "/products/pla-matte?id=40489681846408");
+    REQUIRE(find_store_page("11101").rfind(store + "/products/pla-matte?id=", 0) == 0);
+    REQUIRE(find_store_page("00000") == store + "/collections/bambu-lab-3d-printer-filament?q=00000");
 }
 
 // Slices real projects, so it only runs on request:

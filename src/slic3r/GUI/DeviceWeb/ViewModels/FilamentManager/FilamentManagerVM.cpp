@@ -22,6 +22,7 @@
 #include "slic3r/GUI/fila_manager/wgtFilaManagerCloudSync.h"
 #include "slic3r/GUI/fila_manager/wgtFilaManagerCloudDispatcher.h"
 #include "slic3r/GUI/fila_manager/FilamentPlanService.h"
+#include "slic3r/GUI/fila_manager/FilamentStore.h"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
@@ -33,14 +34,15 @@
 #include <wx/string.h>
 #include <iomanip>
 #include <sstream>
+#include <thread>
 #include "libslic3r/Log.hpp"
 
 namespace Slic3r { namespace GUI {
 
 namespace {
 
-// Opens the store page of each filament, found by its color code such as "10501". The store picks
-// the region. Its links can't carry a quantity or fill the cart.
+// Opens the store page of each filament, found by its color code such as "10501". The links of the
+// store can't carry a quantity or fill the cart.
 void open_in_store(const std::vector<std::string>& codes)
 {
     constexpr size_t ASK_ABOVE = 5;
@@ -49,8 +51,12 @@ void open_in_store(const std::vector<std::string>& codes)
                           _L("Open in store"), wxYES_NO | wxICON_QUESTION);
         if (dlg.ShowModal() != wxID_YES) return;
     }
-    for (const std::string& code : codes)
-        wxLaunchDefaultBrowser("https://store.bambulab.com/collections/bambu-lab-3d-printer-filament?q=" + from_u8(code));
+    std::thread([codes]() {
+        for (const std::string& code : codes) {
+            const std::string url = find_store_page(code);
+            wxGetApp().CallAfter([url]() { wxLaunchDefaultBrowser(from_u8(url)); });
+        }
+    }).detach();
 }
 
 std::string wx_to_utf8(const wxString& value)
