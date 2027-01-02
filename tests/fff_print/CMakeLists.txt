@@ -79,3 +79,11 @@ endif()
 set_property(TARGET filament_group_capacity_tests PROPERTY FOLDER "tests")
 # test_data.cpp brings in its own [test_data] cases; run only this target's tests.
 add_test(filament_group_capacity_tests filament_group_capacity_tests "[FilamentGroupCapacity]" ${CATCH_EXTRA_ARGS})
+
+if (NOT WIN32)
+    find_package(Python3 3.7 QUIET COMPONENTS Interpreter)
+    if (Python3_Interpreter_FOUND)
+        add_test(NAME mixed_nozzle_tower
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_mixed_nozzle_tower.py $<TARGET_FILE:BambuStudio>)
+    endif()
+endif()
