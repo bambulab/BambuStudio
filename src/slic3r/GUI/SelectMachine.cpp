@@ -25,6 +25,7 @@
 #include "ConnectPrinter.hpp"
 
 #include "slic3r/Utils/BBLUtil.hpp"
+#include "slic3r/Utils/bambu_networking.hpp"
 
 #include "DeviceCore/DevConfig.h"
 #include "DeviceCore/DevPrintOptions.h"
@@ -1196,6 +1197,7 @@ void SelectMachineDialog::show_print_failed_info(bool show, int code, wxString d
         if (!m_sw_print_failed_info->IsShown()) {
             m_sw_print_failed_info->Show(true);
 
+            m_link_network_state->Show(m_print_error_code != BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
             m_st_txt_error_code->SetLabelText(wxString::Format("%d", m_print_error_code));
             m_st_txt_error_desc->SetLabelText( wxGetApp().filter_string(m_print_error_msg));
             m_st_txt_extra_info->SetLabelText( wxGetApp().filter_string(m_print_error_extra));
@@ -3623,8 +3625,19 @@ void SelectMachineDialog::on_send_print()
     if (!dev) return;
 
     MachineObject* obj_ = dev->get_selected_machine();
-    assert(obj_->get_dev_id() == m_printer_last_select);
-    if (obj_ == nullptr) { return; }
+    if (!obj_ || obj_->get_dev_id() != m_printer_last_select) {
+        show_status(PrintDialogStatus::PrintStatusInvalidPrinter);
+        return;
+    }
+
+    // Pre-print confirmations can outlive the status shown when Send was enabled.
+    if (m_print_type == FROM_NORMAL && obj_->is_lan_mode_printer() && !obj_->is_info_ready()) {
+        dev->select_machine_for_send(*obj_);
+        reset_timeout();
+        m_check_flag = false;
+        show_status(PrintDialogStatus::PrintStatusReading);
+        return;
+    }
 
     if (!DevMappingUtil::is_valid_mapping_result(obj_, m_ams_mapping_result)) {
         BOOST_LOG_TRIVIAL(error) << "print_job: invalid mapping";
@@ -4093,6 +4106,22 @@ void SelectMachineDialog::on_print_job_cancel(wxCommandEvent &evt)
     }
 
     EnableEditing(true);
+    // The cancel callback has joined the worker. A publish failure can occur even
+    // with fresh inbound status. Reconnect once, without replaying the print.
+    if (m_print_job && m_print_job->take_lan_publish_failure(m_printer_last_select)) {
+        auto* dev = wxGetApp().getDeviceManager();
+        auto* obj = dev ? dev->get_selected_machine() : nullptr;
+        if (obj && obj->is_lan_mode_printer() && obj->get_dev_id() == m_printer_last_select) {
+            m_check_flag = false;
+            reset_timeout();
+            m_ams_mapping_result.clear();
+            clear_nozzle_mapping();
+            const bool selected = dev->set_selected_machine(m_printer_last_select);
+            show_status(selected ? PrintDialogStatus::PrintStatusReading : PrintDialogStatus::PrintStatusInvalidPrinter);
+            return;
+        }
+    }
+
     show_status(PrintDialogStatus::PrintStatusInit);
     // enter prepare mode
     prepare_mode();
@@ -4536,16 +4565,9 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
     }
 
     if (obj) {
-        obj->command_get_version();
-        obj->command_request_push_all();
+        dev->select_machine_for_send(*obj);
         if (auto mapping = obj->get_nozzle_mapping_result())
             mapping->SetSliceContext(m_slice_context);
-
-        if (!dev->get_selected_machine()) {
-            dev->set_selected_machine(m_printer_last_select);
-        }else if (dev->get_selected_machine()->get_dev_id() != m_printer_last_select) {
-            dev->set_selected_machine(m_printer_last_select);
-        }
 
         // Has changed machine unrecoverably
         m_check_flag = false;

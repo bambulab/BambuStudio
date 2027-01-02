@@ -778,6 +778,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/HelioDragon.hpp
     Utils/HelioRetryPolicy.cpp
     Utils/HelioRetryPolicy.hpp
+    Utils/PrinterSession.hpp
     Utils/HelioSupportData.cpp
     Utils/HelioSupportData.hpp
     Utils/FileTransferUtils.cpp

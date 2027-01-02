@@ -1,6 +1,7 @@
 get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests_main.cpp
+    printer_session_tests.cpp
     helio_retry_policy_tests.cpp
     helio_support_data_tests.cpp
     helio_recent_runs_tests.cpp

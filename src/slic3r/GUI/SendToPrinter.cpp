@@ -1215,15 +1215,10 @@ void SendToPrinterDialog::on_selection_changed(wxCommandEvent &event)
     }
 
     if (obj) {
-        obj->command_get_version();
-        obj->command_request_push_all();
-        if (!dev->get_selected_machine()) {
-            dev->set_selected_machine(m_printer_last_select);
-
-        }else if (dev->get_selected_machine()->get_dev_id() != m_printer_last_select) {
+        const auto* selected = dev->get_selected_machine();
+        if (selected && selected->get_dev_id() != m_printer_last_select)
             update_storage_list(std::vector<std::string>());
-            dev->set_selected_machine(m_printer_last_select);
-        }
+        dev->select_machine_for_send(*obj);
     }
     else {
         BOOST_LOG_TRIVIAL(error) << "dev_id not found";

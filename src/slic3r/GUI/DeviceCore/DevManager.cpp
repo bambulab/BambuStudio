@@ -572,6 +572,26 @@ namespace Slic3r
         userMachineList.clear();
     }
 
+    void DeviceManager::select_machine_for_send(MachineObject& machine)
+    {
+        const auto id = machine.get_dev_id();
+        const auto* selected = get_selected_machine();
+        const bool changed = !selected || selected->get_dev_id() != id;
+
+        // A new LAN connection requests pushall and get_version in on_local_connect.
+        // Do not send those requests on the previous connection or reset a pending handshake.
+        if (machine.is_lan_mode_printer() &&
+            (changed || !machine.is_connected() || (machine.m_push_count > 0 && !machine.is_info_ready(false)))) {
+            set_selected_machine(id);
+            return;
+        }
+
+        machine.command_get_version();
+        machine.command_request_push_all();
+        if (changed)
+            set_selected_machine(id);
+    }
+
     bool DeviceManager::set_selected_machine(std::string dev_id)
     {
         BOOST_LOG_TRIVIAL(info) << "set_selected_machine= " << KV(log_key::dev_id, dev_id) << "cur_selected= "
