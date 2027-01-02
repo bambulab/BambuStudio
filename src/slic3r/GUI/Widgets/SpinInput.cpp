@@ -5,6 +5,7 @@
 
 #include <wx/dcgraph.h>
 #include <wx/recguard.h>
+#include <algorithm>
 
 wxDEFINE_EVENT(EVT_SPINCTRL_TEXT, wxCommandEvent);
 
@@ -177,6 +178,11 @@ void SpinInput::SetRange(int min, int max)
         text_ctrl->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
 }
 
+void SpinInput::SetStep(int step)
+{
+    m_step = step > 0 ? step : 1;
+}
+
 void SpinInput::DoSetToolTipText(wxString const &tip)
 { 
     wxWindow::DoSetToolTipText(tip);
@@ -270,7 +276,7 @@ Button *SpinInput::createButton(bool inc)
     btn->DisableFocusFromKeyboard();
     btn->Bind(wxEVT_LEFT_DOWN, [=](auto &e) {
         delta = inc ? 1 : -1;
-        SetValue(val + delta);
+        SetValue(val + delta * m_step);
         text_ctrl->SetFocus();
         if (!btn->HasCapture())
             btn->CaptureMouse();
@@ -282,7 +288,7 @@ Button *SpinInput::createButton(bool inc)
         delta = inc ? 1 : -1;
         if (!btn->HasCapture())
             btn->CaptureMouse();
-        SetValue(val + delta);
+        SetValue(val + delta * m_step);
         sendSpinEvent();
     });
     btn->Bind(wxEVT_LEFT_UP, [=](auto &e) {
@@ -300,7 +306,7 @@ void SpinInput::onTimer(wxTimerEvent &evnet) {
         delta /= 2;
         return;
     }
-    SetValue(val + delta);
+    SetValue(val + delta * m_step);
     sendSpinEvent();
 }
 
@@ -363,7 +369,7 @@ void SpinInput::onTextEnter(wxCommandEvent &event)
 void SpinInput::mouseWheelMoved(wxMouseEvent &event)
 {
     auto delta = event.GetWheelRotation() < 0 ? 1 : -1;
-    SetValue(val + delta);
+    SetValue(val + delta * m_step);
     sendSpinEvent();
     text_ctrl->SetFocus();
 }
@@ -375,10 +381,30 @@ void SpinInput::keyPressed(wxKeyEvent &event)
     case WXK_DOWN:
         long value;
         if (!text_ctrl->GetValue().ToLong(&value)) { value = val; }
-        if (event.GetKeyCode() == WXK_DOWN && value > min) {
-            --value;
-        } else if (event.GetKeyCode() == WXK_UP && value + 1 < max) {
-            ++value;
+        if (event.GetKeyCode() == WXK_DOWN) {
+            if (value > max) {
+                value = max;
+            } else if (value > min) {
+                if (m_step > 1) {
+                    const long rem = (value - min) % m_step;
+                    const long dec = (rem > 0) ? rem : m_step;
+                    value = std::max<long>(min, value - dec);
+                } else {
+                    value = std::max<long>(min, value - m_step);
+                }
+            }
+        } else if (event.GetKeyCode() == WXK_UP) {
+            if (value < min) {
+                value = min;
+            } else if (value < max) {
+                if (m_step > 1) {
+                    const long rem = (value - min) % m_step;
+                    const long inc = (rem > 0) ? (m_step - rem) : m_step;
+                    value = std::min<long>(max, value + inc);
+                } else {
+                    value = std::min<long>(max, value + m_step);
+                }
+            }
         }
         if (value != val) {
             SetValue(value);

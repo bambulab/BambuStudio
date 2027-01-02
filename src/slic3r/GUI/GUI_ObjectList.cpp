@@ -738,7 +738,7 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
         }
         m_objects_model->SetExtruder(extruder, item);
 
-        static const char *keys[] = {"support_filament", "support_interface_filament"};
+        static const char *keys[] = {"support_filament", "support_interface_filament", "mmu_segmented_region_base_filament"};
         for (auto key : keys)
             if (object->config.has(key) && object->config.opt_int(key) > filaments_count)
                 object->config.erase(key);
@@ -772,7 +772,8 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
 const std::vector<std::string>& filament_index_object_keys()
 {
     static const std::vector<std::string> keys{"support_filament", "support_interface_filament",
-                                                "sparse_infill_filament", "solid_infill_filament", "wall_filament"};
+                                                "sparse_infill_filament", "solid_infill_filament", "wall_filament",
+                                                "mmu_segmented_region_base_filament"};
     return keys;
 }
 

@@ -385,6 +385,16 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
         is_msg_dlg_already_exist = false;
     }
 
+    if (config->has("mmu_segmented_region_min_walls")) {
+        const int min_walls = config->opt_int("mmu_segmented_region_min_walls");
+        const int fixed     = min_walls < 2 ? 2 : (min_walls >= 100 ? 100 : ((min_walls % 2 != 0) ? (min_walls + 1) : min_walls));
+        if (fixed != min_walls) {
+            DynamicPrintConfig new_conf = *config;
+            new_conf.set_key_value("mmu_segmented_region_min_walls", new ConfigOptionInt(fixed));
+            apply(config, &new_conf);
+        }
+    }
+
     // Interlocking beam width must be > 0 when beam interlocking is enabled (zero causes divide-by-zero in backend).
     if (config->opt_bool("interlocking_beam") && config->opt_float("interlocking_beam_width") <= 0.)
     {
@@ -665,7 +675,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
 
     // BBS
     static const char* filament_slot_keys[] = { "support_filament", "support_interface_filament",
-        "wall_filament", "sparse_infill_filament", "solid_infill_filament"};
+        "wall_filament", "sparse_infill_filament", "solid_infill_filament", "mmu_segmented_region_base_filament"};
     for (int i = 0; i < sizeof(filament_slot_keys) / sizeof(filament_slot_keys[0]); i++) {
         std::string key = std::string(filament_slot_keys[i]);
         auto* opt = dynamic_cast<ConfigOptionInt*>(config->option(key, false));
@@ -1120,7 +1130,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("exclude_object", gcflavor == gcfKlipper);
 
     bool use_beam_interlocking = config->opt_bool("interlocking_beam");
-    toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking);
+    const auto *paint_depth_opt       = config->option<ConfigOptionPercent>("mmu_segmented_region_depth_percent");
+    const bool  use_paint_depth_limit = !use_beam_interlocking && paint_depth_opt != nullptr && paint_depth_opt->value < 100.;
+    toggle_line("mmu_segmented_region_depth_percent", !use_beam_interlocking);
+    toggle_line("mmu_segmented_region_min_walls", use_paint_depth_limit);
+    toggle_line("mmu_segmented_region_smooth_transition", use_paint_depth_limit);
+    toggle_line("mmu_segmented_region_base_filament", use_paint_depth_limit);
+    toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking && !use_paint_depth_limit);
     toggle_line("interlocking_beam_width", use_beam_interlocking);
     toggle_line("interlocking_orientation", use_beam_interlocking);
     toggle_line("interlocking_beam_layer_count", use_beam_interlocking);
